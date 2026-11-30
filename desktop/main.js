@@ -37,6 +37,9 @@ const DEV_ORIGIN = !app.isPackaged && devArg ? new URL(devArg.slice('--dev-url='
 const HIDDEN = process.env.RIGSMITH_HIDDEN === '1'
 const EXTERNAL_LOG_ONLY = process.env.RIGSMITH_EXTERNAL === 'log'
 if (process.env.RIGSMITH_USER_DATA) app.setPath('userData', process.env.RIGSMITH_USER_DATA)
+// Windows: la ventana oculta de las pruebas va fuera de pantalla (ver createWindow) y Chromium
+// la daría por tapada (oclusión nativa): sin frames, las capturas quedaban a mitad de animación.
+if (HIDDEN && process.platform === 'win32') app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 
 // El sitio compilado: copia empaquetada (desktop/site) o, en un checkout, website/dist.
 const SITE_DIR = [path.join(HERE, 'site'), path.join(HERE, '..', 'website', 'dist')].find((dir) =>
@@ -434,9 +437,16 @@ function createWindow() {
   if (!HIDDEN) {
     if (saved.maximized) win.maximize()
     win.once('ready-to-show', () => win.show())
+  } else if (process.platform === 'win32') {
+    // Windows no pinta una ventana que nunca se mostró: Page.captureScreenshot del smoke se
+    // quedaba esperando un frame. Se muestra fuera de pantalla y sin tomar el foco (con la
+    // oclusión nativa apagada arriba, pinta y anima como una ventana visible).
+    win.setPosition(-32000, -32000)
+    win.showInactive()
   }
-  win.on('resize', () => scheduleSave(win))
-  win.on('move', () => scheduleSave(win))
+  // La ventana oculta de las pruebas no guarda tamaño ni posición.
+  win.on('resize', () => HIDDEN || scheduleSave(win))
+  win.on('move', () => HIDDEN || scheduleSave(win))
   win.on('close', () => {
     clearTimeout(saveTimer)
     if (!HIDDEN) saveState(win)

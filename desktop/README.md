@@ -42,7 +42,7 @@ npm start                            # abre la app
 | `npm run dev` | Abre la app contra el dev server de Vite (`http://localhost:5175`, con HMR). Antes: `npm run dev -- --port 5175` en `website/`. |
 | `npm run package:mac` | Compila el sitio y genera `out/Rigsmith-darwin-x64/Rigsmith.app`, más `.zip` y `.dmg`. `--arch=arm64` para Apple Silicon. |
 | `npm run package:win` | Genera `out/Rigsmith-win32-x64/Rigsmith.exe` y un `.zip`. Mejor correrlo en Windows; desde Mac también funciona. |
-| `npm run smoke` | Prueba automática: abre la app oculta, recorre las 9 rutas y falla si hay errores, violaciones de CSP, requests a la red o un link externo que navegue dentro de la app. Capturas en `out/smoke/`. Para la app empaquetada: `npm run smoke -- --app=out/Rigsmith-darwin-x64/Rigsmith.app/Contents/MacOS/Rigsmith`. |
+| `npm run smoke` | Prueba automática: abre la app oculta, recorre las 9 rutas y falla si hay errores, violaciones de CSP, requests a la red o un link externo que navegue dentro de la app. Capturas en `out/smoke/`. Para la app empaquetada: `npm run smoke -- --app=out/Rigsmith-darwin-x64/Rigsmith.app/Contents/MacOS/Rigsmith` (Mac) o `npm run smoke -- --app=out/Rigsmith-win32-x64/Rigsmith.exe` (Windows; ahí la ventana "oculta" se muestra fuera de pantalla, sin foco, porque Windows no pinta una ventana que nunca se mostró). `--show` la deja visible. |
 | `npm run icons` | Regenera `build/icon.icns`, `icon.ico` e `icon.png` desde los SVG de `build/` (solo Mac). |
 
 Empaquetar para otra plataforma o arquitectura baja ese binario de Electron
