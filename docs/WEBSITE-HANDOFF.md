@@ -23,7 +23,26 @@ No incluye `node_modules`, `website/dist`, `desktop/site` ni `desktop/out` (se r
 
 ## 2. Estado
 
-**Hecho y verificado**
+**Cierre en Windows (2026-11-30, branch `website-light-redesign`)** — los pendientes 1–4 de abajo
+están hechos; falta solo el push (5), a decisión del dueño.
+- Las 58 tareas de F y WP1–WP5 ya estaban completas en los 42 archivos del corte (revisadas una
+  por una contra el código; ninguna a medias). Se hicieron WP6 (About: CQ-06-b, PV-10-b, CQ-05-b,
+  CQ-09-b) y AX-02 (`styles.css` + `data-sticky-bar`). 63/63.
+- Compuerta §18: `tsc` limpio, 49/49 tests, greps de §18 vacíos, build OK; JS inicial 147.3 KB gz,
+  CSS 14.8, Features 14.0, About 9.2, Pricing 8.2. Las 10 rutas EN/ES a 1440×900, 1024×700 y
+  390×844 sin scroll horizontal y con consola limpia; Tab y Shift+Tab completos en `/` y
+  `/features` sin controles tapados; efectos reducidos (SO y toggle) en cuadro final sin
+  animaciones; SW: `/`, `/es`, `/features` y `/es/about` cargan offline tras una visita; un chunk
+  viejo recarga una vez y después muestra el panel de error con nav y footer.
+- App de escritorio: `npm run package:win` + `npm run smoke` OK (9 rutas, CSP, red, 404/403, link
+  externo). El smoke se colgaba en Windows (la ventana oculta no pintaba): arreglado en
+  `desktop/main.js`, solo para el modo de pruebas.
+- SPEC-SYNC aplicado en la spec (§4.1, §7.1, §7.3, §9.1, §10.7, §14.2, §14.5, §15.1, §16.1,
+  §17.1.c); los bloques de `styles.css`, `sw.js` y `nginx.conf` coinciden byte a byte con los archivos.
+- Sigue pendiente del dueño: ES-REVIEW de los strings nuevos (ver `STATUS.md`) y las preguntas de §7.
+  `handoff-website/` ya se puede borrar cuando no haga falta como referencia.
+
+**Hecho y verificado (en la Mac)**
 - Foundation (tokens, primitivas, i18n, Nav/Footer, PWA) y los 6 paquetes de trabajo:
   cada uno construido, revisado por un agente independiente y corregido.
 - Antes del QA global: `tsc` limpio, 49 tests OK, build OK y tamaños dentro del

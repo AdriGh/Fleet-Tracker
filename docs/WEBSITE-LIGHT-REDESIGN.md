@@ -266,6 +266,21 @@ body {
 [id] {
   scroll-margin-top: 88px;
 }
+/* Foco con teclado (Shift+Tab) debajo de barras fijas (QA AX-02): el control enfocado queda
+   bajo el nav de 64 px y, en /features <1024, también bajo la barra de chips (64 + ~68).
+   Sin html { scroll-padding-top }: haría saltar la página 276–462 px al enfocar.
+   Especificidad (0,2,1) > [id]; el nav está fuera de <main>, así que enfocarlo no scrollea. */
+main :focus-visible {
+  scroll-margin-top: 88px;
+}
+main [data-sticky-bar] :focus-visible {
+  scroll-margin-top: 0;
+}
+@media (max-width: 1023.98px) {
+  main [data-sticky-bar] ~ * :focus-visible {
+    scroll-margin-top: 140px;
+  }
+}
 /* Anillo de foco global (no se apaga con utilidades: es intencional) */
 :focus-visible {
   outline: 2px solid var(--color-brand);
@@ -622,7 +637,12 @@ Firmas exactas. Los paquetes **importan** estas piezas y no las reimplementan. T
 // lib/storage.ts — localStorage siempre en try/catch (privado, bloqueado, Electron)
 export function readPref(key: string): string | null
 export function writePref(key: string, value: string | null): void   // null => removeItem
-// Claves: 'rs-lang' | 'rs-lang-hint' | 'rs-effects'
+// Claves: 'rs-lang' | 'rs-lang-hint' | 'rs-effects' | 'rs-reload' (ms de la última recarga
+//   automática por un chunk viejo; main.tsx, QA PF-01)
+// sessionStorage (solo esta pestaña), mismas garantías (QA PV-02):
+export function readSession(key: string): string | null
+export function writeSession(key: string, value: string | null): void // null => removeItem
+// Clave: 'rs-scroll' (posición de scroll por entrada del historial; ScrollManager)
 
 // lib/format.ts — formatos US en ambos idiomas (Intl 'en-US')
 export function fmtUSD(n: number, opts?: { cents?: boolean }): string   // '$1,284.50' | '$300'
@@ -746,8 +766,18 @@ export function useInPagePrimaryVisible(): boolean
 // LiveRegion.tsx — región polite sr-only por demo; junta mensajes en ventanas de 800 ms
 export function useAnnouncer(): { announce(msg: string): void; region: JSX.Element }
 
-// ScrollManager.tsx — hash: reintenta hasta 30 frames (rutas lazy) y scrollea; cambio de ruta: arriba instantáneo;
-//   cambio SOLO de idioma (stripLang igual): no mueve el scroll.
+// ScrollManager.tsx — (QA PV-01, PV-02) history.scrollRestoration = 'manual'; guarda scrollY por entrada
+//   del historial (memoria + sessionStorage 'rs-scroll'). Atrás/Adelante y recarga: vuelve al instante a
+//   la posición guardada de esa entrada (reintenta cada frame hasta que la ruta lazy tiene ese alto).
+//   Hash: busca el ancla cada frame hasta que exista y scrollea (mismo path: suave; path nuevo o carga:
+//   instantáneo). Los reintentos paran a los 10 s (performance.now()), en la navegación siguiente o con
+//   cualquier input del visitante (wheel, touchstart, pointerdown, keydown). Cambio de ruta sin hash:
+//   arriba instantáneo; cambio SOLO de idioma (stripLang igual): no mueve el scroll.
+// ErrorBoundary.tsx — (QA PF-01) RouteBoundary: límite de error de las rutas dentro de <main>. Un chunk
+//   lazy que no carga o un error de render muestra "This page didn’t load. / Esta página no cargó." +
+//   botón "Reload / Recargar" (location.reload()); Nav, LangHint y Footer siguen montados. Se limpia
+//   solo al cambiar de pathname (prop resetKey, sin `key`: EN↔ES no remonta el Home).
+//   export function RouteBoundary(p: { children: ReactNode }): JSX.Element
 // Meta.tsx — por ruta e idioma: document.title, meta description, <link rel=canonical>, <link rel=alternate hreflang=en|es|x-default>
 ```
 `Logo.tsx` agrega `tone?: 'ink' | 'paper'` (default `'ink'`: R `var(--color-ink)`, llave `var(--color-brand)`; `'paper'`, solo para fondos oscuros: R `var(--color-surface-2)`, llave `var(--color-brand-bright)`), `playKey?: number` (cambiarlo remonta el SVG y reinicia el ratchet) y exporta `MARK_HEX_RING = { x: 0.283, y: 0.75 }` (centro del anillo hex como fracción del cuadro de la marca, para disparar chispas). Las firmas actuales (`RigsmithMark({className, auto})`, `Logo({withWordmark, className})`) se mantienen.
@@ -845,7 +875,7 @@ Composición de `pages/Home.tsx` (Foundation), en este orden:
 ### 9.1 Hero + El Puente (WP1) — ver detalle del instrumento en §10
 **Propósito:** pasar el test de 5 segundos (qué es, por qué importa, qué hago) y dejar que el visitante **active el moat** en el primer viewport.
 
-**Layout desktop (≥1024):** fila 1 (12 col): eyebrow + H1 a ancho completo (`<br>` entre oraciones desde `md`). Fila 2 (`mt-6`, `md:grid-cols-12 md:items-end`): lead en col 1–7 (máx 62ch); col 8–12 alineado a la derecha: CTAs, microcopy y sello de prueba. Fila 3 (`mt-8`): el instrumento a ancho del shell (§10). Padding `pt-10 md:pt-14 pb-16 md:pb-24`. A 1440×900 el instrumento entero queda en el primer viewport (≈ 64 nav + 366 bloque de texto [56 pad + 30 eyebrow + 128 H1 + 24 + 96 fila lead/CTA + 32] + 446 instrumento ≈ 876 px); a 1280×720 se ven el gráfico y la WO. Si el bloque de texto crece (p. ej. con `LangHint`), se acepta que el borde inferior del instrumento quede bajo el pliegue; nunca achicar el H1 para compensar.
+**Layout desktop (≥1024):** fila 1 (12 col): eyebrow + H1 a ancho completo (una oración por bloque `<span className="block">` **a todo ancho**, no solo desde `md`, con el `' '` entre bloques en el texto: 2 líneas desde `md` y 4 alineadas a las oraciones en el celular, nunca un corte a mitad de oración; en ES, "a las" va con espacio duro U+00A0 para que la línea no termine en la preposición — QA HV-02). Fila 2 (`mt-6`, `md:grid-cols-12 md:items-end`): lead en col 1–7 (máx 62ch); col 8–12 alineado a la derecha: CTAs, microcopy y sello de prueba. Fila 3 (`mt-8`): el instrumento a ancho del shell (§10). Padding `pt-10 md:pt-14 pb-16 md:pb-24`. A 1440×900 el instrumento entero queda en el primer viewport (≈ 64 nav + 366 bloque de texto [56 pad + 30 eyebrow + 128 H1 + 24 + 96 fila lead/CTA + 32] + 446 instrumento ≈ 876 px); a 1280×720 se ven el gráfico y la WO. Si el bloque de texto crece (p. ej. con `LangHint`), se acepta que el borde inferior del instrumento quede bajo el pliegue; nunca achicar el H1 para compensar.
 **Mobile (390):** eyebrow, H1 (40 px, 4 líneas), lead, CTAs apilados a ancho completo (`StartFree fullWidth`, ghost debajo), microcopy, sello; el instrumento debajo (autoplay al entrar ≥50 %).
 
 **Copy**
@@ -1168,7 +1198,7 @@ Cualquier input del visitante durante el autoplay: cancela timers, aplica `RESET
 - Contenedor `id="reefer-bridge"`, `stage overflow-hidden`, `aria-labelledby` a un H2 `sr-only`: EN *"Interactive demo: a reefer fault opens a work order"* / ES *"Demo interactiva: una falla de reefer abre una orden de trabajo"*.
 - **Cabecera** (44 px, `border-b border-line`, px-5): izquierda `LiveDot tone="steel" pulse` + "INTERACTIVE DEMO" / "DEMO INTERACTIVA" (eyebrow) + separador + `text-ui text-ink-2` "CI2244 · Reefer trailer · Pre-cooling in Yard 2" / "CI2244 · Caja refrigerada · Pre-enfriando en el patio 2"; derecha reloj `font-mono text-[13px] tnum text-ink` + `tag` "Demo data · time compressed" / "Datos de demo · tiempo comprimido".
 - **Cuerpo ≥1100 px:** `grid-cols-[minmax(0,6.6fr)_minmax(0,2.4fr)_minmax(0,4fr)] divide-x divide-line`, `min-h-[400px]` (a 1152 px: gráfico ≈ 585 px, puente ≈ 213 px, taller ≈ 354 px).
-  - **COLD CHAIN** (p-4/5): eyebrow "COLD CHAIN · RETURN AIR VS SETPOINT" / "CADENA DE FRÍO · AIRE DE RETORNO VS SETPOINT" + leyenda (Return air / Aire de retorno · Supply / Suministro · Setpoint 34.0°F · Alarm +8°F / Alarma +8°F); fila de estado mono 11 "Door closed · Fuel 62% · Continuous" / "Puerta cerrada · Diésel 62% · Continuo"; SVG (`viewBox 0 0 600 210`, `aspect-[600/210]`); fila lectura: valor `font-display text-[32px] font-semibold tnum` (ink en rango, `text-heat-warm` calentándose, `text-brand` en alarma — display ≥24 px OK) + delta mono 12 ("+14.6° over setpoint" / "+14.6° sobre el setpoint") + stepper + "View as table"; fila escenarios: "Break it:" + 3 botones.
+  - **COLD CHAIN** (p-4/5; ≥1100 `pt-4` como BRIDGE y SHOP, así los tres eyebrows comparten la línea — QA AD-09): eyebrow "COLD CHAIN · RETURN AIR VS SETPOINT" / "CADENA DE FRÍO · AIRE DE RETORNO VS SETPOINT" + leyenda (Return air / Aire de retorno · Supply / Suministro · Setpoint 34.0°F · Alarm +8°F / Alarma +8°F); fila de estado mono 11 "Door closed · Fuel 62% · Continuous" / "Puerta cerrada · Diésel 62% · Continuo"; SVG (`viewBox 0 0 600 210`, `aspect-[600/210]`); fila lectura: valor `font-display text-[32px] font-semibold tnum` (ink en rango, `text-heat-warm` calentándose, `text-brand` en alarma — display ≥24 px OK) + delta mono 12 ("+14.6° over setpoint" / "+14.6° sobre el setpoint") + stepper + "View as table"; fila escenarios: "Break it:" + 3 botones.
   - **BRIDGE** (p-4): eyebrow "BRIDGE" / "EL PUENTE"; tarjeta de regla (`plate p-3`): título `text-ui font-semibold` "Reefer fault → work order" / "Falla de reefer → orden de trabajo", switch, "Severity ≥" + Segmented, captions; chip `chip` "No duplicates · unit + fault" / "Sin duplicados · unidad + falla"; `DimensionLine` "≤ 60 s · one alert cycle" / "≤ 60 s · un ciclo de alertas" a la altura del conduit; log abajo.
   - **SHOP** (p-4): eyebrow "SHOP · TERMINAL 2 BOARD" / "TALLER · TABLERO TERMINAL 2"; stepper horizontal 4 puntos con labels (Open · Assigned · In progress · Completed / Abierta · Asignada · En proceso · Completada; el actual en ink con tick brand); slot `min-h-[220px]`: vacío = borde punteado `line-heavy` + *"A work order will open here."* / *"Aquí se va a abrir una orden de trabajo."*; WO = `ForgeCard`; acción + hint; filas "Also open"; toast; cierre; reset + nota.
 - **WO card (UI de producto, EN mientras el flag esté apagado; `lang="en"` en `/es`):** fila 1 `WO-2041` (`font-display text-[18px] font-semibold`) + `Pill reefer` + `Pill high`; `<dl>` en `text-ui`: Unit *CI2244 · reefer trailer* · Fault *Temp deviation · sev 3* · Snapshot *set 34.0°F · return 48.6°F · mode Continuous* · Operator action *Check reefer unit immediately* · Opened *2:14:52 a.m. · by Rigsmith*; pie mono `text-label text-faint` *"Opened by Rigsmith · typed by nobody"*; `Hallmark` abajo a la derecha. Strings ES listos para el flag: Unidad / Falla / Lecturas / Acción del operador / Abierta / "Desvío de temperatura · sev 3" / "Revisar la unidad de inmediato" / "por Rigsmith" / "La abrió Rigsmith · nadie tecleó nada" / "POR FALLA DE REEFER" / "ALTA".
@@ -1306,7 +1336,7 @@ Sin fotos (ni Unsplash ni stock).
 - `LangHint` debajo del nav cuando aplica.
 
 ### 14.2 Footer (`components/Footer.tsx`)
-`bg-surface-2 border-t border-line-strong`. Columnas: marca (Logo + *Your fleet, forged right. Shop software that talks to your reefers — work orders, parts, PM/DOT and AI invoice scanning on the ELD you already pay for.* / *Tu flota, forjada como se debe. Software de taller que le habla a tus reefers: órdenes de trabajo, partes, PM/DOT y escaneo de facturas con IA, sobre el ELD que ya pagas.*) · Product / Producto (Features, Pricing, Integrations → `/features#integrations`) · Company / Empresa (About, Contact → `/about#contact`) · Language / Idioma (`LangSwitch size="md"`). Fila inferior: *© {año} Rigsmith. All rights reserved. / © {año} Rigsmith. Todos los derechos reservados.* · *Log in to the app / Entrar a la app* · **Effects / Efectos**: `Segmented` sm *On | Reduced* / *Activados | Reducidos* (`label` "Motion effects / Efectos de movimiento"); si el SO pide movimiento reducido, mostrar *Reduced · set by your system* / *Reducidos · lo pide tu sistema* y deshabilitar "On".
+`bg-surface-2 border-t border-line-strong`. Columnas: marca (Logo + *Your fleet, forged right. Shop software that talks to your reefers — work orders, parts, PM/DOT and AI invoice scanning on the ELD you already pay for.* / *Tu flota, forjada como se debe. Software de taller que le habla a tus reefers: órdenes de trabajo, partes, PM/DOT y escaneo de facturas con IA, sobre el ELD que ya pagas.*) · Product / Producto (Features, Pricing, Integrations → `/features#integrations`) · Company / Empresa (About, y Contact → `/about#contact` **solo si `contactHref()` no es null**: sin email ese ancla está vacía, así que la columna lista solo About / Nosotros y el link vuelve solo cuando el dueño define `CONTACT_EMAIL` — QA CP-01-a) · Language / Idioma (`LangSwitch size="md"`). Fila inferior: *© {año} Rigsmith. All rights reserved. / © {año} Rigsmith. Todos los derechos reservados.* · *Log in to the app / Entrar a la app* · **Effects / Efectos**: `Segmented` sm *On | Reduced* / *Activados | Reducidos* (`label` "Motion effects / Efectos de movimiento"); si el SO pide movimiento reducido, mostrar *Reduced · set by your system* / *Reducidos · lo pide tu sistema* y deshabilitar "On".
 
 ### 14.3 404 (`pages/NotFound.tsx`)
 H1 **This unit isn't on the map. / Esta unidad no está en el mapa.** · *The page you're looking for moved or never existed.* / *La página que buscas se movió o nunca existió.* · link **Back to home → / Volver al inicio →**. Un punto `control` quieto sobre una grilla `.rs-grid` (sin animación).
@@ -1322,7 +1352,8 @@ H1 **This unit isn't on the map. / Esta unidad no está en el mapa.** · *The pa
 `canonical` = `location.origin + pathname`; alternates `hreflang="en"` (sin `/es`), `hreflang="es"` (con `/es`), `x-default` (EN).
 
 ### 14.5 App y scroll
-`App.tsx`: `EffectsProvider > LangProvider > PrimaryCtaProvider > SparkProvider >` [skip link, `ScrollManager`, `Meta`, `Nav`, `LangHint`, `<main id="main">` con `Suspense` (fallback `<div className="min-h-[60vh]" />`) y `Routes`, `Footer`, `SparkLayer`]. Rutas EN y ES explícitas (`/`, `/features`, `/pricing`, `/about`, `/es`, `/es/features`, `/es/pricing`, `/es/about`, `*`). `Home` eager; `Features`, `Pricing`, `About`, `NotFound` con `React.lazy`. Se quita la clase `grain`.
+`App.tsx`: `EffectsProvider > LangProvider > PrimaryCtaProvider > SparkProvider >` [skip link, `ScrollManager`, `Meta`, `Nav`, `LangHint`, `<main id="main">` con `RouteBoundary` (§7.3, QA PF-01) > `Suspense` (fallback `<div className="min-h-[calc(100dvh-4rem)]" />`: el alto del viewport menos el nav de 64 px; con `min-h-[60vh]` el footer se pintaba en el primer viewport y después saltaba, CLS 0.32) y `Routes`, `Footer`, `SparkLayer`]. Rutas EN y ES explícitas (`/`, `/features`, `/pricing`, `/about`, `/es`, `/es/features`, `/es/pricing`, `/es/about`, `*`). `Home` y `NotFound` eager (NotFound pesa ~0.7 KB gz y, lazy, su llegada movía el footer); `Features`, `Pricing`, `About` con `React.lazy` (QA PF-02, para cumplir CLS ≤ 0.02 de §16.1). Se quita la clase `grain`.
+`main.tsx` escucha `vite:preloadError` (chunk con el hash de un deploy anterior): si hay red, recarga **una** vez cada 30 s como máximo, y solo si la marca `rs-reload` se puede guardar y releer (storage bloqueado = nunca hay bucle); si no recarga, el error llega a `RouteBoundary` (QA PF-01).
 
 ---
 
@@ -1372,15 +1403,47 @@ sips -z 192 192 icon-512.png --out icon-192.png
 sips -z 180 180 icon-512.png --out apple-touch-icon.png
 ```
   El favicon (`favicon.svg`/`favicon.png`, tile oscuro) se conserva: es el ícono de marca, no el tema.
-- `public/sw.js` (mismo origen, sin dependencias):
+- `public/sw.js` (mismo origen, sin dependencias). **QA PF-03:** la primera visita carga JS, CSS y fuentes *antes* de que el SW controle la página, así que el `install` precarga lo que referencia el HTML de la shell (entry JS, CSS, las 2 fuentes precargadas) y, en un `try/catch` que nunca rompe la instalación, los chunks de las rutas lazy (los `import()` del entry) y geist-mono latin. Sin eso, recargar offline después de **una** visita quedaba en blanco (falla el check de §18). `CACHE` pasa a `rigsmith-v2`. No hay rama cache-first para las rutas de `SHELL` (fijaría el manifest y los íconos contra el `no-cache` de nginx). Solo HTML reemplaza la shell (`isHtml`):
 ```js
 /* Rigsmith — service worker mínimo (same-origin). Subir CACHE si cambia la lógica. */
-const CACHE = 'rigsmith-v1'
+const CACHE = 'rigsmith-v2'
 const SHELL = ['/', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png']
 const MAX_ASSETS = 80
 
+// La primera visita carga JS, CSS y fuentes ANTES de que este SW controle la página: si no
+// se precargan acá, recargar offline después de UNA visita quedaba en blanco (§18). Se leen
+// de la shell recién cacheada y salen del caché HTTP (assets con hash = inmutables).
+async function precache(c) {
+  const html = await (await c.match('/')).text()
+  const entry = [...new Set(html.match(/\/assets\/[\w.-]+\.(?:js|css|woff2)/g) || [])]
+  await c.addAll(entry) // entry JS + CSS + las 2 fuentes precargadas: sin esto no hay offline
+  // Extra (un fallo nunca rompe la instalación): chunks de las rutas lazy (los import() del
+  // entry) y geist-mono latin (la 3.ª fuente; solo el subset latin, no todos).
+  try {
+    const extra = new Set()
+    for (const url of entry) {
+      if (!/\.(?:js|css)$/.test(url)) continue
+      const res = await c.match(url)
+      if (!res) continue
+      const text = await res.text()
+      const found = url.endsWith('.js')
+        ? [...text.matchAll(/import\("\.\/([\w.-]+\.js)"\)/g)].map((m) => '/assets/' + m[1])
+        : text.match(/\/assets\/[\w-]+-latin-wght-normal-[\w-]+\.woff2/g) || []
+      for (const u of found) if (!entry.includes(u)) extra.add(u)
+    }
+    await Promise.all([...extra].map((u) => c.add(u).catch(() => {})))
+  } catch {
+    /* sin extras: las rutas lazy se cachean al visitarlas */
+  }
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()))
+  event.waitUntil(
+    caches
+      .open(CACHE)
+      .then((c) => c.addAll(SHELL).then(() => precache(c)))
+      .then(() => self.skipWaiting()),
+  )
 })
 
 self.addEventListener('activate', (event) => {
@@ -1397,6 +1460,11 @@ async function trim(cache) {
   for (const r of assets.slice(0, Math.max(0, assets.length - MAX_ASSETS))) await cache.delete(r)
 }
 
+// Solo HTML puede reemplazar la shell: navegar directo a /favicon.svg, /sw.js o al manifest no la pisa.
+function isHtml(res) {
+  return (res.headers.get('content-type') || '').includes('text/html')
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request
   if (req.method !== 'GET') return
@@ -1408,7 +1476,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          if (res.ok && isHtml(res)) {
             const copy = res.clone()
             caches.open(CACHE).then((c) => c.put('/', copy))
           }
@@ -1456,9 +1524,9 @@ self.addEventListener('fetch', (event) => {
 ### 16.1 Presupuesto (Home, gzip)
 | Ítem | Presupuesto | Notas |
 |---|---|---|
-| JS inicial de `/` (entry + chunks de Home) | **≤ 160 KB** | Hoy 114.7 KB en un solo chunk. Features/Pricing/About/404 con `React.lazy`. |
+| JS inicial de `/` (entry + chunks de Home) | **≤ 160 KB** | Medido 2026-11-30 (gzip -9): 147.3 KB. Features/Pricing/About con `React.lazy`; la 404 va eager (§14.5, QA PF-02). |
 | Chunk de cada ruta lazy | ≤ 45 KB | |
-| CSS total | ≤ 18 KB | Hoy 8.6 KB. |
+| CSS total | ≤ 18 KB | Medido 2026-11-30: 14.8 KB. |
 | Fuentes | 3 woff2 latin (22 + 29 + 30 KB) | Precarga de Space Grotesk y Geist latin (plugin §17.1). |
 | Imágenes en Home | 0 | Solo SVG inline. |
 | LCP | ≤ 1.8 s (4G medio) | LCP = texto del H1, sin fade. |
@@ -1595,7 +1663,8 @@ server {
   add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
 
   location /assets/ {
-    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    # Sin "always" (desvio de 17.1.c, misma intencion): solo las respuestas OK son inmutables; un 404 de un hash viejo no.
+    add_header Cache-Control "public, max-age=31536000, immutable";
     add_header X-Content-Type-Options "nosniff" always;
     try_files $uri =404;
   }
