@@ -1,13 +1,15 @@
-// Home cinematico de Rigsmith (F6). Orden segun el playbook competitivo
-// (docs/competitive cap 07): hero con la app real en escena -> prueba social
-// como panel de instrumentos -> el moat (plataforma agnostica) -> producto por
-// tabs -> el loop narrado -> comparacion honesta -> cierre de marca.
+// Home (spec §9): el hero ES el moat (El Puente en el primer viewport) -> prueba con
+// fecha -> La Forja (factura en ~3 s) -> producto -> integraciones -> bilingüe ->
+// comparación -> precio -> cierre de marca. Ritmo de bandas: bg / banda blanca / bg…
+// Cada sección es de su paquete (§17.0); acá solo el orden.
 import Hero from '../home/Hero'
 import InstrumentBand from '../home/InstrumentBand'
-import PlatformDiagram from '../home/PlatformDiagram'
+import Forge from '../home/Forge'
 import ProductTabs from '../home/ProductTabs'
-import FlowStory from '../home/FlowStory'
+import PlatformDiagram from '../home/PlatformDiagram'
+import Bilingual from '../home/Bilingual'
 import Compare from '../home/Compare'
+import PriceBand from '../home/PriceBand'
 import FinalCta from '../home/FinalCta'
 
 export default function Home() {
@@ -15,10 +17,12 @@ export default function Home() {
     <>
       <Hero />
       <InstrumentBand />
-      <PlatformDiagram />
+      <Forge />
       <ProductTabs />
-      <FlowStory />
+      <PlatformDiagram />
+      <Bilingual />
       <Compare />
+      <PriceBand />
       <FinalCta />
     </>
   )

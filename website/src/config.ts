@@ -1,10 +1,17 @@
-// URL de la app autenticada (a futuro: app.fleettracker.com). Hoy apunta al
-// deploy vivo en el VPS. El CTA "Start free" y "Log in" mandan aca.
+// Configuración del sitio de marketing (spec §7.2).
+// Uso:
+//   import { APP_URL, PROOF, FLAGS, contactHref } from '../config'
+//   <a href={APP_URL}>…</a>                       // links externos: <a> simple
+//   const mail = contactHref(); mail && <a href={mail}>Talk to us</a>  // sin email: no se renderiza
+//   PROOF.units, PROOF.asOf[lang]                 // números de prueba con fecha
+//   FLAGS.productUiEs ? copyEs : copyEn           // usar por verdad (as const: no comparar con ===)
+
+// URL de la app autenticada (a futuro: dominio propio). Hoy apunta al deploy
+// vivo en el VPS. El CTA "Start free" y "Log in" mandan acá.
 export const APP_URL =
   'https://fleet-tracker-fleettracker-pov0zh-95b032-187-77-255-150.sslip.io'
 
-// Fotos reales de flota (Unsplash) que la app ya usa en el login: on-brand y
-// permitidas por la CSP (images.unsplash.com). Se reusan en el sitio.
+/** @deprecated El rediseño no carga fotos externas. No importar (queda por compatibilidad del Hero viejo). */
 export const PHOTOS = {
   // El hero la renderiza al 16% de opacidad como fondo: no hace falta 1600px/q80
   highway:
@@ -16,3 +23,31 @@ export const PHOTOS = {
   fleet:
     'https://images.unsplash.com/photo-1591768793355-74d04bb6608f?auto=format&fit=crop&w=1600&q=80',
 }
+
+/** DUEÑO: completar (§19.1). Vacío => no se renderiza ningún "Talk to us". */
+export const CONTACT_EMAIL: string = ''
+
+/** `mailto:${CONTACT_EMAIL}` o null si no hay email. */
+export function contactHref(): string | null {
+  const email = CONTACT_EMAIL.trim()
+  return email ? `mailto:${email}` : null
+}
+
+/** Números de trabajo de la flota real (confirmar con el dueño, §19.2). Mostrar siempre con fecha. */
+export const PROOF = {
+  units: 430,
+  trucks: 140,
+  trailers: 290,
+  terminals: 5,
+  scanSeconds: 3,
+  fleetSafePct: 94.2,
+  fleetSafeDeltaPts: 1.8,
+  asOf: { en: 'Nov 2026', es: 'nov 2026' },
+} as const
+
+export const FLAGS = {
+  productUiEs: false, // UI del producto en ES dentro de demos/mocks (G7.2). Hasta entonces: inglés + lang="en"
+  esInvoiceSample: false, // muestra "Factura (ES)" en La Forja (requiere validar ≥3 facturas reales)
+  spanishSupport: false, // permite decir "onboarding y soporte en español"
+  namedReeferOems: false, // permite nombrar OEMs de reefer en copy público
+} as const

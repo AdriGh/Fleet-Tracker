@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Ícono de la app para macOS: placa anvil en la grilla de Apple (824 px a 100 px del
+       borde, esquinas ~185 px) con la marca de Rigsmith, los mismos trazos y colores que
+       website/public/icons/icon.svg. Fuente de build/icon.icns y build/icon.png. -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c1c20"/>
+      <stop offset="1" stop-color="#121215"/>
+    </linearGradient>
+    <filter id="lift" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000000" flood-opacity="0.26"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#plate)" filter="url(#lift)"/>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="2"/>
+  <g transform="translate(100 100) scale(4.12)">
+    <g transform="translate(22 23) scale(0.8)">
+      <g transform="translate(8 0) skewX(-7)">
+        <path fill="#f4f4f5" d="M88 34 H130 Q154 34 154 57 V79 Q154 96 136 101 L164 152 L138 160 L110 104 H88 V82 H118 Q128 82 128 73 V63 Q128 56 118 56 H88 Z"/>
+        <path fill="#ff4438" fill-rule="evenodd" transform="rotate(-45 65 40)" d="M51 58 L51 36 L58 26 L72 26 L79 36 L79 58 Z M58 26 H72 V43 Q72 50 65 50 Q58 50 58 43 Z"/>
+        <path fill="#ff4438" d="M57 50 H74 L71.5 136 H59.5 Z"/>
+        <path fill="#ff4438" fill-rule="evenodd" d="M67 133 L81.7 141.5 V158.5 L67 167 L52.3 158.5 V141.5 Z M67 141 L74.8 145.5 V154.5 L67 159 L59.2 154.5 V145.5 Z"/>
+      </g>
+    </g>
+  </g>
+</svg>

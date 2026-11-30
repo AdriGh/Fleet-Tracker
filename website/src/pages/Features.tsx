@@ -1,245 +1,242 @@
-// Features hub (cap 07 del playbook): una seccion por area del producto,
-// alternando texto | mock hi-fi en frame de browser. Cada claim con numero
-// duro donde lo hay. Teaser de integraciones al pie (ancla #integrations,
-// linkeada desde el footer).
-import { ArrowRight, CheckCircle } from '@phosphor-icons/react'
-import { Link } from 'react-router-dom'
+// Features (spec §11): cabecera → índice sticky con scrollspy (columna de 220 px en desktop,
+// barra de chips sticky en mobile) → 6 áreas núcleo (texto | mock, alternando) → soporte
+// (4 tarjetas compactas con su mini-dato) → "A day on Rigsmith" (scrubber) → integraciones
+// honestas → CTA. Copy EN/ES exacto en features/copy.ts. Mocks compartidos con el Home.
+// Sin scroll horizontal a 390 px: todo hijo de grid con min-w-0 y mocks con container queries.
+// Anclas: las secciones leen --fx-anchor (nav 64 + barra de chips en mobile) como
+// scroll-margin-top inline (el [id] global de styles.css no deja que una utilidad lo pise).
+import type { ReactNode } from 'react'
+import { ArrowRight, Check } from '@phosphor-icons/react'
 import Reveal from '../components/Reveal'
-import { APP_URL } from '../config'
-import { btnPrimary, btnGhost, shell, eyebrow } from '../ui'
+import { SectionHead } from '../components/SectionHead'
+import { StartFree } from '../components/StartFree'
+import { LangLink, useCopy, useLang } from '../components/i18n'
+import { btnGhost, btnLg, chip, eyebrow, link, plate, shell } from '../ui'
 import {
   BrowserFrame,
   ColdChainMock,
-  DvirMock,
-  LiveMapMock,
   PartsMock,
   PmMock,
-  ReportsMock,
+  UnitProfileMock,
   WorkOrdersMock,
 } from '../home/mocks'
+import { BridgeMini } from '../features/BridgeMini'
+import { DayReplay } from '../features/DayReplay'
+import { FeatureChips, FeatureIndex, useScrollSpy, type IndexGroup } from '../features/FeatureIndex'
+import { Integrations } from '../features/Integrations'
+import { Sentences } from '../features/Sentences'
+import { FEATURES_EN, FEATURES_ES, type AreaCopy, type AreaId } from '../features/copy'
 
-type Area = {
-  id: string
-  kicker: string
-  title: string
-  body: string
-  bullets: string[]
-  chip?: string
-  path: string
-  mock: React.ReactNode
+const CORE_IDS: AreaId[] = ['reefer-wo', 'work-orders', 'parts', 'pm', 'units', 'cold-chain']
+const SUPPORT_IDS = ['supporting', 'day', 'integrations'] as const
+const SPY_IDS: readonly string[] = [...CORE_IDS, ...SUPPORT_IDS]
+
+// Visual de cada área: BridgeMini (estático) o la mock de la app en su frame.
+const VISUAL: Record<AreaId, () => ReactNode> = {
+  'reefer-wo': () => <BridgeMini />,
+  'work-orders': () => (
+    <BrowserFrame path="work-orders">
+      <WorkOrdersMock />
+    </BrowserFrame>
+  ),
+  parts: () => (
+    <BrowserFrame path="parts">
+      <PartsMock />
+    </BrowserFrame>
+  ),
+  pm: () => (
+    <BrowserFrame path="pm">
+      <PmMock />
+    </BrowserFrame>
+  ),
+  units: () => (
+    <BrowserFrame path="units/402">
+      <UnitProfileMock />
+    </BrowserFrame>
+  ),
+  'cold-chain': () => (
+    <BrowserFrame path="cold-chain">
+      <ColdChainMock />
+    </BrowserFrame>
+  ),
 }
 
-const AREAS: Area[] = [
-  {
-    id: 'work-orders',
-    kicker: 'AI invoice scan · Work orders',
-    title: 'Scan the invoice. The work order writes itself.',
-    body: 'Drop the shop’s PDF or a photo. The AI reads it, matches your units, and fills the whole order.',
-    bullets: [
-      'Vendor, units, parts, and labor auto-filled in about 3 seconds',
-      'Multi-unit invoices split into parent and child orders (4 / 4.1) without duplicating cost',
-      'Printable invoice that matches the shop’s, with your own numbering',
-      'The original PDF stays attached to the order',
-    ],
-    chip: '~3s per invoice',
-    path: 'work-orders',
-    mock: <WorkOrdersMock />,
-  },
-  {
-    id: 'dvir',
-    kicker: 'DVIR compliance',
-    title: 'Inspections that file themselves',
-    body: 'Daily reports build straight from the ELD as drivers sign. Nobody chases paper.',
-    bullets: [
-      'Defects land the moment the driver submits, flagged by severity',
-      'Unsafe units surface instantly, with a resolve workflow and history',
-      'Daily boards per terminal, plus who is missing their DVIR',
-      'Exports that mirror your compliance spreadsheet, cell for cell',
-    ],
-    path: 'dvir',
-    mock: <DvirMock />,
-  },
-  {
-    id: 'pm',
-    kicker: 'PM tracker · DOT',
-    title: 'Preventive maintenance on real mileage',
-    body: 'Odometers sync from telematics. Alerts fire before a service is due, not after.',
-    bullets: [
-      'No manual meter entry, ever',
-      'Alerts ahead of every service interval, per unit',
-      'Annual DOT inspections tracked on the same board',
-      'Closing a work order resets the PM clock automatically',
-    ],
-    path: 'pm',
-    mock: <PmMock />,
-  },
-  {
-    id: 'cold-chain',
-    kicker: 'Cold chain',
-    title: 'A load never spoils quietly',
-    body: 'Reefer setpoints and return air, watched around the clock.',
-    bullets: [
-      'Setpoint vs return temperature per reefer, polled continuously',
-      'Alarms hit before the temperature does',
-      'A reefer fault can open its own work order',
-    ],
-    path: 'cold-chain',
-    mock: <ColdChainMock />,
-  },
-  {
-    id: 'map',
-    kicker: 'Live map',
-    title: 'Every truck, every terminal, one map',
-    body: 'Native, not an embedded afterthought.',
-    bullets: [
-      'Location, duty status, fuel and DEF for the whole fleet',
-      'Open defects overlaid on the units that carry them',
-      'Views per terminal for dispatch',
-    ],
-    path: 'map',
-    mock: <LiveMapMock />,
-  },
-  {
-    id: 'parts',
-    kicker: 'Parts · Vendors · POs',
-    title: 'The parts room, accounted for',
-    body: 'On-hand counts, reorder points, and purchasing in the same loop as the work orders.',
-    bullets: [
-      'Inventory with bins, on-hand and reorder points',
-      'Low stock feeds QuickBuy: one click from shortage to purchase order',
-      'Receiving updates stock and cost automatically',
-      'Parts used on WOs draw from inventory at real cost',
-    ],
-    path: 'parts',
-    mock: <PartsMock />,
-  },
-  {
-    id: 'reports',
-    kicker: 'Reports & analytics',
-    title: 'Know where the money goes',
-    body: 'Every closed order rolls up the moment it closes.',
-    bullets: [
-      'Spend by category, unit, and month',
-      'Parts vs labor split at a glance',
-      'Date presets or custom ranges, filtered by terminal',
-      'CSV export of everything',
-    ],
-    path: 'reports',
-    mock: <ReportsMock />,
-  },
-]
+const KICKER = 'font-mono text-eyebrow text-faint' // copy ya en mayúsculas ("POs" intacto)
 
-const INTEGRATION_CATS: Array<[string, string]> = [
-  ['Any ELD / telematics', 'odometer · DVIR · fault codes'],
-  ['Any TMS', 'dispatch · loads'],
-  ['Fuel cards', 'transactions · MPG'],
-  ['Parts suppliers', 'catalog · pricing'],
-  ['QuickBooks & accounting', 'invoices · ledger'],
-]
+// Desktop ≥1280 (columna de contenido de 884 px junto al índice): texto 4/11 | mock 7/11 con
+// 40 px de aire → frame de ~537 px, por encima del corte de 520 px de las mocks (columnas,
+// cabeceras y rieles completos). Debajo de xl el texto va arriba y la mock abajo, a lo ancho.
+const AREA_GRID = 'grid gap-y-10 xl:items-center xl:gap-x-10'
+const AREA_COLS = 'xl:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]'
+const AREA_COLS_FLIP = 'xl:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]'
+
+/** Mini-dato de soporte: solo parte después de un "·" ("today 128 ·" / "3 open defects"),
+ *  nunca dentro de un segmento ("3 / open defects"). Mismo texto, espacios duros. */
+function datumText(s: string) {
+  return s
+    .split(' · ')
+    .map((seg) => seg.replace(/ /g, '\u00a0'))
+    .join('\u00a0· ')
+}
+
+/** Columna de un área: con Reveal o, en la primera (primer viewport: su cuerpo es el LCP en
+ *  mobile y su visual entra en el de desktop), un <div> estático con las mismas clases. */
+function Col({ reveal, delay, className, children }: { reveal: boolean; delay?: number; className: string; children: ReactNode }) {
+  return reveal ? (
+    <Reveal delay={delay} className={className}>
+      {children}
+    </Reveal>
+  ) : (
+    <div className={className}>{children}</div>
+  )
+}
+
+function Area({ a, flip, extra, reveal = true }: { a: AreaCopy; flip: boolean; extra?: ReactNode; reveal?: boolean }) {
+  return (
+    <section
+      id={a.id}
+      aria-labelledby={`${a.id}-title`}
+      className="border-t border-line-strong py-12 first:border-t-0 first:pt-8 md:py-16 lg:first:pt-0"
+      style={{ scrollMarginTop: 'var(--fx-anchor, 88px)' }}
+    >
+      <div className={`${AREA_GRID} ${flip ? AREA_COLS_FLIP : AREA_COLS}`}>
+        <Col reveal={reveal} className={`min-w-0 ${flip ? 'xl:order-2' : ''}`}>
+          <p className={KICKER}>{a.kicker}</p>
+          <h2
+            id={`${a.id}-title`}
+            tabIndex={-1}
+            className="mt-4 max-w-[22ch] font-display text-[clamp(1.625rem,1.25rem+1.1vw,2.125rem)] font-bold leading-[1.08] tracking-[-0.028em] text-ink"
+          >
+            <Sentences text={a.title} />
+          </h2>
+          <p className="mt-4 max-w-[60ch] text-body text-ink-2">{a.body}</p>
+          <ul className="mt-6 space-y-2.5">
+            {a.bullets.map((b) => (
+              <li key={b} className="flex gap-3 text-[15px] leading-relaxed text-ink">
+                <Check aria-hidden="true" size={16} weight="bold" className="mt-[5px] flex-none text-ink" />
+                <span>{b}</span>
+              </li>
+            ))}
+          </ul>
+          {(a.chip || extra) && (
+            <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
+              {a.chip && <span className={chip}>{a.chip}</span>}
+              {extra}
+            </div>
+          )}
+        </Col>
+        <Col reveal={reveal} delay={0.08} className={`min-w-0 ${flip ? 'xl:order-1' : ''}`}>
+          {VISUAL[a.id]()}
+        </Col>
+      </div>
+    </section>
+  )
+}
 
 export default function Features() {
+  const t = useCopy({ en: FEATURES_EN, es: FEATURES_ES })
+  const lang = useLang()
+  const { active, pin } = useScrollSpy(SPY_IDS)
+
+  const label = (id: keyof typeof t.index.items) => t.index.items[id]
+  const groups: IndexGroup[] = [
+    { title: t.index.core, items: CORE_IDS.map((id) => ({ id, label: label(id) })) },
+    { title: t.index.supporting, items: SUPPORT_IDS.map((id) => ({ id, label: label(id) })) },
+  ]
+  const allItems = groups.flatMap((g) => g.items)
+
   return (
     <>
-      <section className={`${shell} pb-10 pt-20`}>
-        <Reveal className="max-w-2xl">
-          <p className={eyebrow}>Features</p>
-          <h1 className="mt-3 font-display text-4xl font-semibold leading-[1.1] tracking-[-0.02em] sm:text-5xl">
-            Everything Rigsmith does
-          </h1>
-          <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted">
-            The whole maintenance loop, native in one dashboard. Every screen
-            below is the real product, running a real fleet today.
-          </p>
-        </Reveal>
-      </section>
+      {/* 1 · Cabecera */}
+      <header className={`${shell} py-16`}>
+        <SectionHead as="h1" eyebrow={t.eyebrow} title={t.h1} sub={t.lead} />
+        {lang === 'es' && <p className="mt-4 max-w-[62ch] text-small text-faint">{t.uiNote}</p>}
+      </header>
 
-      {AREAS.map((a, i) => (
-        <section
-          key={a.id}
-          id={a.id}
-          className={i % 2 ? 'border-y border-line/60 bg-surface/30' : ''}
-        >
-          <div className={`${shell} grid items-center gap-10 py-16 md:grid-cols-2 md:gap-14 md:py-20`}>
-            <Reveal className={i % 2 ? 'md:order-2' : ''}>
-              <p className={eyebrow}>{a.kicker}</p>
-              <h2 className="mt-3 font-display text-2xl font-bold tracking-[-0.02em] sm:text-3xl">
-                {a.title}
+      {/* 2–6 · Índice + contenido. --fx-anchor: nav 64 + barra de chips (mobile). */}
+      <div className="relative [--fx-anchor:132px] lg:[--fx-anchor:96px]">
+        <FeatureChips label={t.index.label} items={allItems} active={active} pin={pin} className="lg:hidden" />
+
+        <div className={`${shell} lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-x-12`}>
+          <aside className="hidden lg:block">
+            <FeatureIndex label={t.index.label} groups={groups} active={active} pin={pin} />
+          </aside>
+
+          <div className="min-w-0">
+            {t.areas.map((a, i) => (
+              <Area
+                key={a.id}
+                a={a}
+                flip={i % 2 === 1}
+                // §6.2: sin Reveal en el primer viewport (el cuerpo de la 1.ª área es el LCP a 390).
+                reveal={i > 0}
+                extra={
+                  a.id === 'reefer-wo' ? (
+                    <LangLink
+                      to="/#reefer-bridge"
+                      className={`${link} inline-flex min-h-11 items-center gap-1.5 text-[15px]`}
+                    >
+                      {t.runIt}
+                      <ArrowRight aria-hidden="true" size={15} weight="bold" />
+                    </LangLink>
+                  ) : undefined
+                }
+              />
+            ))}
+
+            {/* 4 · Soporte: una fila densa de 4 tarjetas, cada una con su mini-dato mono. */}
+            <section
+              id="supporting"
+              aria-labelledby="supporting-title"
+              className="border-t border-line-strong py-12 md:py-16"
+              style={{ scrollMarginTop: 'var(--fx-anchor, 88px)' }}
+            >
+              <h2 id="supporting-title" tabIndex={-1} className={eyebrow}>
+                {t.supporting.title}
               </h2>
-              <p className="mt-3 text-[15px] leading-relaxed text-muted">{a.body}</p>
-              <ul className="mt-6 space-y-3">
-                {a.bullets.map((b) => (
-                  <li key={b} className="flex items-start gap-3">
-                    <CheckCircle
-                      size={20}
-                      weight="fill"
-                      className="mt-0.5 shrink-0 text-brand-bright"
-                    />
-                    <span className="text-[15px] leading-relaxed text-ink">{b}</span>
-                  </li>
-                ))}
-              </ul>
-              {a.chip && (
-                <span className="mt-6 inline-flex items-center rounded-full border border-line bg-panel px-3.5 py-1.5 font-mono text-[11.5px] text-brand-bright">
-                  {a.chip}
-                </span>
-              )}
-            </Reveal>
-            <Reveal delay={0.08} className={i % 2 ? 'md:order-1' : ''}>
-              <BrowserFrame path={a.path}>{a.mock}</BrowserFrame>
-            </Reveal>
+              <Reveal className="mt-5">
+                <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  {t.supporting.cards.map((s) => (
+                    <li key={s.title} className={`${plate} flex min-w-0 flex-col p-5`}>
+                      <h3 className="font-display text-[17px] font-semibold tracking-[-0.015em] text-ink">{s.title}</h3>
+                      <p className="mb-4 mt-2 text-small text-muted">{s.body}</p>
+                      {/* En xl (4 tarjetas de ~212 px) algunos datos van en 2 líneas: todos
+                          reservan 2 (1 + 12 + 2×18 px) para que las 4 hairlines alineen. */}
+                      <p className="mt-auto border-t border-line pt-3 font-mono text-[12px] leading-[18px] text-ink-2 tnum xl:min-h-[49px]">
+                        {datumText(s.datum)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </Reveal>
+            </section>
+
+            {/* 5 · Un día en Rigsmith */}
+            <div className="border-t border-line-strong">
+              <DayReplay id="day" titleId="day-title" />
+            </div>
+
+            {/* 6 · Integraciones */}
+            <Integrations id="integrations" copy={t.integrations} />
           </div>
-        </section>
-      ))}
+        </div>
+      </div>
 
-      {/* ---------- Integraciones (ancla del footer) ---------- */}
-      <section id="integrations" className={`${shell} py-20`}>
-        <Reveal className="max-w-2xl">
-          <p className={eyebrow}>Integrations</p>
-          <h2 className="mt-3 font-display text-2xl font-bold tracking-[-0.02em] sm:text-3xl">
-            Plugs into the stack you already pay for
-          </h2>
-          <p className="mt-3 text-[15px] leading-relaxed text-muted">
-            Rigsmith is telematics-agnostic by design: adapters read your ELD,
-            your TMS, and your fuel cards into one canonical copy of the fleet,
-            and automations push results where they belong. QuickBooks is first
-            in line on the accounting side.
-          </p>
-        </Reveal>
-        <Reveal delay={0.08} className="mt-8 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-          {INTEGRATION_CATS.map(([title, sub]) => (
-            <div key={title} className="rounded-xl border border-line bg-surface px-4 py-3">
-              <p className="text-[13.5px] font-semibold text-ink">{title}</p>
-              <p className="mt-0.5 font-mono text-[10px] tracking-[0.04em] text-faint">{sub}</p>
-            </div>
-          ))}
-        </Reveal>
-        <Reveal delay={0.12} className="mt-6">
-          <p className="text-sm text-muted">
-            Running an ELD we have not met yet? The adapter framework was built
-            for exactly that. Tell us what you run when you sign up.
-          </p>
-        </Reveal>
-      </section>
-
-      {/* ---------- CTA ---------- */}
-      <section className={`${shell} pb-24`}>
+      {/* 7 · CTA (placa blanca, como las de Pricing y About). Texto y botones lado a lado
+          solo desde lg: en tablet el H2 quedaba en ~190 px ("Míralo con / tu propia / flota.");
+          debajo de lg el texto va a todo el ancho y los botones en fila debajo (sm). */}
+      <section className={`${shell} pb-16 md:pb-24`}>
         <Reveal>
-          <div className="flex flex-wrap items-center justify-between gap-6 rounded-[2rem] border border-line bg-panel px-8 py-10">
-            <div>
-              <h2 className="font-display text-2xl font-bold tracking-[-0.02em] sm:text-3xl">
-                See it on your own fleet
-              </h2>
-              <p className="mt-2 text-[15px] text-muted">
-                Free to start. Connect your ELD and scan your first invoice today.
-              </p>
+          <div className="flex flex-col gap-8 rounded-plate border border-line-strong bg-surface px-5 py-10 shadow-plate sm:px-8 md:px-12 md:py-14 lg:flex-row lg:items-center lg:justify-between lg:gap-12">
+            <div className="min-w-0">
+              <h2 className="max-w-[22ch] font-display text-h2 text-ink">{t.cta.title}</h2>
+              <p className="mt-4 max-w-[52ch] text-lead text-muted">{t.cta.sub}</p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <a href={APP_URL} className={btnPrimary}>
-                Start free <ArrowRight size={18} weight="bold" />
-              </a>
-              <Link to="/pricing" className={btnGhost}>
-                See pricing
-              </Link>
+            <div className="flex flex-none flex-col gap-3 sm:flex-row sm:items-center">
+              <StartFree size="lg" fullWidth className="sm:w-auto" />
+              <LangLink to="/pricing" className={`${btnLg(btnGhost)} w-full sm:w-auto`}>
+                {t.cta.pricing}
+              </LangLink>
             </div>
           </div>
         </Reveal>

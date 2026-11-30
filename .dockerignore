@@ -41,6 +41,7 @@ roster.csv
 
 # Material que no corre en produccion
 mockups
+desktop
 sandbox
 docs
 graphify-out

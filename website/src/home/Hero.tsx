@@ -1,326 +1,160 @@
-// Hero cinematico: la escena cuenta el pitch literal — una factura de taller
-// se escanea (beam) y la work order se escribe sola al lado. Composicion en
-// 3D leve (perspective + rotate) que se aplana al scrollear; loop de ~7s.
-// Con prefers-reduced-motion se muestra el estado final, sin loop ni tilt.
-import { useRef } from 'react'
-import {
-  motion,
-  useReducedMotion,
-  useScroll,
-  useTransform,
-} from 'motion/react'
-import { ArrowRight, CheckCircle, Lightning } from '@phosphor-icons/react'
-import { APP_URL, PHOTOS } from '../config'
-import { btnPrimary, btnGhost, shell, eyebrow } from '../ui'
-import { Pill } from './instrument'
+// Hero + El Puente (spec §9.1, §10). El hero ES el moat: el H1 cuenta la falla de las 2:14 a.m.
+// y el instrumento la hace pasar en el primer viewport. useBridge() vive acá UNA vez: el LED del
+// H1 y el instrumento leen el mismo estado. El H1 nunca hace fade-in (es el LCP).
+import { Fragment, useEffect, useRef, type MouseEvent } from 'react'
+import { ArrowDown } from '@phosphor-icons/react'
+import { LiveDot } from '../components/LiveDot'
+import { StartFree } from '../components/StartFree'
+import { useCopy } from '../components/i18n'
+import { PROOF } from '../config'
+import { PER_ASSET, TRIAL_DAYS } from '../lib/pricing'
+import { btnGhost, btnLg, eyebrow, shell } from '../ui'
+import { Instrument } from '../experience/bridge/Instrument'
+import { ledOn } from '../experience/bridge/reducer'
+import { useBridge } from '../experience/bridge/useBridge'
 
-const CYCLE = 7
+const EN = {
+  eyebrow: 'Fleet maintenance · Shop × cold chain',
+  h1a: 'A reefer faults at',
+  h1b: 'The work order opens itself.',
+  lead:
+    'Rigsmith is the shop software that talks to your reefers. A fault opens its own work order — unit, fault and temps attached — and your shop closes it like any other job. All on the ELD you already pay for.',
+  watch: 'Watch it happen',
+  micro: (days: number, price: number) => `${days} days free · no card · then $${price} per asset/mo`,
+  // Sello "LIVE IN PRODUCTION · 430 UNITS · 5 TERMINALS", en dos piezas para cortar limpio.
+  stampLead: 'Live in production',
+  stampFacts: (units: number, terminals: number) => `${units} units · ${terminals} terminals`,
+}
+const ES: typeof EN = {
+  eyebrow: 'Mantenimiento de flota · Taller × cadena de frío',
+  // "a las" va con espacio duro (U+00A0): la línea nunca termina en la preposición ("…falla a / las").
+  h1a: 'Un reefer falla a las',
+  h1b: 'La orden de trabajo se abre sola.',
+  lead:
+    'Rigsmith es el software de taller que le habla a tus reefers. Una falla abre su propia orden de trabajo —con la unidad, la falla y las temperaturas— y tu taller la cierra como cualquier otro trabajo. Todo sobre el ELD que ya pagas.',
+  watch: 'Míralo pasar',
+  micro: (days: number, price: number) => `${days} días gratis · sin tarjeta · luego $${price} por unidad al mes`,
+  stampLead: 'En producción',
+  stampFacts: (units: number, terminals: number) => `${units} unidades · ${terminals} terminales`,
+}
 
-// Aparece en la fraccion `at` del ciclo y se desvanece al final (loop).
-function Stage({
-  at,
-  className = '',
-  children,
-}: {
-  at: number
-  className?: string
-  children: React.ReactNode
-}) {
-  const reduce = useReducedMotion()
-  if (reduce) return <div className={className}>{children}</div>
+/** LED del H1: off (line-heavy) → alarm (brand-bright + halo que se apaga a los 1.2 s; el punto
+ *  queda rojo mientras la alarma de temperatura siga activa) → cool (vuelve a acero en 360 ms). */
+function Led({ on, reduced }: { on: boolean; reduced: boolean }) {
+  const halo = useRef<HTMLSpanElement>(null)
+  const prev = useRef(on)
+  useEffect(() => {
+    if (on && !prev.current && !reduced) {
+      halo.current?.animate([{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], {
+        duration: 1200,
+        easing: 'ease-out',
+      })
+    }
+    prev.current = on
+  }, [on, reduced])
   return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: [0, 0, 1, 1, 0], y: [8, 8, 0, 0, 0] }}
-      transition={{
-        duration: CYCLE,
-        times: [0, Math.max(0.01, at - 0.02), at, 0.93, 0.97],
-        repeat: Infinity,
-        ease: 'easeOut',
-      }}
+    <span
+      aria-hidden="true"
+      className="relative mr-[0.2em] inline-block h-[0.18em] w-[0.18em] -translate-y-[0.14em] rounded-full bg-line-heavy align-middle"
     >
-      {children}
-    </motion.div>
+      <span
+        className="absolute inset-0 rounded-full bg-brand-bright"
+        style={{ opacity: on ? 1 : 0, transition: on ? 'none' : 'opacity 360ms cubic-bezier(0.2, 0.7, 0.2, 1)' }}
+      />
+      <span
+        ref={halo}
+        className="absolute inset-0 rounded-full opacity-0"
+        style={{ boxShadow: '0 0 0.35em color-mix(in oklab, var(--color-brand-bright) 60%, transparent)' }}
+      />
+    </span>
   )
 }
 
-const INVOICE_LINES: Array<[string, string]> = [
-  ['Brake chamber T30 (x2)', '368.00'],
-  ['Slack adjuster', '96.40'],
-  ['Shop labor 6.5 hr', '617.50'],
-  ['DEF filter', '38.20'],
-  ['Coolant hose', '61.90'],
-  ['Shop supplies', '102.50'],
-]
-
-function InvoicePanel() {
-  const reduce = useReducedMotion()
+/** Texto con separadores " · " que solo corta DESPUÉS de un "·": cada tramo va en nowrap con su
+ *  "·" pegado al final (nunca "CADENA / DE FRÍO" ni una línea que empiece con "·"). El texto y el
+ *  nombre accesible quedan iguales. */
+function Dotted({ text }: { text: string }) {
+  const parts = text.split(' · ')
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl shadow-black/60">
-      {/* Beam de escaneo (solo transform: nada de animar `top`/layout) */}
-      {!reduce && (
-        <motion.div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-1 top-0 z-10 h-16"
-          initial={{ y: 8, opacity: 0 }}
-          animate={{ y: [8, 8, 290, 290], opacity: [0, 1, 1, 0] }}
-          transition={{
-            duration: CYCLE,
-            times: [0, 0.04, 0.32, 0.35],
-            repeat: Infinity,
-            ease: 'linear',
-          }}
-        >
-          <div className="h-full bg-gradient-to-b from-transparent via-brand-bright/20 to-transparent" />
-          <div className="absolute inset-x-0 top-1/2 h-px bg-brand-bright shadow-[0_0_14px_#ff4438]" />
-        </motion.div>
-      )}
-      <div className="border-b border-line px-5 py-3.5">
-        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-faint">
-          R&amp;D Truck Repair
-        </p>
-        <p className="mt-0.5 font-display text-[15px] font-semibold text-ink">
-          Invoice #48213
-        </p>
-      </div>
-      <div className="space-y-2.5 px-5 py-4">
-        {INVOICE_LINES.map(([desc, amt]) => (
-          <div
-            key={desc}
-            className="flex items-baseline justify-between gap-3 text-[12px]"
-          >
-            <span className="text-muted">{desc}</span>
-            <span className="font-mono text-faint tabular-nums">${amt}</span>
-          </div>
-        ))}
-        <div className="flex items-baseline justify-between border-t border-line pt-2.5 text-[12px]">
-          <span className="font-semibold text-ink">Total</span>
-          <span className="font-mono font-semibold text-ink tabular-nums">
-            $1,284.50
-          </span>
-        </div>
-      </div>
-    </div>
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && ' '}
+          <span className="whitespace-nowrap">{i < parts.length - 1 ? `${part} ·` : part}</span>
+        </Fragment>
+      ))}
+    </>
   )
 }
-
-// Labels estaticos (la WO "espera" sus campos); solo los VALORES aparecen en
-// escena, asi el panel nunca se ve vacio durante el loop.
-function WoRow({
-  label,
-  at,
-  children,
-}: {
-  label: string
-  at: number
-  children: React.ReactNode
-}) {
-  return (
-    <div className="flex min-h-[24px] items-center justify-between gap-3">
-      <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6b6b76]">
-        {label}
-      </span>
-      <Stage at={at}>
-        <span className="text-[12.5px] text-ink">{children}</span>
-      </Stage>
-    </div>
-  )
-}
-
-function WoLine({ label, amt, at }: { label: string; amt: string; at: number }) {
-  return (
-    <div className="flex min-h-[20px] items-baseline justify-between text-[12px]">
-      <span className="text-muted">{label}</span>
-      <Stage at={at}>
-        <span className="font-mono text-muted tabular-nums">${amt}</span>
-      </Stage>
-    </div>
-  )
-}
-
-function WorkOrderPanel() {
-  return (
-    <div className="overflow-hidden rounded-2xl border border-[#27272b] bg-panel shadow-2xl shadow-black/60">
-      <div className="flex items-center justify-between border-b border-[#232327] px-5 py-3.5">
-        <div>
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#6b6b76]">
-            Work order
-          </p>
-          <p className="mt-0.5 font-display text-[15px] font-semibold text-ink">
-            WO-1201
-          </p>
-        </div>
-        <Stage at={0.86}>
-          <Pill kind="ready" />
-        </Stage>
-      </div>
-      <div className="space-y-3 px-5 py-4">
-        <WoRow label="Vendor" at={0.42}>
-          R&amp;D Truck Repair
-        </WoRow>
-        <WoRow label="Unit" at={0.5}>
-          <span className="rounded-md border border-line bg-surface-2 px-2 py-0.5 font-mono text-[11px]">
-            402
-          </span>
-        </WoRow>
-        <div className="space-y-2 border-t border-[#232327] pt-3">
-          <WoLine label="Parts (4)" amt="564.50" at={0.58} />
-          <WoLine label="Labor · 6.5 hr" amt="617.50" at={0.64} />
-          <WoLine label="Shop supplies" amt="102.50" at={0.7} />
-        </div>
-        <div className="flex min-h-[26px] items-baseline justify-between border-t border-[#232327] pt-3">
-          <span className="font-display text-[13px] font-semibold text-ink">
-            Total
-          </span>
-          <Stage at={0.78}>
-            <span className="font-mono text-[15px] font-semibold text-brand-bright tabular-nums">
-              $1,284.50
-            </span>
-          </Stage>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-const EXTRACT_CHIPS: Array<[number, string]> = [
-  [0.38, 'Vendor matched'],
-  [0.46, 'Unit 402 detected'],
-  [0.54, '6 lines read'],
-]
 
 export default function Hero() {
-  const reduce = useReducedMotion()
-  const ref = useRef<HTMLElement>(null)
-  const { scrollYProgress } = useScroll({
-    target: ref,
-    offset: ['start start', 'end start'],
-  })
-  const rotateY = useTransform(scrollYProgress, [0, 0.55], [-12, 0])
-  const rotateX = useTransform(scrollYProgress, [0, 0.55], [7, 0])
-  const sceneY = useTransform(scrollYProgress, [0, 1], [0, 70])
+  const t = useCopy({ en: EN, es: ES })
+  const bridge = useBridge()
+
+  const onWatch = (e: MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault()
+    bridge.act.watch()
+  }
 
   return (
-    <section ref={ref} className="relative overflow-hidden">
-      {/* Fondo: foto de flota bien oscurecida + glow rojo (playbook: UI real
-          compuesta sobre foto, no 3D decorativo) */}
-      <div aria-hidden="true" className="absolute inset-0 -z-10">
-        <img
-          src={PHOTOS.highway}
-          alt=""
-          className="h-full w-full object-cover opacity-[0.16]"
-          loading="eager"
-          decoding="async"
-          // React 18: el atributo va en minusculas (fetchPriority es React 19)
-          {...{ fetchpriority: 'low' }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-b from-bg/70 via-bg/55 to-bg" />
-        <div className="absolute -right-40 top-10 h-[560px] w-[560px] rounded-full bg-brand/15 blur-[140px]" />
-      </div>
-
-      <div
-        className={`${shell} grid items-center gap-14 pb-24 pt-16 md:grid-cols-[1.02fr_0.98fr] md:pb-32 md:pt-24`}
-      >
-        <div>
-          <motion.p
-            className={eyebrow}
-            initial={reduce ? false : { opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-          >
-            Rigsmith · Fleet maintenance platform
-          </motion.p>
-          <motion.h1
-            className="mt-4 font-display text-4xl font-bold leading-[1.04] tracking-[-0.02em] sm:text-5xl lg:text-[3.6rem]"
-            initial={reduce ? false : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-          >
-            Scan the invoice.
-            <br />
-            The work order{' '}
-            <span className="text-brand-bright">writes itself.</span>
-          </motion.h1>
-          <motion.p
-            className="mt-6 max-w-xl text-lg leading-relaxed text-muted"
-            initial={reduce ? false : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
-          >
-            One live dashboard for DVIR, PM, and work orders, forged on top of
-            the ELD you already run. No re-typing, no legacy suite.
-          </motion.p>
-          <motion.div
-            className="mt-9 flex flex-wrap items-center gap-3"
-            initial={reduce ? false : { opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-          >
-            <a href={APP_URL} className={btnPrimary}>
-              Start free <ArrowRight size={18} weight="bold" />
-            </a>
-            <a href="#product" className={btnGhost}>
-              See it work
-            </a>
-          </motion.div>
-          <motion.p
-            className="mt-8 font-mono text-[11px] uppercase tracking-[0.12em] text-faint"
-            initial={reduce ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.8, delay: 0.4 }}
-          >
-            Live in production · 430 units · 5 terminals
-          </motion.p>
+    <section id="top" aria-labelledby="hero-title" className="relative overflow-x-clip">
+      <div className={`${shell} pb-16 pt-10 md:pb-24 md:pt-14`}>
+        <p className={eyebrow}>
+          <Dotted text={t.eyebrow} />
+        </p>
+        {/* Una oración por bloque a todo ancho (el balance de cada una no cruza la otra): 2 líneas
+            desde md y 4 alineadas a las oraciones en el celular. El ' ' entre bloques deja igual el
+            texto y el nombre accesible.
+            El <time> mono va con line-height 0: el cambio de fuente (fallback → Geist Mono) no mueve
+            las líneas del H1 (CLS); su word-spacing negativo iguala el espacio de "2:14 a.m." al de
+            Space Grotesk (el espacio de Geist Mono mide 2.4 veces más). */}
+        <h1 id="hero-title" className="mt-4 font-display text-h1 text-ink">
+          <span className="block">
+            {t.h1a}{' '}
+            <span className="whitespace-nowrap">
+              <Led on={ledOn(bridge.state)} reduced={bridge.reduced} />
+              <time
+                dateTime="02:14"
+                className="font-mono text-[0.9em] font-semibold leading-[0] tracking-[-0.02em] [word-spacing:-0.34em] tnum"
+              >
+                2:14 a.m.
+              </time>
+            </span>
+          </span>{' '}
+          <span className="block">{t.h1b}</span>
+        </h1>
+        <div className="mt-6 grid gap-6 md:grid-cols-12 md:items-end">
+          <p className="max-w-[62ch] text-lead text-muted md:col-span-7">{t.lead}</p>
+          <div className="flex flex-col gap-2.5 md:col-span-5 md:items-end md:text-right">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap md:justify-end">
+              <StartFree size="lg" fullWidth className="sm:w-auto" />
+              <a href="#reefer-bridge" onClick={onWatch} className={`${btnLg(btnGhost)} w-full sm:w-auto`}>
+                {t.watch}
+                <ArrowDown aria-hidden="true" size={18} weight="bold" className="flex-none" />
+              </a>
+            </div>
+            <p className="text-small text-muted">
+              <Dotted text={t.micro(TRIAL_DAYS, PER_ASSET)} />
+            </p>
+            {/* Una línea desde lg; antes (390 px y la columna angosta de tablet) corta después de
+                "Live in production": nunca queda un "·" colgando al final de una línea. */}
+            <p className="inline-flex items-start gap-2 self-start rounded-md border border-line-strong bg-surface px-2 py-1 text-left font-mono text-label uppercase leading-[1.45] text-faint md:self-end lg:items-center lg:leading-[1.2]">
+              <LiveDot tone="ok" className="mt-[0.39em] lg:mt-0" />
+              <span>
+                <span className="whitespace-nowrap">{t.stampLead}</span>{' '}
+                <span className="hidden lg:inline">· </span>
+                <br className="lg:hidden" />
+                <span className="whitespace-nowrap">{t.stampFacts(PROOF.units, PROOF.terminals)}</span>
+              </span>
+            </p>
+          </div>
         </div>
-
-        {/* Escena de escaneo en 3D leve */}
-        <div style={{ perspective: 1400 }}>
-          <motion.div
-            className="relative md:h-[480px]"
-            style={
-              reduce
-                ? undefined
-                : { rotateX, rotateY, y: sceneY, transformStyle: 'preserve-3d' }
-            }
-          >
-            {/* Desktop: lado a lado sin solapamiento (los montos de la factura
-                quedan visibles); mobile: cascada de documentos. */}
-            <div
-              className="w-[86%] max-w-[300px] md:absolute md:left-0 md:top-12 md:w-[47.5%]"
-              style={{ transform: 'translateZ(-24px)' }}
-            >
-              <InvoicePanel />
-            </div>
-
-            {/* Chips de extraccion entre paneles */}
-            <div className="absolute left-1/2 top-[42%] z-20 -translate-x-1/2 space-y-2 md:left-[44%] md:top-[68%] md:translate-x-0">
-              {EXTRACT_CHIPS.map(([at, label]) => (
-                <Stage key={label} at={at}>
-                  <span className="flex w-max items-center gap-1.5 rounded-full border border-line bg-bg/90 py-1 pl-2 pr-3 text-[11px] font-medium text-ink shadow-lg shadow-black/40 backdrop-blur">
-                    <CheckCircle
-                      size={14}
-                      weight="fill"
-                      className="text-[#34d399]"
-                    />
-                    {label}
-                  </span>
-                </Stage>
-              ))}
-            </div>
-
-            <div
-              className="relative z-10 -mt-20 ml-auto w-[86%] max-w-[310px] md:absolute md:right-0 md:top-0 md:mt-0 md:w-[49%]"
-              style={{ transform: 'translateZ(28px)' }}
-            >
-              <WorkOrderPanel />
-              <Stage at={0.9} className="absolute -right-2 -top-3">
-                <span className="flex items-center gap-1 rounded-full bg-btn px-2.5 py-1 text-[11px] font-bold text-white shadow-[0_2px_12px_rgba(226,35,26,0.5)]">
-                  <Lightning size={12} weight="fill" /> 3.1s
-                </span>
-              </Stage>
-            </div>
-          </motion.div>
+        <div className="relative isolate mt-8">
+          <div
+            aria-hidden="true"
+            className="rs-grid pointer-events-none absolute -inset-x-4 -inset-y-8 -z-10 sm:-inset-x-6 md:-inset-x-16 md:-inset-y-14"
+          />
+          <Instrument bridge={bridge} />
         </div>
       </div>
     </section>

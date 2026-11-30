@@ -1,0 +1,189 @@
+# Foundation API digest (from the gate agent)
+
+SETUP (Foundation mounts all of this; never mount it again)
+- main.tsx: StrictMode > LazyMotion(domAnimation, not strict) > BrowserRouter (v7 flags) > App.
+- App: EffectsProvider > LangProvider > PrimaryCtaProvider > SparkProvider > [SkipLink, ScrollManager, Meta, Nav, LangHint, <main id="main" tabIndex=-1> Suspense+Routes, Footer, SparkLayer].
+- Routes: / /features /pricing /about and the same under /es; * goes to NotFound. Home is eager; the other pages are React.lazy.
+- Every page and section renders inside all four providers.
+- Animate only with `m.*` from 'motion/react'. No motion.*, drag, layout, layoutId, onPan or useReducedMotion.
+- Home order and ids:
+  - Hero: #top + #reefer-bridge
+  - InstrumentBand: #proof
+  - Forge: #forge (stub, min-h 560)
+  - ProductTabs: #product
+  - PlatformDiagram: #platform
+  - Bilingual: #bilingual (stub, min-h 420)
+  - Compare: #compare
+  - PriceBand: #price (stub, white band, min-h 420)
+  - FinalCta: #start
+- Section files keep `export default function X()`.
+
+LIB (pure TS, safe under Node; import with the .ts extension from *.test.ts)
+- storage.ts
+  - `readPref(key: string): string | null`
+  - `writePref(key: string, value: string | null): void` (null removes the key; always wrapped in try/catch)
+  - Keys: 'rs-lang' | 'rs-lang-hint' | 'rs-effects'. Also exports `type PrefKey`.
+- format.ts (US format in both languages; minus sign is U+2212)
+  - `fmtUSD(n, opts?: {cents?: boolean})`: cents only when the value isn't whole. 1284.5 → '$1,284.50'; 300 → '$300'.
+  - GOTCHA: invoice and work-order money columns need `{cents: true}` ('$368.00'); `{cents: false}` rounds.
+  - `fmtInt(305800)` → '305,800'
+  - `fmtTemp(48.6)` → '48.6°F'; `fmtTemp(-9.4)` → '−9.4°F' (always 1 decimal)
+  - `fmtDelta(14.6)` → '+14.6°'; −2 → '−2.0°'; 0 → '+0.0°'
+  - `fmtClock(totalSeconds, opts?: {seconds?: boolean})`: seconds since midnight, 12 h a.m./p.m. 8047 → '2:14 a.m.'; with `{seconds: true}` → '2:14:07 a.m.' (wraps every 24 h)
+  - `MINUS = '−'`
+- pricing.ts (the only source of prices)
+  - Constants: PER_ASSET 3, FLEET_MIN 49, ENTERPRISE_FROM 300, MARKET_PER_ASSET 5, TRIAL_DAYS 30
+  - `MARKET_RANGE = [4, 6] as const`; `MARKET_AS_OF = {en: 'Jul 2026', es: 'jul 2026'}`; `MIN_ASSETS_FOR_PER_ASSET = 17`
+  - `fleetPrice(n) = max(49, 3n)`; `marketPrice(n) = 5n`; `savings(n) = max(0, market − fleet)`
+  - Checked values (fleet / market / savings): 10 → 49/50/1; 16 → 49/80/31; 17 → 51/85/34; 100 → 300/500/200; 300 → 900/1500/600; 500 → 1500/2500/1000
+- motion.ts
+  - `DUR`, in seconds: strike .12, fast .15, mid .22, slow .34, quench .36, reveal .6, cool .9, forge 3.1
+  - `EASE`, readonly cubic-bezier tuples: strike, reveal, outSoft, spring. Valid as `m.*` transition.ease and as `animate()` ease.
+  - `coolingEase(t)`: Newton cooling curve. Usage: `animate(mv, 0, {duration: DUR.cool, ease: coolingEase})`.
+  - Extras: `ms(sec)` → integer ms; `cssEase(EASE.x)` → 'cubic-bezier(…)'
+- platform.ts
+  - `isElectron()`, `isStandalone()`, `finePointer()` (gate pointer drag on this), `canUseServiceWorker()`
+  - All return false outside a browser. Call them in effects or handlers, not at module top level.
+
+CONFIG.TS
+- `APP_URL`: link to it with a plain `<a>`; never `window.location`.
+- `PHOTOS`: @deprecated; do not import.
+- `CONTACT_EMAIL: string = ''` and `contactHref(): string | null`. It returns null today, so render no "Talk to us".
+- `PROOF`, as const: units 430, trucks 140, trailers 290, terminals 5, scanSeconds 3, fleetSafePct 94.2, fleetSafeDeltaPts 1.8, asOf {en: 'Nov 2026', es: 'nov 2026'}.
+- `FLAGS`, as const and all false: productUiEs, esInvoiceSample, spanishSupport, namedReeferOems.
+- GOTCHA: each flag has type `false`. Use it as a condition (`FLAGS.x ? a : b`, `{FLAGS.x && …}`). `FLAGS.x === true` fails with TS2367.
+
+UI.TS (class strings, exactly as §7.4)
+- shell, section, band, eyebrow, h2, lead
+- btnPrimary (red; primary CTA only), btnInk, btnGhost, btnQuiet, link
+- plate, stage, chip, tag
+- Extra: `btnLg(cls)` gives the 48 px version of any button string.
+
+COMPONENTS
+- i18n.tsx
+  - Types: `Lang = 'en' | 'es'`; `Bilingual<T> = {en: T; es: T}`.
+  - `LangProvider`: App only.
+  - `useLang(): Lang`
+  - `useCopy<T>(copy: Bilingual<T>): T`. Pattern: `const EN = {…}; const ES: typeof EN = {…}; const t = useCopy({en: EN, es: ES})`. Never put `as const` on EN. Use functions for interpolated strings.
+  - `useLocalize(): (to: string) => string`
+  - `LangLink` and `LangNavLink`: forwardRef `Link`/`NavLink` with `to: string`. They add /es on Spanish pages. The NavLink className function works.
+  - `pathForLang(path, lang)`, `stripLang(path)`. Extras: LANGS, langFromPath, otherLang, `localizePath(to, lang)`.
+  - GOTCHA: LangLink and useLocalize always target the CURRENT language; in EN they strip /es. To link to the other language on purpose, use react-router's `<Link to={pathForLang('/', 'es')} hrefLang="es" lang="es">`.
+  - Hash-only (`#x`) and external links pass through unchanged. Use a plain `<a>` for APP_URL and mailto.
+- `LangSwitch({size?: 'sm' | 'md' (default 'sm'), className?})`: EN | ES links that keep path, query and hash, with hreflang, lang and aria-current; clicking saves rs-lang. Already in Nav (sm) and Footer (md).
+- `LangHint()`: App only.
+- effects.tsx
+  - `EffectsProvider`: App only.
+  - `useReducedEffects(): boolean`: OS setting or footer toggle. This is the only reduced-motion source.
+  - `useEffectsSetting(): {mode: 'full' | 'reduced'; system: boolean; setMode(m)}`
+  - Sets html[data-effects='reduced' | 'full'] and MotionConfig reducedMotion 'always' / 'never'.
+  - GOTCHA: 'always' only disables transform and layout animations; opacity and colour still animate. Gate your own fades and autoplays with useReducedEffects (`initial={reduced ? false : …}` and/or transition `{duration: 0}`) and render the final, most informative state.
+- sparks.tsx
+  - `SparkProvider` and `SparkLayer`: App only.
+  - `useSparks()` returns a stable function: `(at: {x, y}, opts?: {count?, angle?, spread?}) => void`.
+    - `at` is in VIEWPORT coordinates (from getBoundingClientRect).
+    - count is clamped to 1..16, default 8. angle is in degrees, default −90 (up). spread is the full cone in degrees, default 120.
+    - No-op when effects are reduced or the tab is hidden. The pool is 64 particles.
+  - Allowed uses only (§6.4): Bridge Trip 16, Forge total 8, FinalCta snap-backs 6, About mark click 6.
+- forge.tsx
+  - `useHeat(): {heat: MotionValue<number> (0..1); strike(); quench(); reset()}`
+    - `strike()`: heat goes to 1, then cools over 900 ms (τ .30).
+    - `quench()`: flashes to 1, then collapses in 360 ms.
+    - With reduced effects, heat stays 0.
+  - `ForgeCard` (forwardRef<HTMLElement>). Props: `heat?`, `as?: 'div' | 'article' | 'section'`, `className?`, `children`, `'aria-labelledby'?`, `'aria-label'?`. Extras: id, lang, role, style, 'aria-describedby', 'aria-busy'.
+    - Base classes are `relative isolate rounded-card border border-line-strong bg-surface`; yours are appended. Use className for padding and layout only: overriding radius, border or background is unreliable because Tailwind's CSS order decides, not class order.
+    - Writes --heat on its root. Two aria-hidden layers (glow, hot edge) animate opacity only. No overflow-hidden, because the halo extends outside. Without a heat prop it is a cold card.
+  - `HotText({children, className?})`: `<span class="rs-hot">`. Colour goes from brand-deep to ink following the nearest ForgeCard's --heat; outside a card it is ink.
+- `Hallmark({show, children, tone?: 'brand' | 'ink', className?})`
+  - Returns null when `show` is false. 'brand' is brand-deep text.
+  - Stamp animation on mount (instant when reduced). Change `key` to re-stamp new text. Only on white.
+- `DimensionLine({label: ReactNode, orientation?: 'h' | 'v', className?})`
+  - h fills the parent's width; v needs a height.
+  - Label is mono 11 px, faint, tabular numbers. Pass `<span ref>` as the label for a live chronometer written by ref.
+- `Odometer({value, format: (n) => string, className?, fast?})`
+  - Digit columns roll 600 ms (250 ms with `fast`, for dragging), staggered 40 ms right to left. Screen readers get the formatted text.
+  - className sets type and colour. Width follows the formatted string. No transition when reduced.
+- `LiveDot({tone?: 'brand' | 'ok' | 'steel' (default 'steel'), pulse?, className?})`: 7 px LED (.rs-led), aria-hidden. `pulse` gives 3 pulses then a steady dot; change `key` to replay.
+- Segmented
+  - Signature: `Segmented<T extends string>({value, onChange: (v: T) => void, label, options: [{value, label: ReactNode, lang?, disabled?}], size?: 'sm' | 'md', className?})`
+  - `label` is the radiogroup's aria-label. size 'sm' is 36 px; 'md' (default) is 44 px.
+  - Arrows, Home and End skip disabled options and wrap; the selection follows focus; roving tabindex.
+  - `onChange={setX}` with a useState setter works.
+  - Short visible label plus sr-only long label: `label: <><span aria-hidden="true">2</span><span className="sr-only">2 · Check</span></>`.
+  - `className="w-full"` splits the width evenly.
+- `SectionHead({id?, eyebrow?, title, sub?, align?: 'left' | 'center', as?: 'h1' | 'h2', className?, children?})`
+  - Eyebrow (mb-4), then the heading: h2 is `font-display text-h2` max 26ch; h1 is the internal-page H1, 36→56 px, max 22ch.
+  - Then the sub (mt-5, text-lead, text-muted, max 62ch), then children in a CTA row (mt-8, flex, gap-3).
+  - GOTCHA: `id` goes on the HEADING, for aria-labelledby. Keep the section's anchor id on your `<section>` and use a different id here.
+- StartFree
+  - `StartFree({label?, size?: 'md' | 'lg', variant?: 'brand' | 'ink', fullWidth?, className?})`
+  - Renders `<a href={APP_URL}>` with an arrow. Default label: "Start free, 30 days" / "Empieza gratis, 30 días".
+  - 'brand' registers as an in-page primary CTA, so the nav CTA turns ink while it is visible. Use 'ink' where a red CTA is already on screen.
+  - Mobile: `fullWidth className="sm:w-auto"`.
+- primaryCta.tsx
+  - `PrimaryCtaProvider`: App only.
+  - `usePrimaryCtaRef<T>()`: callback ref to register a custom primary CTA.
+  - `useInPagePrimaryVisible()`: Nav only.
+- LiveRegion.tsx
+  - `useAnnouncer(): {announce(msg); region}`. Render `region` once inside your demo.
+  - Messages within 800 ms are batched; exact duplicates are dropped. Announce on discrete events only.
+- ScrollManager and Meta: App only.
+  - Hash links retry for up to 30 frames (lazy routes) and respect the 88 px scroll-margin. Route change scrolls to the top; same path scrolls to the top; a language-only change keeps the scroll position.
+  - Meta sets title, description, canonical and hreflang en/es/x-default per route, plus noindex on the 404. Extra: `routeOf(path)`.
+- Logo.tsx
+  - `Logo({withWordmark? = true, className?, tone?})` (default export): the nav/footer lockup.
+  - `RigsmithMark({className? = 'h-9 w-9', auto?, tone?: 'ink' | 'paper', playKey?})`. auto = 3 ratchet cycles (CSS); hover = 1 cycle; each playKey change above 0 remounts and plays exactly 1 cycle (this overrides auto). The SVG is display:block.
+  - `MARK_HEX_RING = {x: .283, y: .75}`: the hex ring's position as a fraction of the SVG box. Spark origin: `r = svg.getBoundingClientRect(); {x: r.left + .283 * r.width, y: r.top + .75 * r.height}`.
+- `Reveal({delay?, y? = 16, ...HTMLMotionProps<'div'>})` (default export): fades and rises once when 20 % is in view, 600 ms. Static when reduced. Never on an H1 or the hero stage.
+- Nav and Footer (default exports): App only.
+
+HOME/INSTRUMENT.TSX (same API as before, light tones)
+- `TONES`: neutral, danger, ok, warn, info, accent. Each is `{led, tick: var(--color-*), glow: false}`. `type Tone`.
+- `useCountUp(target, active, duration = 1400)`
+- `Gauge({label: string, value?: string, countTo?, decimals? = 0, suffix? = '', sub?: string, tone?, progress? (0..1)})`: counts up and lights ticks when in view; static when reduced.
+- `Cluster({children, className?})`: one plate with hairline dividers. Pass the grid columns in className, e.g. 'grid-cols-2 lg:grid-cols-4'.
+- `Pill({kind: PillKind, children?, className?})`
+  - Kinds: safe / ok / ready / completed; resolved / assigned / progress; unsafe / overdue; open / low / upcoming; alarm / high; draft / normal; reefer (solid red, "FROM REEFER FAULT").
+  - Labels are English product UI. Put pills on white.
+  - GOTCHA: className cannot reliably override a kind's colours. For the outlined-ink "from reefer fault" badge (§10.6.5), build a local span with the same base classes: `inline-flex items-center whitespace-nowrap rounded-full px-[9px] py-[3px] text-[11.5px] font-bold tracking-[0.02em]`.
+
+STYLES.CSS (verbatim §4.1; @theme static, so every var(--color-*) exists)
+- Colours (bg-/text-/border-/fill-/stroke-*):
+  - bg, surface, surface-2, surface-3, panel
+  - line, line-strong, line-heavy, control
+  - ink, ink-2, muted, faint
+  - brand, brand-bright (never text), brand-soft, brand-deep (all small red text), btn, btn-hover
+  - heat, heat-core, heat-warm, anvil, anvil-line
+  - gauge-ok / warn / info / danger (graphics)
+  - ok-ink / warn-ink / info-ink / danger-ink (text)
+- Text sizes: text-h1, h2, h3, lead, body, small, ui, eyebrow, label, price (h1, h2, h3, eyebrow, label and price also set line-height, tracking and weight).
+- Radii: rounded-btn 11, rounded-card 16, rounded-stage 22, rounded-plate 28.
+- Shadows: shadow-plate, paper, stage, cta, cta-hover.
+- Easings: ease-spring, ease-out-soft, ease-strike, ease-reveal.
+- Fonts: font-display, font-sans, font-mono.
+- CSS variables: --dur-strike, fast, mid, slow, quench, reveal, cool, forge (in ms) and --heat.
+- Classes:
+  - `.tnum`
+  - `.rs-hot`
+  - `.rs-grid`: 32 px blueprint grid with a radial mask-image. Put it on an EMPTY layer, e.g. `<div aria-hidden="true" className="rs-grid absolute inset-0 -z-10"/>` inside a `relative isolate` parent. On a container with content, the mask fades the children too.
+  - `.rs-scroll-x`: internal horizontal scroller (the page itself must never scroll sideways).
+  - `.rs-range`: native range input. Set `style={{'--fill': `${pct}%`} as React.CSSProperties}`.
+  - `.rs-led[data-pulse='true']`
+  - `.rs-logo`, `.rs-wrench`, `.rs-logo-auto`
+- Global rules:
+  - `:focus-visible` gives a 2 px brand ring; don't remove it on controls.
+  - `[id]` has scroll-margin-top 88px.
+  - html scrolls smoothly (auto when reduced).
+  - html[data-effects='reduced'] forces CSS animations and transitions to 1 ms.
+  - `:lang(es) .text-h1` is smaller.
+
+OTHER GOTCHAS
+- Code rules:
+  - No hex colours in TSX (except components/sparks.tsx).
+  - No default Tailwind palette and no `text-brand-bright`.
+  - No dynamically built class names.
+  - Small red text uses brand-deep.
+- Running the checks:
+  - The §18 greps run in zsh need a quoted glob: `--include='*.tsx'`.
+  - `npm run test` runs `node --test "src/**/*.test.ts"` with Node type stripping. Any module a test reaches must import with explicit .ts extensions and use `import type` for type-only imports (no enums, no namespaces). tsc excludes *.test.ts.
+- The dev-only motion warning "Reduced Motion enabled" is expected whenever effects are reduced.
