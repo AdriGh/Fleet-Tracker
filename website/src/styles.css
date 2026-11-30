@@ -148,6 +148,21 @@ body {
 [id] {
   scroll-margin-top: 88px;
 }
+/* Foco con teclado (Shift+Tab) debajo de barras fijas (QA AX-02): el control enfocado queda
+   bajo el nav de 64 px y, en /features <1024, también bajo la barra de chips (64 + ~68).
+   Sin html { scroll-padding-top }: haría saltar la página 276–462 px al enfocar.
+   Especificidad (0,2,1) > [id]; el nav está fuera de <main>, así que enfocarlo no scrollea. */
+main :focus-visible {
+  scroll-margin-top: 88px;
+}
+main [data-sticky-bar] :focus-visible {
+  scroll-margin-top: 0;
+}
+@media (max-width: 1023.98px) {
+  main [data-sticky-bar] ~ * :focus-visible {
+    scroll-margin-top: 140px;
+  }
+}
 /* Anillo de foco global (no se apaga con utilidades: es intencional) */
 :focus-visible {
   outline: 2px solid var(--color-brand);

@@ -103,7 +103,7 @@ export function FeatureIndex({
 }) {
   const go = useGo(pin)
   return (
-    <nav aria-label={label} className="sticky top-24 pb-10">
+    <nav aria-label={label} data-sticky-bar="" className="sticky top-24 pb-10">
       {groups.map((g, gi) => (
         <div key={g.title} className={gi ? 'mt-8' : ''}>
           <p id={`fx-index-${gi}`} className="font-mono text-eyebrow uppercase text-faint">
@@ -176,7 +176,9 @@ export function FeatureChips({
   const onFocus = (e: FocusEvent<HTMLUListElement>) => bring((e.target as HTMLElement).closest<HTMLElement>('[data-chip]'))
 
   return (
-    <div className={`sticky top-16 z-30 border-b border-line-strong bg-bg/90 backdrop-blur-[14px] ${className}`}>
+    // data-sticky-bar (QA AX-02): el foco en un chip no scrollea la página, y el contenido que
+    // sigue (hermano siguiente en Features.tsx) reserva 140 px arriba al recibir foco (styles.css).
+    <div data-sticky-bar="" className={`sticky top-16 z-30 border-b border-line-strong bg-bg/90 backdrop-blur-[14px] ${className}`}>
       <nav aria-label={label} className="mx-auto w-full max-w-[1200px]">
         <ul
           ref={scroller}

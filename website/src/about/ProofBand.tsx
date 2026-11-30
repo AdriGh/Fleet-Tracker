@@ -60,7 +60,7 @@ const EN = {
       tone: 'ok',
       progress: 0.94,
     },
-  ] as GaugeData[],
+  ] satisfies GaugeData[],
 }
 const ES: typeof EN = {
   snapshot: `Corte: ${PROOF.asOf.es}`,
@@ -92,9 +92,16 @@ const ES: typeof EN = {
   ],
 }
 
-// Formato US en ambos idiomas (§8.1).
+// Formato US en ambos idiomas (§8.1). Un formateador por cantidad de decimales: el count-up
+// llama a fmtNum en cada frame.
+const NF = new Map<number, Intl.NumberFormat>()
 function fmtNum(n: number, decimals: number): string {
-  return new Intl.NumberFormat('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(n)
+  let f = NF.get(decimals)
+  if (!f) {
+    f = new Intl.NumberFormat('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+    NF.set(decimals, f)
+  }
+  return f.format(n)
 }
 
 function ProofGauge({ g }: { g: GaugeData }) {
@@ -122,8 +129,9 @@ function ProofGauge({ g }: { g: GaugeData }) {
       </dd>
       <dd className="mt-1.5 flex flex-1 flex-col">
         <span className="font-mono text-[11px] text-muted [text-wrap:balance]">{g.sub}</span>
-        {/* Riel: 22 ticks de 2 px; encendido = scaleY .7→1 + capa de color por opacity. */}
-        <span aria-hidden="true" className="mt-auto flex items-end gap-[4px] pt-3">
+        {/* Riel: 22 ticks de 2 px; encendido = scaleY .7→1 + capa de color por opacity. Hasta
+            128 px (4 px entre ticks) y se encoge con la celda (≤330 px no desborda). */}
+        <span aria-hidden="true" className="mt-auto flex w-full max-w-[128px] items-end justify-between pt-3">
           {Array.from({ length: TICKS }, (_, i) => {
             const on = active && i < lit
             const delay = reduced ? '0ms' : `${i * 45 + 300}ms`
@@ -153,8 +161,9 @@ export default function ProofBand() {
       <Reveal className={`${shell} py-12 md:py-16`}>
         <figure>
           <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-card border border-line-strong bg-line lg:grid-cols-4">
-            {t.gauges.map((g) => (
-              <ProofGauge key={g.label} g={g} />
+            {/* key por posición (no por la label traducida): EN↔ES no remonta ni repite el count-up. */}
+            {t.gauges.map((g, i) => (
+              <ProofGauge key={i} g={g} />
             ))}
           </dl>
           <figcaption className="mt-3 text-right font-mono text-[11px] text-faint">{t.snapshot}</figcaption>
