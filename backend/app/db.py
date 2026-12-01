@@ -23,6 +23,7 @@ from sqlalchemy.orm import (
 
 from . import config
 from .core import tenant
+from .core.plans import DEFAULT_PLAN
 
 # SQLite necesita check_same_thread=False para usarse desde el threadpool de
 # FastAPI; Postgres no acepta ese argumento.
@@ -235,6 +236,11 @@ class Organization(Base):
     name: Mapped[str] = mapped_column(String(120), default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+    # v2.20: plan comercial (basic | fleet | premium); decide qué funciones
+    # trae la org (core/plans.py). Lo fija el operador con
+    # scripts/set_plan.py, no el admin del cliente.
+    plan: Mapped[str] = mapped_column(
+        String(16), default=DEFAULT_PLAN, server_default=DEFAULT_PLAN)
 
 
 class OrgSetting(Base):
@@ -811,14 +817,18 @@ def ensure_default_org() -> int:
     """Garantiza que exista la organizacion 'default' (modo single-tenant) y
     devuelve su id. Idempotente; corre en ambos motores al iniciar."""
     with SessionLocal() as session:
-        org = session.scalar(select(Organization).where(
+        # Solo el id, no la entidad: en una SQLite de dev vieja esto corre
+        # ANTES de que _migrate agregue organization.plan (v2.20), y un SELECT
+        # de la entidad completa pediría esa columna y tumbaría el arranque.
+        org_id = session.scalar(select(Organization.id).where(
             Organization.slug == DEFAULT_ORG_SLUG))
-        if org is None:
+        if org_id is None:
             org = Organization(slug=DEFAULT_ORG_SLUG, name="Default",
                                active=True, created_at=datetime.now())
             session.add(org)
             session.commit()
-        return org.id
+            org_id = org.id
+        return org_id
 
 
 def default_org_id() -> int:
@@ -1027,6 +1037,15 @@ def _migrate() -> None:
                     'REFERENCES organization(id)')
             conn.exec_driver_sql(
                 f'UPDATE "{table}" SET org_id = {oid} WHERE org_id IS NULL')
+        # v2.20: plan por organización. Aditivo con default 'fleet' (paridad
+        # con la migración Alembic c9d0e1f2a3b4): las orgs existentes quedan
+        # en Fleet, que es lo que la app traía hasta hoy.
+        org_cols = {r[1] for r in conn.exec_driver_sql(
+            "PRAGMA table_info(organization)").fetchall()}
+        if "plan" not in org_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE organization ADD COLUMN plan VARCHAR(16) "
+                "NOT NULL DEFAULT 'fleet'")
         # v2.16: defect.block_id pasa a NULLABLE (los defectos de walkaround
         # no tienen bloque DVIR) + columna source. SQLite no puede relajar un
         # NOT NULL con ALTER, así que la ÚNICA vez que detectamos el NOT NULL

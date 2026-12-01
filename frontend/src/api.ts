@@ -742,11 +742,39 @@ export interface OrgBranding {
   accent: string           // '' = rojo de fábrica
 }
 
+// --- Planes (v2.20) -------------------------------------------------------
+// Basic · Fleet · Premium. El backend corta con 403 lo que el plan no trae
+// (core/plans.py); acá solo se usa para ocultar o avisar.
+export type PlanId = 'basic' | 'fleet' | 'premium'
+export type PlanFeature = 'cold_chain' | 'ai_scan' | 'live_map' | 'driver_notices'
+
+export interface PlanInfo {
+  id: PlanId
+  label: string
+  features: PlanFeature[]
+}
+
+export interface PlanStatus extends PlanInfo {
+  ai_scan: {
+    included: boolean
+    used: number             // escaneos con IA del mes en curso
+    cap: number | null       // null = sin tope · 0 = no incluido
+    period: string           // '2026-12'
+  }
+}
+
+export async function getPlan(): Promise<PlanStatus> {
+  const res = await fetch('/api/plan')
+  if (!res.ok) throw new Error(await readError(res))
+  return res.json()
+}
+
 export interface AuthStatus {
   setup_needed: boolean
   authenticated: boolean
   user: AuthUser | null
   scopes: string[]          // H4: scopes del rol del usuario
+  plan: PlanInfo | null     // v2.20: plan de la org (null sin sesión)
   branding: OrgBranding
 }
 

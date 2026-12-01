@@ -13,6 +13,7 @@ import {
   type WoStatus,
 } from '../api'
 import { notifyOk, notifyErr } from '../toast'
+import { usePlan } from '../plan'
 import { analyzeUnit } from '../defectGroups'
 import type { Kind } from '../truckZones'
 import TruckDiagram from '../components/TruckDiagram'
@@ -70,6 +71,7 @@ export default function UnitProfilePage({ unit, onClose }: {
   onClose: () => void
 }) {
   const qc = useQueryClient()
+  const plan = usePlan()
   const [tab, setTab] = useState<Tab>('campaigns')
   const [openWo, setOpenWo] = useState<number | null>(null)
 
@@ -172,7 +174,11 @@ export default function UnitProfilePage({ unit, onClose }: {
   })
   // Reefer en vivo (solo se usa el mini de cadena de frío si esta unidad
   // aparece en el feed del reefer). No bloquea el resto del perfil.
-  const reeferQ = useQuery({ queryKey: ['reefer'], queryFn: getReefer })
+  // v2.20: sin cadena de frío en el plan (Basic) no se pide (403).
+  const reeferQ = useQuery({
+    queryKey: ['reefer'], queryFn: getReefer,
+    enabled: plan.has('cold_chain'),
+  })
   // Motor: no es un campo persistido del asset; se decodifica del VIN bajo
   // demanda (vPIC / Smart Fill). Solo se muestra si el VIN existe y resuelve.
   const vinQ = useQuery({

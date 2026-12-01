@@ -4,7 +4,8 @@ import {
   addCompany, assignTeam, assignTerminal, createAppUser, deleteCompany,
   deleteTeam, deleteTerminal,
   eldFleetPreview, fleetArchive, getAlertsSettings, getHealth,
-  getIntegrationSpecs, getIntegrations, getOrg, getSettings, importUnitsCsv,
+  getIntegrationSpecs, getIntegrations, getOrg, getPlan, getSettings,
+  importUnitsCsv,
   listAppUsers, listCompanies,
   listFleet, patchAppUser, renameCompany, saveAlertsSettings,
   saveIntegrationConfig, saveOrg, saveSettings, saveTeam, saveTerminal,
@@ -13,10 +14,12 @@ import {
   type AlertsSettings, type Company, type Driver, type FleetUnit,
   type IntegrationGroup,
   type IntegrationProvider, type IntegrationSpec, type IntegrationStatus,
-  type OrgConfig, type TeamDef, type TeamsConfig,
-  type TerminalDef, type TerminalsConfig,
+  type OrgConfig, type PlanFeature, type PlanStatus, type TeamDef,
+  type TeamsConfig, type TerminalDef, type TerminalsConfig,
   type UnitImportResult,
 } from '../api'
+import { usePlan } from '../plan'
+import { PlanBadge } from '../components/PlanGate'
 import { useTerminals } from '../terminal'
 import { useTeams } from '../teams'
 import FleetBoard from '../components/FleetBoard'
@@ -199,6 +202,9 @@ export default function SettingsPage(
           </div>
         </div>
       </section>
+
+      {/* ----- Plan de la org (v2.20, solo lectura) ----- */}
+      <PlanCard />
 
       {/* ----- Conectividad: hub de integraciones (colapsable) ----- */}
       <section className="card settings-card">
@@ -522,6 +528,75 @@ export default function SettingsPage(
         </Modal>
       )}
     </div>
+  )
+}
+
+// ----- Plan (v2.20): qué trae el plan de la org. Solo lectura -------------
+// El plan lo cambia el operador (scripts/set_plan.py), no el admin. Solo se
+// listan funciones que la app muestra HOY (regla de verdad del sitio).
+const PLAN_ROWS: { feature: PlanFeature; label: string; desc: string }[] = [
+  { feature: 'cold_chain', label: 'Cold chain',
+    desc: 'Reefer monitoring + reefer → work order' },
+  { feature: 'ai_scan', label: 'AI scanning', desc: '' },
+  { feature: 'live_map', label: 'Live Map',
+    desc: 'Live positions and map services' },
+]
+
+function aiScanText(p: PlanStatus): string {
+  const s = p.ai_scan
+  if (!s.included) return 'Invoice and estimate autofill'
+  const n = `${s.used} scan${s.used === 1 ? '' : 's'} this month`
+  if (s.cap != null) return `${s.used} of ${s.cap} scans this month`
+  return p.id === 'premium' ? `${n} · no cap` : `${n} · fair use`
+}
+
+function PlanCard() {
+  const q = useQuery({ queryKey: ['plan'], queryFn: getPlan })
+  const p = q.data
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2>Plan</h2>
+        <span className="sub">What your organization’s plan includes</span>
+      </div>
+      <div className="card-body">
+        {q.isPending ? (
+          <Skeleton h={150} />
+        ) : !p ? (
+          <div className="empty mini"><p>Could not load your plan.</p></div>
+        ) : (
+          <div className="set-rows">
+            <div className="set-row">
+              <span className="set-row-label">Plan</span>
+              <span className="set-row-value"><strong>{p.label}</strong></span>
+            </div>
+            {PLAN_ROWS.map((r) => {
+              const on = p.features.includes(r.feature)
+              return (
+                <div className="set-row" key={r.feature}>
+                  <span className="set-row-label">{r.label}</span>
+                  <span className="set-row-value">
+                    {r.feature === 'ai_scan' ? aiScanText(p) : r.desc}
+                  </span>
+                  {on ? (
+                    <span className="set-badge is-ok">Included</span>
+                  ) : (
+                    <span className="set-badge is-off">
+                      On the Fleet plan
+                    </span>
+                  )}
+                </div>
+              )
+            })}
+            <p className="settings-help">
+              Work orders, parts and purchasing, PM/DOT, DVIR, unit profiles,
+              ELD sync, reports and unlimited users come with every plan. To
+              change plans, contact your account manager.
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 
@@ -1345,6 +1420,12 @@ function AlertsCard() {
   const [form, setForm] = useState<AlertsSettings | null>(null)
   const q = useQuery({
     queryKey: ['alerts-settings'], queryFn: getAlertsSettings })
+  // v2.20: las reglas de cadena de frío solo corren con el plan que la trae
+  // (el loop del backend las saltea). Sin él quedan bloqueadas acá; lo
+  // guardado no se toca, así vuelven como estaban si la org sube de plan.
+  const coldOk = usePlan().has('cold_chain')
+  const ruleLocked = (k: string) =>
+    !coldOk && (k === 'reefer_temp' || k === 'reefer_fault_wo')
 
   useEffect(() => {
     if (q.data) setForm(JSON.parse(JSON.stringify(q.data)))
@@ -1353,7 +1434,9 @@ function AlertsCard() {
   const dirty = !!form && !!q.data
     && JSON.stringify(form) !== JSON.stringify(q.data)
   const enabledCount = form
-    ? Object.values(form.rules).filter((r) => r.enabled).length : 0
+    ? Object.entries(form.rules)
+      .filter(([k, r]) => r.enabled && !ruleLocked(k)).length
+    : 0
 
   async function save() {
     if (!form) return
@@ -1413,21 +1496,26 @@ function AlertsCard() {
                 {RULE_META.map((m) => {
                   const rule = form.rules[m.key]
                   const val = rule[m.field] ?? 0
+                  const locked = ruleLocked(m.key)
+                  const on = rule.enabled && !locked
                   return (
-                    <div className={`alert-rule ${rule.enabled ? 'on' : ''}`}
+                    <div className={`alert-rule ${on ? 'on' : ''} ${locked ? 'is-locked' : ''}`}
                       key={m.key}>
                       <label className="alert-rule-main">
-                        <input type="checkbox" checked={rule.enabled}
+                        <input type="checkbox" checked={on} disabled={locked}
                           onChange={(e) =>
                             setRule(m.key, { enabled: e.target.checked })} />
                         <span className="alert-rule-text">
-                          <strong>{m.label}</strong>
+                          <strong>
+                            {m.label}
+                            {locked && <PlanBadge feature="cold_chain" />}
+                          </strong>
                           <span>{m.desc}</span>
                         </span>
                       </label>
                       <span className="alert-rule-threshold">
                         <input type="number" min={1} value={val}
-                          disabled={!rule.enabled}
+                          disabled={!on}
                           onChange={(e) => setRule(m.key,
                             { [m.field]: Number(e.target.value) })} />
                         <em>{m.suffix}</em>
@@ -1571,11 +1659,24 @@ const CAP_LABELS: [keyof NonNullable<IntegrationProvider['capabilities']>,
   ['track', 'Live map'], ['reefer', 'Reefer'],
 ]
 
+// v2.20: integraciones que alimentan una función con plan. Si el plan de la
+// org no la trae, la tarjeta lleva el chip del plan (configurarla no la
+// habilita: el backend corta la función igual).
+const PROVIDER_FEATURE: Record<string, PlanFeature> = {
+  lynx: 'cold_chain',
+  thermoking: 'cold_chain',
+  traccar: 'cold_chain',
+  docscan: 'ai_scan',
+  gplaces: 'live_map',
+}
+
 function IntegrationCard({ provider, onConfigure }: {
   provider: IntegrationProvider
   onConfigure: () => void
 }) {
   const qc = useQueryClient()
+  const plan = usePlan()
+  const planFeature = PROVIDER_FEATURE[provider.id]
   const badge = STATUS_BADGE[provider.status]
   const inactive =
     provider.status === 'planned' || provider.status === 'not_configured'
@@ -1637,6 +1738,9 @@ function IntegrationCard({ provider, onConfigure }: {
       <div className="intg-text">
         <span className="intg-name-row">
           <strong>{provider.name}</strong>
+          {planFeature && !plan.has(planFeature) && (
+            <PlanBadge feature={planFeature} />
+          )}
           <span
             className={`set-badge ${badge.cls}`}
             title={provider.status === 'live'

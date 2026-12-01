@@ -7,6 +7,52 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.20.0] - 2026-12-01
+
+La app respeta los tres planes que vende el sitio (Basic · Fleet · Premium,
+decisión del dueño del 2026-12-01): la "regla de verdad" del sitio (spec
+§19, punto 3b) pide que el producto no prometa lo que no hace. Sin pagos ni
+facturación: solo el plan por organización y su enforcement.
+
+### Agregado
+- **Plan por organización** (`organization.plan`: `basic` | `fleet` |
+  `premium`). `core/plans.py` es la única fuente de qué trae cada plan:
+  Basic = el taller (órdenes, partes y compras, PM/DOT, DVIR, perfiles,
+  ELD, reportes, usuarios ilimitados); Fleet = Basic + cadena de frío con
+  reefer → orden + escaneo de facturas con IA (uso razonable) + Live Map +
+  avisos a choferes; Premium = Fleet + escaneo con IA sin tope.
+- **Manda el backend**: el middleware corta con **403** (`code:
+  plan_required`, lectura incluida) `/api/reefer*`, `/api/track`,
+  `/api/pois*`, `/api/notify/*` y `/api/workorders/scan` si el plan de la
+  org no trae la función. El loop de alertas no evalúa `reefer_temp` ni el
+  puente reefer → orden en Basic (las reglas quedan guardadas, inertes).
+- **Tope mensual de escaneos con IA en Fleet** ("uso razonable"): contador
+  por org y mes en `org_setting`; solo cuenta el escaneo exitoso; al
+  llegar al tope, **429** con el motivo. El número lo decide el dueño: env
+  `FLEET_AI_SCAN_CAP` (sin ella no hay tope, pero se cuenta igual para
+  decidir con el uso real). Premium nunca topea.
+- `GET /api/plan` (plan + uso de IA del mes) y `plan` en `/api/auth/status`.
+- **Frontend**: Live Map y Cold Chain muestran un aviso "on the Fleet plan"
+  en vez de la pantalla (chip FLEET en el menú); el escáner de la nueva
+  orden queda bloqueado en Basic; Dashboard y perfil de unidad no piden
+  reefers; Settings suma la tarjeta **Plan** (solo lectura, con el uso de
+  IA del mes) y bloquea las reglas de cadena de frío y marca las
+  integraciones de reefer, escaneo y Google Places.
+- `scripts/set_plan.py`: el operador lista y cambia el plan de una org (no
+  hay ruta de API a propósito: un admin del cliente no se sube de plan solo).
+- Tests: `backend/tests/test_plans.py` (matriz, 403 vía HTTP real, lo que
+  Basic conserva, RBAC aparte, tope y reinicio mensual, loop de alertas,
+  SQLite de dev vieja y la migración).
+
+### Nota
+- Migración Alembic `c9d0e1f2a3b4`: las orgs existentes quedan en **Fleet**
+  (lo que la app traía hasta hoy). En SQLite de dev, `_migrate` agrega la
+  columna; `ensure_default_org` ya no lee la entidad completa para no
+  tropezar con la columna faltante antes de esa migración.
+- Pendiente del dueño: el número del tope de Fleet, el plan por defecto de
+  las orgs existentes y nuevas, y si Premium queda exento del límite
+  anti-abuso SEC-3 (150 escaneos por usuario por día).
+
 ## [2.19.0] - 2026-08-28
 
 Rework del reporte PM compliance por feedback del founder: menos redundancia

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, config
 from .api.routes import router
-from .core import alerts, auth, odometer, permissions, tenant, tms
+from .core import alerts, auth, odometer, permissions, plans, tenant, tms
 from .db import default_org_id
 
 
@@ -177,6 +177,14 @@ async def _require_auth(request: Request, call_next):
             return JSONResponse(
                 {"detail": f"Your role ({user['role']}) can't do this"},
                 status_code=403)
+        # Planes (v2.20): una función que el plan de la org no trae (cadena
+        # de frío, escaneo con IA, mapa en vivo, avisos) se corta acá con 403,
+        # LECTURA incluida: a diferencia del RBAC, ver los reefers o el mapa
+        # ya ES la función. Solo los paths con función pagan la lectura del
+        # plan; el resto de la API no cambia.
+        denied = plans.denial_for(user.get("org_id"), plans.feature_for(path))
+        if denied:
+            return JSONResponse(denied, status_code=403)
     return await call_next(request)
 
 
