@@ -26,7 +26,7 @@ const EN = {
   items: [
     {
       q: 'Is there a contract?',
-      a: `No. Your first ${TRIAL_DAYS} days are free with no card, then Fleet bills monthly and you can cancel anytime. Your data exports to CSV whenever you want it.`,
+      a: `No. Your first ${TRIAL_DAYS} days are free with no card, then every plan bills monthly and you can cancel anytime. Your data exports to CSV whenever you want it.`,
     },
     {
       q: 'How do you count assets?',
@@ -38,7 +38,7 @@ const EN = {
     },
     {
       q: 'Is the AI scanning extra?',
-      a: 'No. Invoice scanning is included in Fleet under fair use, during the trial too.',
+      a: 'Not on Fleet or Premium: invoice scanning is included, under fair use on Fleet and with no cap on Premium, during the trial too. Basic doesn’t include it.',
     },
     {
       q: 'Which ELDs do you support?',
@@ -50,10 +50,11 @@ const EN = {
       a: 'An afternoon, not a quarter. Connect the ELD, invite your team, scan your first invoice the same day.',
     },
     // GATE: confirmar con el dueño (§19) — suscripción OEM a cargo del cliente y cadena de frío
-    // incluida en Fleet. Si "Cold Chain Control" pasa a add-on, cambiar esta respuesta el mismo día.
+    // incluida en Fleet y Premium (no en Basic). Si "Cold Chain Control" pasa a add-on, cambiar
+    // esta respuesta el mismo día.
     {
       q: 'Do I need anything for my reefers?',
-      a: `Your reefers’ OEM telematics subscription, which many newer units ship with. Rigsmith reads it; cold chain monitoring and reefer${NB}→${NB}work${NB}order are included in Fleet.`,
+      a: `Your reefers’ OEM telematics subscription, which many newer units ship with. Rigsmith reads it; cold chain monitoring and reefer${NB}→${NB}work${NB}order are included in Fleet and Premium (not in Basic).`,
     },
     {
       q: 'Is it in Spanish?',
@@ -67,7 +68,7 @@ const ES: typeof EN = {
   items: [
     {
       q: '¿Hay contrato?',
-      a: `No. Tus primeros ${TRIAL_DAYS} días son gratis y sin tarjeta; después, Fleet se cobra mes a mes y cancelas cuando quieras. Tus datos se exportan a CSV cuando quieras.`,
+      a: `No. Tus primeros ${TRIAL_DAYS} días son gratis y sin tarjeta; después, todos los planes se cobran mes a mes y cancelas cuando quieras. Tus datos se exportan a CSV cuando quieras.`,
     },
     {
       q: '¿Cómo cuentan las unidades?',
@@ -79,7 +80,7 @@ const ES: typeof EN = {
     },
     {
       q: '¿El escaneo con IA se cobra aparte?',
-      a: 'No. El escaneo de facturas está incluido en Fleet con uso razonable, también durante la prueba.',
+      a: 'En Fleet y Premium, no: el escaneo de facturas está incluido, con uso razonable en Fleet y sin tope en Premium, también durante la prueba. Basic no lo incluye.',
     },
     {
       q: '¿Qué ELD soportan?',
@@ -93,7 +94,7 @@ const ES: typeof EN = {
     // GATE: confirmar con el dueño (§19) — misma respuesta que en EN; cambiar ambas juntas.
     {
       q: '¿Necesito algo para mis reefers?',
-      a: `La suscripción de telemática OEM de tus reefers, que muchas unidades nuevas ya traen. Rigsmith la lee; el monitoreo de cadena de frío y reefer${NB}→${NB}orden están incluidos en Fleet.`,
+      a: `La suscripción de telemática OEM de tus reefers, que muchas unidades nuevas ya traen. Rigsmith la lee; el monitoreo de cadena de frío y reefer${NB}→${NB}orden están incluidos en Fleet y Premium (no en Basic).`,
     },
     {
       q: '¿Está en español?',
