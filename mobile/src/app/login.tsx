@@ -1,6 +1,6 @@
 // Login del personal del taller: el mismo usuario y contraseña de la web.
 // El servidor es editable (taller local vs. el VPS de Rigsmith). Los
-// choferes no tienen contraseña: entran por "Join a shop" (invitación).
+// choferes no tienen contraseña: entran con su teléfono (pantalla Join).
 import { Redirect, router } from 'expo-router'
 import { useState } from 'react'
 import { View } from 'react-native'
@@ -12,7 +12,7 @@ import { createApi } from '@/lib/api'
 import { DEFAULT_API_URL, useSession } from '@/lib/session'
 
 export default function Login() {
-  const { ready, session, signIn } = useSession()
+  const { ready, session, signIn, notice } = useSession()
   const [server, setServer] = useState(DEFAULT_API_URL)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -42,6 +42,7 @@ export default function Login() {
         <Title>Sign in</Title>
         <Body muted>Shop staff: use your Rigsmith username and password.</Body>
       </View>
+      {notice ? <ErrorText>{notice}</ErrorText> : null}
       <Card>
         <Field label="Server" value={server} onChangeText={setServer}
           autoCapitalize="none" autoCorrect={false} keyboardType="url" />
@@ -54,8 +55,11 @@ export default function Login() {
           disabled={!username.trim() || !password} />
       </Card>
       <Card>
-        <Body>Driver? Join your shop with the code or the link they sent you.</Body>
-        <Button variant="ghost" title="Join a shop" onPress={() => router.push('/join')} />
+        <Body>
+          Driver? No password: sign in with your phone number, the link
+          your shop texted you or the shop code.
+        </Body>
+        <Button variant="ghost" title="Driver sign-in" onPress={() => router.push('/join')} />
       </Card>
     </Screen>
   )

@@ -6826,6 +6826,109 @@ table.defects-table td {
 /* Settings: Users */
 .users-table td { vertical-align: middle; }
 .users-table tr.is-off { opacity: 0.5; }
+
+/* ----- Settings → Driver app (v2.23): invitaciones y código del taller ----- */
+.drv-head-badge { margin-left: auto; }
+.drv-warn {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.35);
+}
+.drv-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 4px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.drv-link code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.drv-code-row {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  margin-top: 10px;
+}
+.drv-qr {
+  flex: none;
+  width: 112px;
+  height: 112px;
+  padding: 8px;
+  border-radius: 10px;
+  background: #fff;              /* el QR necesita fondo claro en dark */
+  border: 1px solid var(--border);
+}
+.drv-qr svg { display: block; width: 100%; height: 100%; }
+.drv-code-body { flex: 1 1 auto; min-width: 0; }
+.drv-code {
+  font-family: var(--font-mono, monospace);
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin: 2px 0 6px;
+  font-variant-numeric: tabular-nums;
+}
+.drv-code.is-off { color: var(--text-muted); text-decoration: line-through; }
+.drv-code-body .settings-help { margin-bottom: 10px; }
+.drv-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.drv-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.drv-table { margin-top: 8px; }
+.drv-table td { vertical-align: middle; }
+.drv-table .cell-input { width: 100%; min-width: 160px; }
+.drv-actions { text-align: right; white-space: nowrap; }
+.drv-actions .btn + .btn { margin-left: 6px; }
+@media (max-width: 640px) {
+  .drv-code-row { flex-direction: column; }
+  /* Fila compacta: el nombre arriba; estado/emparejar y botones abajo. */
+  table.defects-table.drv-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  table.defects-table.drv-table td {
+    display: block;
+    border: none;
+    padding: 0;
+  }
+  table.defects-table.drv-table td:first-child { flex: 1 1 100%; }
+  table.defects-table.drv-table td:not(:first-child):not(.drv-actions) {
+    flex: 1 1 150px;
+  }
+  table.defects-table.drv-table .cell-input { min-width: 0; }
+  table.defects-table.drv-table td.drv-actions { margin-left: auto; }
+}
 .users-role { height: 34px; width: 130px; }
 .users-reset { display: inline-flex; gap: 6px; align-items: center; }
 .users-reset .cell-input { height: 32px; width: 150px; }

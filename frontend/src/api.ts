@@ -3179,3 +3179,82 @@ export async function getPmCompliance(): Promise<{
   if (!res.ok) throw new Error(await readError(res))
   return res.json()
 }
+
+// ----- App de choferes por invitación (v2.23, docs/APP-MOVIL.md §3) -------
+// A: el taller invita a un chofer del roster (SMS con link). B: el chofer
+// pide unirse con el código del taller y el taller lo aprueba. Los choferes
+// conectados solo usan la app móvil (/api/me/*).
+export interface DriverInvite {
+  id: number
+  kind: 'link' | 'code'
+  status: 'pending' | 'verified' | 'accepted' | 'revoked' | 'rejected'
+  roster_name: string
+  name: string
+  phone: string
+  created_at: string
+  expires_at: string | null
+  expired: boolean
+}
+
+export interface DriverAppDriver {
+  id: number
+  name: string
+  roster_name: string
+  phone: string
+  since: string
+}
+
+export interface DriverAppOverview {
+  join: { code: string; enabled: boolean; link: string }
+  invites: DriverInvite[]
+  requests: DriverInvite[]
+  drivers: DriverAppDriver[]
+  sms: { configured: boolean; dry_run: boolean }
+  invite_days: number
+  pii_masked: boolean
+}
+
+async function postDriverApp<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api/driver-app${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  })
+  if (!res.ok) throw new Error(await readError(res))
+  return res.json()
+}
+
+export async function getDriverApp(): Promise<DriverAppOverview> {
+  const res = await fetch('/api/driver-app')
+  if (!res.ok) throw new Error(await readError(res))
+  return res.json()
+}
+
+/** Invita a un chofer del roster. `phone` vacío = el teléfono del roster. */
+export function inviteDriver(roster_name: string, phone: string) {
+  return postDriverApp<{
+    invite: DriverInvite
+    link: string
+    sms: { ok: boolean; simulated: boolean; error: string }
+    replaces: boolean
+  }>('/invites', { roster_name, phone })
+}
+
+export function approveDriverRequest(id: number, roster_name: string) {
+  return postDriverApp<{ invite: DriverInvite }>(
+    `/invites/${id}/approve`, { roster_name })
+}
+
+export function declineDriverInvite(id: number) {
+  return postDriverApp<{ invite: DriverInvite }>(`/invites/${id}/decline`)
+}
+
+export function disconnectDriver(userId: number) {
+  return postDriverApp<{ ok: boolean }>(`/drivers/${userId}/disconnect`)
+}
+
+export function updateDriverJoinCode(
+  body: { enabled?: boolean; rotate?: boolean },
+) {
+  return postDriverApp<DriverAppOverview['join']>('/join-code', body)
+}

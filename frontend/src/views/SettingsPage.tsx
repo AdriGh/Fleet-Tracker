@@ -29,6 +29,7 @@ import Skeleton from '../components/Skeleton'
 import Modal from '../components/Modal'
 import RosterPage from './RosterPage'
 import PermissionsMatrix from '../components/PermissionsMatrix'
+import DriverAppCard from '../components/DriverAppCard'
 
 const PAGE_SIZE = 50
 
@@ -283,6 +284,9 @@ export default function SettingsPage(
 
       {/* ----- Alertas de flota (G3) ----- */}
       <AlertsCard />
+
+      {/* ----- App de choferes (v2.23): invitaciones + código del taller ----- */}
+      <DriverAppCard />
 
       {/* ----- Roster + privacidad (datos sensibles, solo en Admin) ----- */}
       <section className="card settings-card">

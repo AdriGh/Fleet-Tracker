@@ -49,6 +49,9 @@ ROLE_SCOPES: dict[str, set[str]] = {
                "alerts.manage"},
     "mechanic": {"maint.edit", "fleet.edit"},
     "viewer": set(),
+    # v2.23: el chofer de la app móvil no tiene scopes: el middleware lo
+    # limita a /api/me/* (sus unidades, su walkaround) antes de mirar scopes.
+    "driver": set(),
 }
 
 
@@ -138,7 +141,9 @@ def matrix(org_id) -> dict:
     exige scope, así que todos ven). `editable: True` — el admin puede
     guardarla; la columna admin queda lockeada en 'edit'."""
     eff = effective_role_scopes(org_id)
-    roles = list(ROLE_SCOPES.keys())
+    # El chofer no se edita en la matriz: no tiene scopes y el middleware lo
+    # limita a la app móvil (/api/me/*) igual.
+    roles = [r for r in ROLE_SCOPES if r != "driver"]
     return {
         "roles": roles,
         "scopes": [{"id": s, "label": SCOPE_LABELS.get(s, s)} for s in SCOPES],
@@ -164,7 +169,7 @@ def save_matrix(org_id, grants: dict) -> dict:
         session.execute(_delete(RoleScope).where(RoleScope.org_id == org_id))
         session.add(RoleScope(org_id=org_id, role=_MARKER, scope=_MARKER))
         for role, scopes in (grants or {}).items():
-            if role == "admin" or role not in ROLE_SCOPES:
+            if role in ("admin", "driver") or role not in ROLE_SCOPES:
                 continue
             for scope in set(scopes or []):
                 if scope in SCOPES:

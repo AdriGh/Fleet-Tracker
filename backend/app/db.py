@@ -277,6 +277,13 @@ class User(Base):
     # contraseña la incrementa → invalida los tokens emitidos antes (revocación).
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+    # v2.23 — choferes de la app móvil (rol 'driver', por invitación): el
+    # teléfono verificado por SMS (E.164) y el chofer del roster (tms_driver)
+    # al que representa, del que salen sus unidades. Vacíos para el personal.
+    phone: Mapped[str] = mapped_column(String(20), default="",
+                                       server_default="")
+    driver_key: Mapped[str] = mapped_column(String(128), default="",
+                                            server_default="")
 
 
 class TmsDriver(OrgScoped, Base):
@@ -749,6 +756,10 @@ class Walkaround(OrgScoped, Base):
     submitted_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True)
     defects_created: Mapped[int] = mapped_column(Integer, default=0)
+    # v2.23: usuario que la arrancó. Un chofer de la app móvil solo ve y
+    # envía las suyas (core/driver_portal.py); NULL en las de la web.
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True,
+                                                index=True)
 
 
 class WalkaroundStep(OrgScoped, Base):
@@ -789,6 +800,41 @@ class WalkaroundTire(OrgScoped, Base):
     tread_32nds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     note: Mapped[str] = mapped_column(String(200), default="")
     recorded_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class DriverInvite(OrgScoped, Base):
+    """Invitación de un chofer a la app móvil (v2.23, docs/APP-MOVIL.md §3).
+
+    `kind`:
+      - 'link'  (propuesta A): el taller invita a un chofer del roster; el
+        link del SMS lleva un token de un solo uso (acá solo su HMAC).
+      - 'code'  (propuesta B): el chofer pidió unirse con el código del
+        taller; tras verificar el teléfono queda esperando aprobación.
+      - 'login': un chofer que ya tiene cuenta vuelve a entrar (teléfono
+        nuevo, sesión cerrada) con un código por SMS.
+    `status`: pending → (verified, solo 'code') → accepted | revoked |
+    rejected. El código SMS de 6 dígitos vive acá como HMAC, con
+    vencimiento e intentos. org-scoped (las rutas públicas fijan org_id a
+    mano: no hay tenant en el contexto)."""
+    __tablename__ = "driver_invite"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(12), index=True)
+    roster_name: Mapped[str] = mapped_column(String(128), default="")
+    phone: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    token_hash: Mapped[str] = mapped_column(String(64), default="",
+                                            index=True)
+    otp_hash: Mapped[str] = mapped_column(String(64), default="")
+    otp_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True)
+    otp_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1067,6 +1113,25 @@ def _migrate() -> None:
             conn.exec_driver_sql(
                 "ALTER TABLE organization ADD COLUMN plan VARCHAR(16) "
                 "NOT NULL DEFAULT 'fleet'")
+        # v2.23: choferes de la app móvil (paridad con la migración Alembic
+        # e1f2a3b4c5d6). La tabla driver_invite la crea create_all.
+        user_cols = {r[1] for r in conn.exec_driver_sql(
+            'PRAGMA table_info("user")').fetchall()}
+        for col, ddl in {
+            "phone": "VARCHAR(20) NOT NULL DEFAULT ''",
+            "driver_key": "VARCHAR(128) NOT NULL DEFAULT ''",
+        }.items():
+            if col not in user_cols:
+                conn.exec_driver_sql(
+                    f'ALTER TABLE "user" ADD COLUMN {col} {ddl}')
+        walk_cols = {r[1] for r in conn.exec_driver_sql(
+            "PRAGMA table_info(walkaround)").fetchall()}
+        if walk_cols and "user_id" not in walk_cols:
+            conn.exec_driver_sql(
+                "ALTER TABLE walkaround ADD COLUMN user_id INTEGER")
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_walkaround_user_id "
+                "ON walkaround (user_id)")
         # v2.16: defect.block_id pasa a NULLABLE (los defectos de walkaround
         # no tienen bloque DVIR) + columna source. SQLite no puede relajar un
         # NOT NULL con ALTER, así que la ÚNICA vez que detectamos el NOT NULL

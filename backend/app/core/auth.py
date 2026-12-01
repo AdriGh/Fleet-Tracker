@@ -29,7 +29,10 @@ from ..db import SessionLocal, User, default_org_id
 from . import secretstore, tenant
 
 # H4: 'safety' (cumplimiento: DVIR/PM/DOT, avisos, PII) sumado al set.
-ROLES = ("admin", "dispatcher", "safety", "mechanic", "viewer")
+# v2.23: 'driver' = chofer de la app móvil. Solo nace por invitación
+# (core/driver_invites.py) y solo usa /api/me/* (lo corta el middleware).
+ROLES = ("admin", "dispatcher", "safety", "mechanic", "viewer", "driver")
+DRIVER_ROLE = "driver"
 TOKEN_TTL_S = 30 * 24 * 3600          # 30 días
 COOKIE_NAME = "fleet_session"         # SEC-4: cookie HttpOnly de sesión
 _PBKDF2_ITERS = 200_000
@@ -49,6 +52,14 @@ def _secret() -> bytes:
     raw = secrets.token_bytes(32)
     secretstore.store().set_blob("secret", {"auth_secret": raw.hex()})
     return raw
+
+
+def keyed_hash(purpose: str, value: str) -> str:
+    """HMAC-SHA256 (hex) de `value` con el secreto de firma, separado por
+    `purpose`. v2.23: el token del link de invitación y el código SMS de los
+    choferes se guardan así, nunca en claro (core/driver_invites.py)."""
+    return hmac.new(_secret(), f"{purpose}:{value}".encode("utf-8"),
+                    hashlib.sha256).hexdigest()
 
 
 # ----- Contraseñas -------------------------------------------------------
@@ -150,6 +161,9 @@ def create_user(name: str, username: str, password: str,
         raise ValueError("username and password are required")
     if len(password) < 8:
         raise ValueError("password needs at least 8 characters")
+    if role == DRIVER_ROLE:
+        raise ValueError("Driver accounts are created by invitation "
+                         "(Settings → Driver app).")
     if role not in ROLES:
         role = "viewer"
     # H6 fase 3: el usuario pertenece a una organizacion (tenant). En el modo
@@ -200,7 +214,9 @@ def list_users() -> list[dict]:
     # organización. (Single-tenant: no-op; multi-tenant: aislamiento correcto.)
     org = tenant.get_current_org()
     with SessionLocal() as session:
-        q = select(User).order_by(User.id)
+        # v2.23: los choferes de la app móvil no son personal del taller:
+        # se ven y se desconectan en Settings → Driver app.
+        q = select(User).where(User.role != DRIVER_ROLE).order_by(User.id)
         if org is not None:
             q = q.where(User.org_id == org)
         return [{
@@ -221,7 +237,13 @@ def update_user(user_id: int, fields: dict,
         org = tenant.get_current_org()
         if org is not None and u.org_id != org:
             return None
-        if "role" in fields and fields["role"] in ROLES:
+        # Un chofer entra por SMS, sin contraseña: darle una, cambiarle el
+        # rol o reactivarlo desde acá saltearía la invitación.
+        if u.role == DRIVER_ROLE or fields.get("role") == DRIVER_ROLE:
+            raise ValueError("Driver accounts are managed from "
+                             "Settings → Driver app.")
+        if "role" in fields and fields["role"] in ROLES \
+                and fields["role"] != u.role:
             u.role = fields["role"]
         if "active" in fields:
             # Un admin no puede desactivarse a sí mismo (lockout).

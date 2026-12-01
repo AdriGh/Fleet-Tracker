@@ -98,11 +98,13 @@ def _run_dict(session, run: Walkaround) -> dict:
 
 
 def start(unit: str, driver: str, company: str = "", kind: str = "",
-          unit_type: str = "", subtype: str = "") -> dict:
+          unit_type: str = "", subtype: str = "",
+          user_id: int | None = None) -> dict:
     """Arranca una corrida: snapshot del workflow activo → walkaround +
     walkaround_step. kind/unit_type/subtype son pistas del fleet para el
-    layout por defecto de la unidad. ValueError si faltan datos o no hay
-    workflow."""
+    layout por defecto de la unidad; `user_id` es quién la arranca (v2.23:
+    el chofer de la app solo ve las suyas). ValueError si faltan datos o no
+    hay workflow."""
     unit = (unit or "").strip()
     driver = (driver or "").strip()
     if not unit:
@@ -118,7 +120,8 @@ def start(unit: str, driver: str, company: str = "", kind: str = "",
         run = Walkaround(unit=unit[:64], driver=driver[:128],
                          company=(company or "").strip()[:64],
                          workflow_id=wf["id"], workflow_name=wf["name"][:80],
-                         status="in_progress", started_at=datetime.now())
+                         status="in_progress", started_at=datetime.now(),
+                         user_id=user_id)
         session.add(run)
         session.flush()
         for st in wf["steps"]:
@@ -369,14 +372,19 @@ def latest_tires(unit: str, scan: int = 500) -> dict[str, dict]:
     return out
 
 
-def recent(limit: int = 8) -> list[dict]:
-    """Últimas corridas para la pantalla de inicio (quién inspeccionó qué)."""
+def recent(limit: int = 8, user_id: int | None = None) -> list[dict]:
+    """Últimas corridas para la pantalla de inicio (quién inspeccionó qué).
+    Con `user_id`, solo las de ese usuario (historial del chofer)."""
     with SessionLocal() as session:
+        q = select(Walkaround)
+        if user_id is not None:
+            q = q.where(Walkaround.user_id == user_id)
         runs = session.scalars(
-            select(Walkaround).order_by(Walkaround.id.desc())
-            .limit(limit)).all()
+            q.order_by(Walkaround.id.desc()).limit(limit)).all()
         return [{
             "id": r.id, "unit": r.unit, "driver": r.driver,
             "status": r.status, "started_at": r.started_at.isoformat(),
+            "submitted_at": (r.submitted_at.isoformat()
+                             if r.submitted_at else None),
             "defects_created": r.defects_created,
         } for r in runs]

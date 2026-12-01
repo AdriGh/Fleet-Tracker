@@ -62,7 +62,17 @@ _AUTH_ALLOWLIST = {
     "/api/auth/logout",
     "/api/auth/setup",
     "/api/org/branding",
+    # v2.23 — app de choferes: pedir y canjear el código SMS (el chofer
+    # todavía no tiene sesión). Con límite por IP y por teléfono en la ruta.
+    "/api/driver/join",
+    "/api/driver/verify",
 }
+# v2.23: lo ÚNICO que puede usar una cuenta de chofer (rol 'driver').
+_DRIVER_PREFIX = "/api/me"
+
+
+def _is_driver_path(path: str) -> bool:
+    return path == _DRIVER_PREFIX or path.startswith(_DRIVER_PREFIX + "/")
 # SEC-1: escrituras (no-GET) que cualquier AUTENTICADO puede hacer (generar
 # reportes DVIR). Se listan EXPLICITAMENTE para que el fallthrough de
 # _scope_for sea fail-closed (admin-only) en vez de default-allow.
@@ -108,6 +118,14 @@ def _scope_for(method: str, path: str) -> str | None:
     # Dispatch / TMS.
     if path.startswith("/api/tms/"):
         return "tms.edit"
+    # App de choferes (v2.23): invitar desde el roster, aprobar pedidos,
+    # desconectar choferes y el código del taller = gestión del roster.
+    if path.startswith("/api/driver-app"):
+        return "tms.edit"
+    # Rutas del chofer: la propia ruta exige rol 'driver' (un usuario del
+    # taller recibe 403 ahí); el middleware ya cortó al chofer fuera de acá.
+    if _is_driver_path(path):
+        return None
     # Flota: archivar, app settings.
     if path.startswith(("/api/fleet", "/api/settings")):
         return "fleet.edit"
@@ -167,6 +185,16 @@ async def _require_auth(request: Request, call_next):
             # token, así que el wizard de onboarding sigue funcionando.
             return JSONResponse(
                 {"detail": "Not authenticated"}, status_code=401)
+        if user["role"] == auth.DRIVER_ROLE:
+            # v2.23: el chofer de la app móvil solo usa /api/me/* (sus
+            # unidades y sus walkarounds). Nada del resto de la API — ni
+            # lectura: ver la flota, los costos o el roster no es suyo.
+            if not _is_driver_path(path):
+                return JSONResponse(
+                    {"detail": "Driver accounts can only use the Rigsmith "
+                               "driver app.", "code": "driver_only"},
+                    status_code=403)
+            return await call_next(request)
         scope = _scope_for(request.method, path)
         if scope and not permissions.has_scope(
                 user.get("org_id"), user["role"], scope):

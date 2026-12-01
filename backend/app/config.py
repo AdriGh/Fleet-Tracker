@@ -57,6 +57,13 @@ IS_SQLITE = DATABASE_URL.startswith("sqlite")
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173",
                "http://localhost:8081", "http://127.0.0.1:8081"]
 
+# v2.23 — app de choferes: base del link de invitación que viaja por SMS
+# (core/driver_invites.py). Por defecto, el deep link de la app (scheme
+# "rigsmith" de mobile/app.json). En producción conviene un link universal
+# https (abre la app si está instalada; si no, manda a la tienda).
+DRIVER_APP_LINK = (os.environ.get("FLEET_DRIVER_APP_LINK", "").strip()
+                   or "rigsmith://join")
+
 # Modo demo del ELD: usa datos sinteticos (core.demo_eld) en vez de Samsara.
 # Si no se fuerza, se activa solo cuando no hay Samsara configurada.
 DEMO_ELD = os.environ.get("FLEET_DEMO", "").strip().lower() in ("1", "true", "yes")

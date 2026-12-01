@@ -14,13 +14,14 @@ from fastapi import (
 from fastapi.responses import FileResponse, Response
 
 from .. import __version__, config, db
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from fastapi import Header
 
 from ..core import (
     alerts, app_config, auth, batch, companies, cores, docscan,
-    demo_eld, driver_contacts, engine, evidence,
+    demo_eld, driver_contacts, driver_invites, driver_portal, engine,
+    evidence,
     excel, integrations_admin, inventory, local_config, lynx, mailer, maint,
     manual_units, media_host, notify_service, odometer, open_defects,
     org_config,
@@ -2814,4 +2815,253 @@ async def walkstep_photos_upload(step_id: int,
                                  note: str = Form("")):
     """Fotos de un paso DURANTE la corrida (la firma también entra por acá:
     el canvas del teléfono se sube como PNG del paso 'sign')."""
+    return await _evidence_upload("walkstep", step_id, files, "report", note)
+
+
+# ----- App de choferes (v2.23 — docs/APP-MOVIL.md §3, A + B) -----
+# Tres grupos de rutas:
+#  - públicas (allowlist de main.py, con límite por IP y por teléfono):
+#    /driver/join manda el código SMS y /driver/verify lo canjea por la
+#    sesión del chofer (Bearer: el teléfono no usa la cookie de la web);
+#  - del taller (/driver-app*, escribir exige tms.edit en _scope_for):
+#    invitar desde el roster, aprobar/rechazar pedidos, desconectar
+#    choferes y el código del taller. Teléfonos enmascarados sin pii.view;
+#  - del chofer (/me*, solo rol 'driver': el middleware no le deja usar
+#    nada más). Sus unidades, PM/DOT y sus walkarounds.
+
+def _invite_http(exc: driver_invites.InviteError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=str(exc))
+
+
+def _phone_key(raw: str) -> str:
+    """Clave del límite por teléfono (los últimos 10 dígitos: el mismo
+    número escrito con o sin +1 cuenta una sola vez)."""
+    return re.sub(r"\D", "", raw or "")[-10:] or "none"
+
+
+# Rutas públicas: todo con tope de largo (422 antes de tocar nada).
+class DriverJoinIn(BaseModel):
+    phone: str = Field(max_length=40)
+    code: str = Field("", max_length=40)    # código del taller (camino B)
+    t: str = Field("", max_length=200)      # token del link (camino A)
+    name: str = Field("", max_length=120)   # obligatorio con el código
+
+
+class DriverVerifyIn(BaseModel):
+    phone: str = Field(max_length=40)
+    code: str = Field(max_length=12)
+
+
+@router.post("/driver/join")
+def driver_join(body: DriverJoinIn, request: Request):
+    ip = ratelimit.client_ip(request)
+    win = ratelimit.DRIVER_WINDOW_S
+    if not ratelimit.hit(f"drv-sms:ip:{ip}", ratelimit.DRIVER_SMS_PER_IP,
+                         win):
+        raise _too_many(win)
+    if not ratelimit.hit(f"drv-sms:ph:{_phone_key(body.phone)}",
+                         ratelimit.DRIVER_SMS_PER_PHONE, win):
+        raise _too_many(win)
+    try:
+        return driver_invites.start_join(phone=body.phone, token=body.t,
+                                         code=body.code, name=body.name)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+@router.post("/driver/verify")
+def driver_verify(body: DriverVerifyIn, request: Request):
+    ip = ratelimit.client_ip(request)
+    win = ratelimit.DRIVER_WINDOW_S
+    if not ratelimit.hit(f"drv-otp:ip:{ip}", ratelimit.DRIVER_VERIFY_PER_IP,
+                         win):
+        raise _too_many(win)
+    if not ratelimit.hit(f"drv-otp:ph:{_phone_key(body.phone)}",
+                         ratelimit.DRIVER_VERIFY_PER_PHONE, win):
+        raise _too_many(win)
+    try:
+        return driver_invites.verify(body.phone, body.code)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+def _staff_org(request: Request) -> tuple[dict, int]:
+    user = _user_from(request)
+    org_id = getattr(request.state, "org_id", None)
+    if user is None or org_id is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return user, org_id
+
+
+def _pii_masked(user: dict) -> bool:
+    return not permissions.has_scope(user.get("org_id"), user["role"],
+                                     "pii.view")
+
+
+@router.get("/driver-app")
+def driver_app_overview(request: Request):
+    """Settings → Driver app: código del taller, links pendientes, pedidos
+    por aprobar y choferes conectados."""
+    user, org_id = _staff_org(request)
+    return driver_invites.overview(org_id, mask=_pii_masked(user))
+
+
+class DriverInviteIn(BaseModel):
+    roster_name: str
+    phone: str = ""         # vacío = el teléfono del roster
+
+
+@router.post("/driver-app/invites")
+async def driver_app_invite(body: DriverInviteIn, request: Request):
+    user, org_id = _staff_org(request)
+    phone = body.phone.strip()
+    if not phone:
+        # Sin teléfono en el form: el del roster (quien no ve PII no lo
+        # tiene en pantalla, pero el SMS puede salir igual).
+        roster = {d["name"]: d for d in await tms.list_drivers()}
+        phone = str((roster.get(body.roster_name.strip()) or {})
+                    .get("phone") or "")
+        if not phone:
+            raise HTTPException(
+                status_code=400,
+                detail="This driver has no phone in the roster. Type it in.")
+    try:
+        out = driver_invites.create_invite(org_id, body.roster_name, phone,
+                                           created_by=user.get("id"))
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+    if _pii_masked(user):
+        out["invite"]["phone"] = driver_invites.mask_phone(
+            out["invite"]["phone"])
+    return out
+
+
+class DriverApproveIn(BaseModel):
+    roster_name: str
+
+
+@router.post("/driver-app/invites/{invite_id}/approve")
+def driver_app_approve(invite_id: int, body: DriverApproveIn,
+                       request: Request):
+    _user, org_id = _staff_org(request)
+    try:
+        return driver_invites.approve(org_id, invite_id, body.roster_name)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+@router.post("/driver-app/invites/{invite_id}/decline")
+def driver_app_decline(invite_id: int, request: Request):
+    _user, org_id = _staff_org(request)
+    try:
+        return driver_invites.decline(org_id, invite_id)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+@router.post("/driver-app/drivers/{user_id}/disconnect")
+def driver_app_disconnect(user_id: int, request: Request):
+    _user, org_id = _staff_org(request)
+    try:
+        return driver_invites.disconnect(org_id, user_id)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+class DriverJoinCodeIn(BaseModel):
+    enabled: bool | None = None
+    rotate: bool = False
+
+
+@router.post("/driver-app/join-code")
+def driver_app_join_code(body: DriverJoinCodeIn, request: Request):
+    _user, org_id = _staff_org(request)
+    return driver_invites.update_join(org_id, enabled=body.enabled,
+                                      rotate=body.rotate)
+
+
+def _require_driver(request: Request) -> dict:
+    user = _user_from(request)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    if user["role"] != auth.DRIVER_ROLE:
+        raise HTTPException(
+            status_code=403,
+            detail="Only driver accounts use the driver app endpoints.")
+    return user
+
+
+@router.get("/me")
+async def me_profile(request: Request):
+    user = _require_driver(request)
+    try:
+        return await driver_portal.profile(user["id"])
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+@router.get("/me/units/{unit}")
+async def me_unit(unit: str, request: Request):
+    user = _require_driver(request)
+    try:
+        return await driver_portal.unit_view(user["id"], unit)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+@router.get("/me/walkarounds")
+def me_walkarounds(request: Request):
+    user = _require_driver(request)
+    try:
+        return {"walkarounds": driver_portal.my_walkarounds(user["id"])}
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+class MeWalkaroundStartIn(BaseModel):
+    unit: str
+
+
+@router.post("/me/walkarounds")
+async def me_walkaround_start(body: MeWalkaroundStartIn, request: Request):
+    user = _require_driver(request)
+    try:
+        return await driver_portal.start_walkaround(user["id"], body.unit)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/me/walkarounds/{run_id}")
+def me_walkaround_get(run_id: int, request: Request):
+    user = _require_driver(request)
+    try:
+        return driver_portal.get_walkaround(user["id"], run_id)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+
+
+@router.post("/me/walkarounds/{run_id}/submit")
+def me_walkaround_submit(run_id: int, body: WalkaroundSubmitIn,
+                         request: Request):
+    user = _require_driver(request)
+    try:
+        return driver_portal.submit_walkaround(
+            user["id"], run_id, [r.model_dump() for r in body.results])
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/me/walksteps/{step_id}/photos")
+async def me_walkstep_photos(step_id: int, request: Request,
+                             files: list[UploadFile] = File(...),
+                             note: str = Form("")):
+    user = _require_driver(request)
+    try:
+        driver_portal.check_step(user["id"], step_id)
+    except driver_invites.InviteError as exc:
+        raise _invite_http(exc)
     return await _evidence_upload("walkstep", step_id, files, "report", note)

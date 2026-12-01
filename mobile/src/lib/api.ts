@@ -4,6 +4,10 @@
 // HttpOnly; el teléfono usa `Authorization: Bearer <token>`, que el backend
 // ya acepta (auth.user_from_request: cookie primero, Bearer como fallback).
 // El token lo guarda session.tsx en el llavero del teléfono.
+//
+// v2.23: dos tipos de cuenta. El personal del taller usa la API de siempre
+// (flota, PM, walkarounds); el CHOFER invitado por su taller solo puede usar
+// /api/me/* (sus unidades y sus walkarounds) — el backend le corta el resto.
 import { Platform } from 'react-native'
 
 import type { TireRating, TireState, UnitLayout } from './geometry'
@@ -128,6 +132,67 @@ export interface UploadFile {
   file?: Blob
 }
 
+// ----- Chofer (v2.23, /api/me/*) -----------------------------------------
+
+export interface DriverUnit {
+  unit: string
+  kind: string
+  unit_type: string
+  subtype: string
+  title: string           // "2021 Freightliner Cascadia" (vacío si no se sabe)
+}
+
+export interface DriverProfile {
+  user: { id: number; name: string; roster_name: string; phone: string }
+  shop: string
+  status: 'active' | 'pending_approval'
+  company: string
+  units: DriverUnit[]
+}
+
+/** Fila del tablero de PM o DOT para una unidad. */
+export interface DueStatus {
+  status: string          // on_track | upcoming | overdue | never | no_meter | …
+  last_date: string | null
+  last_miles: number | null
+  current_miles: number | null
+  next_due_miles: number | null
+  next_due_date: string | null
+  to_due: number | null   // PM: millas · DOT: días
+}
+
+export interface DriverUnitView extends DriverUnit {
+  layout: UnitLayout
+  tires: Record<string, TireState>
+  pm: DueStatus | null
+  dot: DueStatus | null
+  pm_interval_miles: number | null
+  open_defects: number
+  defects: { id: number; detail: string; date: string; source: string }[]
+  work_orders: {
+    id: number
+    title: string
+    status: string
+    is_pm: boolean
+    service_date: string | null
+    waiting_parts: boolean
+  }[]
+}
+
+export interface JoinRequest {
+  phone: string
+  code?: string           // código del taller (pide `name`)
+  t?: string              // token del link del SMS
+  name?: string
+}
+
+export interface DriverSession {
+  token: string
+  user: SessionUser
+  status: 'active' | 'pending_approval'
+  shop: string
+}
+
 // ----- Cliente ------------------------------------------------------------
 
 async function readError(res: Response): Promise<string> {
@@ -147,8 +212,18 @@ export function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '')
 }
 
-export function createApi(baseUrl: string, token?: string | null) {
+export interface ApiOptions {
+  /** Cuenta de chofer: el walkaround va por /api/me/*. */
+  driver?: boolean
+  /** Sesión guardada que el server ya no acepta (p. ej. el taller
+   * desconectó al chofer): session.tsx cierra la sesión. */
+  onUnauthorized?: () => void
+}
+
+export function createApi(baseUrl: string, token?: string | null,
+  opts: ApiOptions = {}) {
   const base = normalizeBaseUrl(baseUrl)
+  const walk = opts.driver ? '/api/me' : '/api'
 
   async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers: Record<string, string> = {
@@ -162,7 +237,10 @@ export function createApi(baseUrl: string, token?: string | null) {
       throw new ApiError(
         `Can't reach the server at ${base}. Check the address and your connection.`, 0)
     }
-    if (!res.ok) throw new ApiError(await readError(res), res.status)
+    if (!res.ok) {
+      if (res.status === 401 && token) opts.onUnauthorized?.()
+      throw new ApiError(await readError(res), res.status)
+    }
     return res.json() as Promise<T>
   }
 
@@ -187,10 +265,14 @@ export function createApi(baseUrl: string, token?: string | null) {
         `/api/units/${encodeURIComponent(unit)}/tires?${qs.toString()}`)
     },
     pm: () => req<PMResult>('/api/pm'),
+    // El chofer solo manda la unidad: el server pone su nombre del roster,
+    // su empresa y el tipo de unidad (y verifica que sea suya).
     startWalkaround: (unit: string, driver: string, company: string,
       hints: UnitHints = {}) =>
-      req<WalkaroundRun>('/api/walkarounds',
-        json({ unit, driver, company, ...hints })),
+      opts.driver
+        ? req<WalkaroundRun>('/api/me/walkarounds', json({ unit }))
+        : req<WalkaroundRun>('/api/walkarounds',
+          json({ unit, driver, company, ...hints })),
     uploadStepPhoto: (stepId: number, f: UploadFile) => {
       const fd = new FormData()
       if (Platform.OS === 'web' && f.file) {
@@ -199,20 +281,23 @@ export function createApi(baseUrl: string, token?: string | null) {
         // React Native: el archivo viaja por URI ({ uri, name, type }).
         fd.append('files', { uri: f.uri, name: f.name, type: f.type } as unknown as Blob)
       }
-      return req<unknown>(`/api/walksteps/${stepId}/photos`,
+      return req<unknown>(`${walk}/walksteps/${stepId}/photos`,
         { method: 'POST', body: fd })
     },
     submitWalkaround: (runId: number, results: StepResult[]) =>
-      req<WalkaroundRun>(`/api/walkarounds/${runId}/submit`,
+      req<WalkaroundRun>(`${walk}/walkarounds/${runId}/submit`,
         json({ results })),
-    // Invitaciones de choferes (docs/APP-MOVIL.md §3): el backend todavía
-    // no existe. La pantalla Join los llama y explica si el server no los
-    // tiene (404).
-    joinShop: (code: string, phone: string, name: string) =>
-      req<{ sent: boolean }>('/api/driver/join', json({ code, phone, name })),
+    // Choferes (docs/APP-MOVIL.md §3, A + B): pedir el código SMS (con el
+    // link de la invitación, con el código del taller o solo el número) y
+    // canjearlo por la sesión.
+    requestCode: (body: JoinRequest) =>
+      req<{ sent: boolean; phone: string; shop: string | null }>(
+        '/api/driver/join', json(body)),
     verifyPhone: (phone: string, otp: string) =>
-      req<{ token: string; user: SessionUser }>(
-        '/api/driver/verify', json({ phone, code: otp })),
+      req<DriverSession>('/api/driver/verify', json({ phone, code: otp })),
+    me: () => req<DriverProfile>('/api/me'),
+    myUnit: (unit: string) =>
+      req<DriverUnitView>(`/api/me/units/${encodeURIComponent(unit)}`),
   }
 }
 

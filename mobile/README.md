@@ -19,10 +19,14 @@ propuesta completa (invitaciones de choferes, roles, planes) está en
 | Pantalla | Estado |
 |---|---|
 | Sign in (personal del taller) | funciona contra la API actual |
-| Join a shop (choferes con invitación) | interfaz lista; el backend está pendiente (ver docs/APP-MOVIL.md §3) |
-| My unit: diagrama con la última calificación de cada llanta y próximo PM | funciona |
-| Inspect: walkaround completo (mapa de llantas, checks con foto, odómetro, firma) | funciona (fotos con la cámara, firma con el dedo) |
-| Account: usuario, plan del taller, servidor, cerrar sesión | funciona |
+| Driver sign-in (choferes, sin contraseña): link del SMS, código del taller o solo el número, verificado con un código por SMS | funciona (v2.23; el taller invita y aprueba en *Settings → Driver app* de la web) |
+| My unit — personal: cualquier unidad de la flota, diagrama y próximo PM | funciona |
+| My unit — chofer: sus unidades del roster, diagrama, PM, inspección DOT, órdenes en el taller y problemas ya reportados; "esperando aprobación" si entró con el código del taller | funciona (v2.23) |
+| Inspect: walkaround completo (mapa de llantas, checks con foto, odómetro, firma) | funciona (fotos con la cámara, firma con el dedo); el chofer solo sobre sus unidades |
+| Account: usuario y plan (personal) o taller, chofer y teléfono (chofer); cerrar sesión | funciona |
+
+Si el taller desconecta al chofer, la app cierra la sesión sola y lo avisa en
+el login.
 
 ## Correrla en tu teléfono (Expo Go)
 
@@ -58,6 +62,19 @@ propuesta completa (invitaciones de choferes, roles, planes) está en
 **Versión web, solo para desarrollo:** `npx expo start --web` abre en
 `localhost:8081`. El backend ya permite ese origen en CORS. En web no hay
 llavero, así que la sesión cae a `localStorage`; no usar con datos reales.
+
+## Probar el chofer en desarrollo
+
+1. En la web, **Settings → Driver app**: invita a un chofer del roster (o
+   copia el código del taller).
+2. Sin Twilio configurado (o en `dry_run`) los SMS no salen: el texto
+   (link y código de 6 dígitos) aparece en la consola del backend como
+   `[driver-app] simulated SMS to ...0142: …`.
+3. En la app, **Driver sign-in**: abre el link (`rigsmith://join?t=…`; en web,
+   `http://localhost:8081/join?t=…`), elige *I have a shop code* o entra solo
+   con el número, y escribe el código del log.
+4. Con el código del taller el chofer queda esperando: apruébalo en
+   *Settings → Driver app* y toca *Check again* en la app.
 
 ## Chequeos antes de un commit
 
@@ -96,5 +113,7 @@ mobile/
   ejemplo `com.rigsmith.app`), que se agregan en `app.json`.
 - **Build y envío** con EAS en la nube (no hace falta Xcode ni Android
   Studio): `npx eas-cli@latest build` y `npx eas-cli@latest submit`.
-- **Backend de invitaciones de choferes y rol `driver`:** ver
-  docs/APP-MOVIL.md §3–§5.
+- **Links de invitación:** el SMS lleva `rigsmith://join?t=…` (el deep link
+  de la app). Para producción conviene un link universal https
+  (`FLEET_DRIVER_APP_LINK` en el backend) que abra la app o mande a la
+  tienda; necesita el dominio (docs/APP-MOVIL.md §8).

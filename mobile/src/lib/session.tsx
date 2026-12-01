@@ -39,15 +39,21 @@ interface Stored {
   apiUrl: string
   token: string
   user: SessionUser
+  shop?: string           // choferes: el taller que los invitó
 }
 
 interface SessionValue {
   ready: boolean
   session: Stored | null
   api: Api
+  /** Cuenta de chofer (rol 'driver'): pantallas y rutas /api/me/*. */
+  isDriver: boolean
   unit: string | null
-  signIn: (apiUrl: string, token: string, user: SessionUser) => Promise<void>
-  signOut: () => Promise<void>
+  /** Por qué se cerró la sesión (el login lo muestra una vez). */
+  notice: string
+  signIn: (apiUrl: string, token: string, user: SessionUser,
+    shop?: string) => Promise<void>
+  signOut: (notice?: string) => Promise<void>
   setUnit: (unit: string | null) => Promise<void>
 }
 
@@ -57,6 +63,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false)
   const [session, setSession] = useState<Stored | null>(null)
   const [unit, setUnitState] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
 
   useEffect(() => {
     let alive = true
@@ -77,15 +84,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signIn = useCallback(async (apiUrl: string, token: string,
-    user: SessionUser) => {
-    const s = { apiUrl: normalizeBaseUrl(apiUrl), token, user }
+    user: SessionUser, shop?: string) => {
+    const s: Stored = { apiUrl: normalizeBaseUrl(apiUrl), token, user, shop }
     await writeKey(KEY_SESSION, JSON.stringify(s))
+    setNotice('')
     setSession(s)
   }, [])
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (why = '') => {
     await writeKey(KEY_SESSION, null)
     await writeKey(KEY_UNIT, null)
+    setNotice(why)
     setSession(null)
     setUnitState(null)
   }, [])
@@ -95,13 +104,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setUnitState(u)
   }, [])
 
+  const isDriver = session?.user.role === 'driver'
   const api = useMemo(
-    () => createApi(session?.apiUrl ?? DEFAULT_API_URL, session?.token),
-    [session])
+    () => createApi(session?.apiUrl ?? DEFAULT_API_URL, session?.token, {
+      driver: isDriver,
+      // Token que el server ya no acepta: el taller desconectó al chofer,
+      // le cambiaron la contraseña al usuario o venció (30 días).
+      onUnauthorized: () => {
+        void signOut(isDriver
+          ? 'Your shop disconnected this phone or your session ended. '
+            + 'Join again with your number.'
+          : 'Your session ended. Sign in again.')
+      },
+    }),
+    [session, isDriver, signOut])
 
   const value = useMemo(() => ({
-    ready, session, api, unit, signIn, signOut, setUnit,
-  }), [ready, session, api, unit, signIn, signOut, setUnit])
+    ready, session, api, isDriver, unit, notice, signIn, signOut, setUnit,
+  }), [ready, session, api, isDriver, unit, notice, signIn, signOut,
+    setUnit])
 
   return (
     <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

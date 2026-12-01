@@ -5,11 +5,11 @@ Propuesta y punto de partida. Escrita el 2026-12-01 junto con el esqueleto de
 es público): el taller *Brazos Diesel Works* y el carrier *Summit Freight* (el
 mismo de los datos demo).
 
-> **Qué decide el dueño:** cuál de las propuestas de invitación (§3), si la
-> app de chofer entra en todos los planes (§6) y las preguntas abiertas (§8).
-> El esqueleto de `mobile/` no depende de esa decisión: el login de personal
-> del taller ya funciona contra la API actual y la pantalla "Join a shop" está
-> armada para la propuesta recomendada, con el backend pendiente.
+> **Estado (v2.23.0):** el dueño eligió **A + B** y están implementadas:
+> backend, tarjeta *Settings → Driver app* en la web y la app móvil con el
+> chofer real. §5 describe lo que quedó (tablas, rutas y seguridad). Siguen
+> abiertas: si la app de chofer entra en todos los planes (§6) y las
+> preguntas de §8.
 
 ---
 
@@ -121,11 +121,11 @@ sequenceDiagram
     participant R as Rigsmith API
     participant S as SMS (Twilio)
     participant C as Chofer (app)
-    T->>R: POST /api/driver-invites {roster_name, phone}
-    R->>R: crea invitación (token de un solo uso, vence en 7 días)
-    R->>S: SMS con link https://app/join?t=…
+    T->>R: POST /api/driver-app/invites {roster_name, phone}
+    R->>R: crea invitación (token guardado como HMAC, vence en 7 días)
+    R->>S: SMS con link rigsmith://join?t=… (o el link universal)
     S-->>C: SMS
-    C->>R: POST /api/driver/join {token, phone}
+    C->>R: POST /api/driver/join {t, phone}
     R->>S: código de 6 dígitos
     C->>R: POST /api/driver/verify {phone, code}
     R->>R: crea usuario driver, lo liga al roster, marca la invitación como aceptada
@@ -149,38 +149,65 @@ sequenceDiagram
 
 ---
 
-## 5. Modelo de datos y API (boceto para cuando se elija la propuesta)
+## 5. Modelo de datos y API (implementado en v2.23)
 
-**Tablas**
+**Tablas** (migración Alembic `e1f2a3b4c5d6`)
 
-- `driver_invite` (org-scoped): `id`, `roster_name` (clave del chofer en
-  `tms_driver`), `phone` (E.164), `channel` (`sms` | `code`), `token_hash`
-  (sha256 del token del link; nunca el token en claro), `status` (`pending` |
-  `accepted` | `revoked` | `expired`), `created_by`, `created_at`,
-  `expires_at` (7 días), `accepted_user_id`.
-- `org_join_code` (propuesta B): un código por organización, rotable, más la
-  cola de solicitudes pendientes de aprobar.
-- `user`: columnas nuevas `phone` y `driver_key` (el chofer del roster al que
-  representa). Rol nuevo `driver` en `core/permissions.py`, sin scopes de
-  escritura salvo el walkaround y los reportes de **sus** unidades.
+- `user`: columnas nuevas `phone` (E.164, verificado por SMS) y `driver_key`
+  (el chofer del roster al que representa: `tms_driver.name`, de donde salen
+  su camión y su tráiler). Rol nuevo `driver`, sin scopes: no aparece en
+  *Settings → Users* ni en la matriz de permisos y no se crea ni se edita
+  desde ahí. No tiene contraseña usable: solo entra por SMS.
+- `driver_invite` (org-scoped), una tabla para los tres casos (`kind`):
+  `link` (A), `code` (pedido con el código del taller, B) y `login` (volver
+  a entrar). Guarda el teléfono, el nombre, el HMAC del token del link y el
+  del código SMS (vencimiento e intentos), quién invitó y el usuario que
+  resultó. `status`: `pending` → (`verified`, solo B: espera aprobación) →
+  `accepted` | `revoked` | `rejected`.
+- `walkaround.user_id`: quién arrancó la corrida (el chofer solo ve y envía
+  las suyas).
+- El código del taller vive en `org_setting` (`driver_join`: código y si
+  acepta pedidos). Formato `BRAZ-7K4QM`: las primeras letras del taller y 5
+  caracteres sin 0/O ni 1/I.
 
-**Endpoints**
+**Rutas**
 
 | Quién | Ruta | Qué hace |
 |---|---|---|
-| Taller | `POST /api/driver-invites` | invita (uno o varios del roster); manda el SMS |
-| Taller | `GET /api/driver-invites` · `DELETE /api/driver-invites/{id}` | ver y revocar |
-| Chofer (sin sesión) | `POST /api/driver/join` | token del link o código del taller + teléfono → manda el código por SMS |
-| Chofer (sin sesión) | `POST /api/driver/verify` | teléfono + código → crea el usuario y devuelve la sesión (Bearer) |
-| Chofer | `GET /api/me/units` · `GET /api/me/schedule` · `GET /api/me/alerts` | sus unidades, sus PM y DOT, sus alertas |
+| Chofer (sin sesión) | `POST /api/driver/join` | `{phone, t}` (link), `{phone, code, name}` (código del taller) o `{phone}` (invitación sin abrir o volver a entrar) → manda el código por SMS |
+| Chofer (sin sesión) | `POST /api/driver/verify` | `{phone, code}` → sesión (Bearer) + `status` (`active` o `pending_approval`) |
+| Chofer | `GET /api/me` | su taller, su estado y sus unidades |
+| Chofer | `GET /api/me/units/{unit}` | diagrama y llantas, PM y DOT, problemas abiertos y órdenes en el taller (sin costos) |
+| Chofer | `GET/POST /api/me/walkarounds` · `GET /api/me/walkarounds/{id}` · `POST /api/me/walkarounds/{id}/submit` · `POST /api/me/walksteps/{id}/photos` | su historial e inspeccionar **sus** unidades |
+| Taller | `GET /api/driver-app` | código del taller, links pendientes, pedidos por aprobar y choferes conectados |
+| Taller (`tms.edit`) | `POST /api/driver-app/invites` | invita a un chofer del roster (sin teléfono = el del roster) |
+| Taller (`tms.edit`) | `POST /api/driver-app/invites/{id}/approve` · `/decline` | aprueba un pedido emparejándolo con el roster, rechaza o cancela |
+| Taller (`tms.edit`) | `POST /api/driver-app/drivers/{id}/disconnect` | desconecta al chofer (su sesión muere en el acto) |
+| Taller (`tms.edit`) | `POST /api/driver-app/join-code` | apaga/prende el código o lo cambia por uno nuevo |
 
-**Seguridad:** token del link de un solo uso y con vencimiento, guardado
-hasheado; código SMS de 6 dígitos, válido 10 minutos y con rate limit (el de
-SEC-3 ya existe); la app guarda la sesión en el llavero del teléfono
-(SecureStore); desactivar al chofer o cambiarle el teléfono revoca sus
-sesiones; cada invitación deja auditoría de quién invitó a quién. El
-middleware tiene que filtrar por **unidades asignadas** todo lo que pide un
-`driver`, no solo por organización.
+**Seguridad**
+
+- El middleware deja al rol `driver` **solo** `/api/me/*`: el resto de la API
+  le responde 403 (`code: driver_only`), lectura incluida. Dentro de
+  `/api/me/*` todo se acota a sus unidades asignadas y a sus walkarounds.
+- Token del link y código SMS guardados como HMAC con el secreto de firma.
+  El link solo sirve con el teléfono al que se mandó.
+- Código SMS de 6 dígitos, 10 minutos, 5 intentos (después hay que pedir
+  otro). Pedir códigos: 3 por teléfono y 10 por IP cada 10 minutos; probar
+  códigos: 10 por teléfono y 20 por IP (`SEC3_DRIVER_*` para ajustarlos).
+- Entrar solo con el número no revela si es chofer de algún taller (misma
+  respuesta y, si no hay cuenta, no sale SMS).
+- Un teléfono por chofer del roster: invitar al mismo chofer con un número
+  nuevo desconecta el viejo cuando el nuevo acepta. Desconectar o rechazar
+  sube `token_version`: la sesión del teléfono muere en el acto.
+- Teléfonos enmascarados en la tarjeta del taller para quien no tiene
+  `pii.view`.
+- Con Twilio sin configurar (o en `dry_run`) los SMS no salen: el texto va al
+  log del server, para probar en desarrollo.
+
+**Configuración:** `FLEET_DRIVER_APP_LINK` (base del link del SMS; por
+defecto `rigsmith://join`, el deep link de la app; en producción conviene un
+link universal https).
 
 ---
 
@@ -199,27 +226,25 @@ Pendiente de confirmar por el dueño.
 
 ---
 
-## 7. Estado de `mobile/` (este PR)
+## 7. Estado de `mobile/`
 
 - **Stack:** Expo SDK 58 + Expo Router + TypeScript. Es React como la web, con
   un solo código para iOS y Android; los builds y la publicación en las
   tiendas se hacen en la nube con EAS, sin Xcode ni Android Studio.
-- **Funciona contra la API actual:**
-  - login del personal del taller (Bearer, guardado en SecureStore);
-  - elegir unidad y ver su diagrama con la última calificación de cada llanta
-    (la geometría es la misma de la web: `frontend/src/unitGeometry.ts`);
-  - próximo PM de la unidad;
-  - walkaround completo: mapa de llantas, checks, fotos con la cámara,
-    lectura de odómetro y firma.
-- **Armado, con backend pendiente:** pantalla *Join a shop* (código o link de
-  invitación + teléfono + código SMS) según la propuesta recomendada.
+- **Personal del taller** (usuario y contraseña de la web): elige cualquier
+  unidad de la flota, ve su diagrama y su PM e inspecciona.
+- **Chofer** (v2.23, sin contraseña): entra con el link del SMS, con el código
+  del taller (queda esperando aprobación) o solo con su número. Ve **sus**
+  unidades (camión y tráiler del roster) con el diagrama y la última
+  calificación de cada llanta, el próximo PM, la inspección DOT, las órdenes
+  abiertas en el taller y los problemas ya reportados, e inspecciona sus
+  unidades. Si el taller lo desconecta, la app cierra la sesión sola.
 - **Cómo correrla:** ver `mobile/README.md` (Expo Go en el teléfono contra el
   backend local o el del VPS).
 
 ## 8. Preguntas abiertas para el dueño
 
-1. ¿Propuesta A + B, como se recomienda? ¿O arrancar con B sola (sin SMS
-   masivo) para no depender del registro A2P 10DLC?
+1. ~~¿Propuesta A + B?~~ Decidido: A + B (implementado en v2.23).
 2. **SMS:** ¿cuenta de Twilio propia de Rigsmith con la marca registrada? ¿O
    cada taller con la suya?
 3. **Dominio** para los links universales (`app.rigsmith.com/join`): el mismo
@@ -228,6 +253,9 @@ Pendiente de confirmar por el dueño.
    por persona) o alcanza con una cuenta por taller (§4)?
 5. ¿El chofer ve el estado de la orden que nació de su reporte ("tu defecto
    pasó a la orden #1042, en progreso")? Ayuda a que siga reportando, pero
-   expone tiempos del taller.
+   expone tiempos del taller. **En v2.23** la ficha de su unidad muestra las
+   órdenes abiertas de esa unidad (título, estado y fecha de servicio; sin
+   costos ni notas). Se apaga quitando `work_orders` de
+   `driver_portal.unit_view` si el dueño prefiere que no.
 6. **Cuentas de desarrollador:** Apple Developer (USD 99/año) y Google Play
    (USD 25 una vez), a nombre de la empresa.
