@@ -62,6 +62,20 @@ const STEP_TYPES: Record<
       </svg>
     ),
   },
+  // v2.21: el driver califica cada llanta sobre el diagrama de SU unidad
+  // (layout de ejes por unidad, good / fair / bad + banda).
+  tires: {
+    name: 'Tire map',
+    ico: (
+      <svg viewBox="0 0 24 24" {...STROKE}>
+        <rect x="5" y="3.5" width="5" height="7" rx="1.6" />
+        <rect x="14" y="3.5" width="5" height="7" rx="1.6" />
+        <rect x="5" y="13.5" width="5" height="7" rx="1.6" />
+        <rect x="14" y="13.5" width="5" height="7" rx="1.6" />
+        <path d="M10 7h4M10 17h4M12 7v10" />
+      </svg>
+    ),
+  },
 }
 
 // Paso del borrador local: `key` es un uid de UI (selección + key de React);

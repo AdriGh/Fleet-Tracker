@@ -32,7 +32,8 @@ from ..core import (
     teams,
     telegram_notify, terminals, thermoking, tms, traccar, tracking,
     setup_status as setup_status_core,
-    unit_photos, unit_settings, unitdocs, vin_decode, walkarounds, warranty,
+    unit_layouts, unit_photos, unit_settings, unitdocs, vin_decode,
+    walkarounds, warranty,
     wo_invoice, wo_invoices, workflows, workorders,
 )
 from ..core import notice_templates
@@ -2225,6 +2226,39 @@ async def maint_odometer(unit: str):
     return await maint.unit_odometer(unit)
 
 
+# ----- Diagrama por unidad (v2.21): layout de ejes + llantas ---------------
+
+class UnitLayoutIn(BaseModel):
+    layout: str = ""                  # '' = volver al default por tipo
+
+
+@router.get("/unit-layouts")
+def unit_layouts_list():
+    """Catálogo de layouts de ejes (para el selector y para dibujar)."""
+    return {"layouts": unit_layouts.catalog()}
+
+
+@router.get("/units/{unit}/tires")
+def unit_tires(unit: str, kind: str = "", unit_type: str = "",
+               subtype: str = ""):
+    """Layout de la unidad + última calificación de cada llanta (diagrama
+    del perfil, Defects, reporte). kind/unit_type/subtype son pistas del
+    fleet para el default si el taller no fijó uno."""
+    return {"layout": unit_layouts.layout_for(unit, kind, unit_type, subtype),
+            "tires": walkarounds.latest_tires(unit)}
+
+
+@router.post("/units/{unit}/layout")
+def unit_layout_set(unit: str, body: UnitLayoutIn):
+    """Fija (o limpia) el layout de ejes de la unidad. maint.edit vía el
+    prefijo /api/units/ de _scope_for."""
+    try:
+        unit_settings.set_layout(unit, body.layout)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"layout": unit_layouts.layout_for(unit)}
+
+
 # ----- Perfil de unidad (fase H3, estilo Fullbay) -------------------------
 
 @router.get("/units/{unit}/campaigns")
@@ -2714,6 +2748,17 @@ class WalkaroundStartIn(BaseModel):
     unit: str
     driver: str
     company: str = ""
+    # Pistas del fleet para el layout de ejes por defecto (v2.21).
+    kind: str = ""
+    unit_type: str = ""
+    subtype: str = ""
+
+
+class TireResultIn(BaseModel):
+    pos: str
+    rating: str = ""
+    tread: int | None = None          # 32avos de pulgada
+    note: str = ""
 
 
 class WalkaroundResultIn(BaseModel):
@@ -2721,6 +2766,7 @@ class WalkaroundResultIn(BaseModel):
     verdict: str = ""
     value: str = ""
     note: str = ""
+    tires: list[TireResultIn] = []    # solo pasos 'tires' (v2.21)
 
 
 class WalkaroundSubmitIn(BaseModel):
@@ -2738,7 +2784,8 @@ def walkarounds_recent():
 def walkaround_start(body: WalkaroundStartIn):
     """Arranca una corrida: snapshot del workflow activo."""
     try:
-        return walkarounds.start(body.unit, body.driver, body.company)
+        return walkarounds.start(body.unit, body.driver, body.company,
+                                 body.kind, body.unit_type, body.subtype)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

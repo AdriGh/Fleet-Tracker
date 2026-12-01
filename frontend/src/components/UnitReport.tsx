@@ -6,7 +6,7 @@ import {
   analyzeGroup, groupByCategory, SEVERITY_LABEL, type Severity,
 } from '../defectAnalysis'
 import { ZONE_LABEL, type Kind, type ZoneId } from '../truckZones'
-import TruckDiagram from './TruckDiagram'
+import UnitMap from './UnitMap'
 
 export interface ReportRow {
   unit: string
@@ -14,10 +14,6 @@ export interface ReportRow {
   company: string
   status: Record<string, number>
   records: Defect[]
-}
-
-const VIEW_LABEL: Record<string, string> = {
-  top: 'Top', front: 'Front', side: 'Side',
 }
 
 function fmtDate(d: Date): string {
@@ -30,9 +26,6 @@ function fmtDate(d: Date): string {
 // Una página = el reporte de una unidad.
 function ReportPage({ row, generated }: { row: ReportRow; generated: string }) {
   const kind: Kind = row.kind === 'trailer' ? 'trailer' : 'truck'
-  const VIEWS = kind === 'trailer'
-    ? (['top', 'side'] as const)
-    : (['top', 'front', 'side'] as const)
   const { groups, zones } = useMemo(
     () => analyzeUnit(row.records, kind), [row.records, kind])
   const cats = useMemo(
@@ -125,13 +118,14 @@ function ReportPage({ row, generated }: { row: ReportRow; generated: string }) {
         )}
       </p>
 
+      {/* v2.21: una vista superior con el layout real de la unidad (llantas
+          con su última calificación + zonas con defecto) en vez de tres
+          dibujos genéricos. */}
       <div className="ur-diagrams">
-        {VIEWS.map((v) => (
-          <figure key={v} className="ur-dgm">
-            <TruckDiagram zones={zones} kind={kind} fixedView={v} />
-            <figcaption>{VIEW_LABEL[v]} view</figcaption>
-          </figure>
-        ))}
+        <figure className="ur-dgm">
+          <UnitMap unit={row.unit} hints={{ kind }} zones={zones} />
+          <figcaption>Top view</figcaption>
+        </figure>
       </div>
 
       {affectedZones.length > 0 && (

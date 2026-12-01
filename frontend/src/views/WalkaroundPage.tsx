@@ -13,11 +13,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   getActiveWorkflow, listFleet, listTmsDrivers, recentWalkarounds,
   startWalkaround, submitWalkaround, uploadWalkstepPhoto,
-  type WalkaroundRun, type WalkStep,
+  type TireRating, type UnitLayout, type WalkaroundRun, type WalkStep,
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
 import Skeleton from '../components/Skeleton'
+import UnitDiagram from '../components/UnitDiagram'
 import { Button } from '../components/ds'
+import { minTread, positionName, type TireMap } from '../unitGeometry'
 
 type StepState = {
   verdict: '' | 'ok' | 'defect'
@@ -26,11 +28,140 @@ type StepState = {
   photos: number
 }
 
+// Paso 'tires' (v2.21): una calificación por posición del layout de ejes.
+type TireDraft = { rating: TireRating | ''; tread: number | null; note: string }
+type TireDrafts = Record<string, TireDraft>
+const EMPTY_TIRE: TireDraft = { rating: '', tread: null, note: '' }
+const TREAD_PRESETS = [18, 14, 10, 6, 4, 2]
+const RATINGS: { id: TireRating; label: string }[] = [
+  { id: 'good', label: 'Good' },
+  { id: 'fair', label: 'Fair' },
+  { id: 'bad', label: 'Bad' },
+]
+
 const TYPE_HINT: Record<WalkStep['type'], string> = {
   photo: 'Take a photo of this zone, then mark it.',
   check: 'Inspect and mark it. Add a photo if something looks off.',
   read: 'Enter the reading from the dash.',
   sign: 'Sign with your finger to close the inspection.',
+  tires: 'Walk the unit tire by tire: tap one on the diagram or use Next tire.',
+}
+
+function tireCounts(walk: string[], drafts: TireDrafts) {
+  const rated = walk.filter((p) => drafts[p]?.rating)
+  return {
+    rated: rated.length,
+    bad: rated.filter((p) => drafts[p].rating === 'bad').length,
+    fair: rated.filter((p) => drafts[p].rating === 'fair').length,
+  }
+}
+
+// ---- Mapa de llantas: diagrama + posición actual + calificación ----------
+function TireStep({ layout, drafts, cursor, onCursor, onPatch, onRestGood }: {
+  layout: UnitLayout
+  drafts: TireDrafts
+  cursor: string
+  onCursor: (pos: string) => void
+  onPatch: (pos: string, p: Partial<TireDraft>) => void
+  onRestGood: () => void
+}) {
+  const walk = layout.walk
+  const cur = walk.includes(cursor) ? cursor : walk[0]
+  const idx = walk.indexOf(cur)
+  const d = drafts[cur] ?? EMPTY_TIRE
+  const min = minTread(cur)
+  const below = d.tread != null && d.tread < min
+  const { rated } = tireCounts(walk, drafts)
+  const map: TireMap = {}
+  for (const p of walk) {
+    const t = drafts[p]
+    if (t?.rating) map[p] = { rating: t.rating, tread: t.tread }
+  }
+  // Banda bajo el mínimo legal = fuera de servicio: queda 'bad' (el server
+  // aplica la misma regla, esto solo lo hace visible al instante).
+  const setTread = (n: number | null) => onPatch(cur, n != null && n < min
+    ? { tread: n, rating: 'bad' } : { tread: n })
+
+  return (
+    <div className="wk-tires">
+      <div className="wk-tires-head">
+        <span>{layout.label}</span>
+        <b>{rated}/{walk.length} rated</b>
+      </div>
+      <UnitDiagram layout={layout} tires={map} selected={cur} onSelect={onCursor} />
+      <div className="wk-tire-chips" role="tablist" aria-label="Tire positions">
+        {walk.map((p) => (
+          <button key={p} type="button" role="tab" aria-selected={p === cur}
+            className={`wk-tire-chip ${p === cur ? 'sel' : ''}`}
+            onClick={() => onCursor(p)}>
+            {p}
+            <i className={`dot ${drafts[p]?.rating ? `t-${drafts[p].rating}` : ''}`} />
+          </button>
+        ))}
+      </div>
+      <div className="wk-tire-card">
+        <div className="wk-tire-title">
+          <strong>{cur}</strong>
+          <span>{positionName(cur)}</span>
+        </div>
+        <span className="wk-tire-sub">Tire condition</span>
+        <div className="wk-rate" role="radiogroup" aria-label={`Condition of ${cur}`}>
+          {RATINGS.map((r) => (
+            <button key={r.id} type="button" role="radio"
+              aria-checked={d.rating === r.id}
+              disabled={below && r.id !== 'bad'}
+              className={`wk-rate-btn r-${r.id} ${d.rating === r.id ? 'sel' : ''}`}
+              onClick={() => onPatch(cur, { rating: r.id })}>
+              {r.label}
+            </button>
+          ))}
+        </div>
+        <span className="wk-tire-sub">
+          Tread depth (32nds) · optional
+          {d.tread != null ? ` — ${d.tread}/32"` : ''}
+        </span>
+        <div className="wk-tread">
+          {TREAD_PRESETS.map((n) => (
+            <button key={n} type="button"
+              className={`wk-tread-chip ${d.tread === n ? 'sel' : ''}`}
+              onClick={() => setTread(d.tread === n ? null : n)}>
+              {n}/32"
+            </button>
+          ))}
+          <input type="number" inputMode="numeric" min={0} max={32}
+            aria-label={`Tread depth of ${cur} in 32nds of an inch`}
+            placeholder="32nds" value={d.tread ?? ''}
+            onChange={(e) => {
+              const v = e.target.value
+              setTread(v === '' ? null : Math.max(0, Math.min(32, Math.round(Number(v)))))
+            }} />
+        </div>
+        {below && (
+          <p className="wk-tire-warn">
+            Below the DOT minimum ({min}/32" for this tire): rated Bad.
+          </p>
+        )}
+        {(d.rating === 'fair' || d.rating === 'bad') && (
+          <input className="wk-note" value={d.note}
+            placeholder="What did you see? (optional)"
+            onChange={(e) => onPatch(cur, { note: e.target.value })} />
+        )}
+      </div>
+      <div className="wk-tire-nav">
+        <Button variant="ghost" disabled={idx <= 0}
+          aria-label="Previous tire"
+          onClick={() => onCursor(walk[idx - 1])}>‹ Prev</Button>
+        <button type="button" className="btn-link" onClick={onRestGood}
+          disabled={rated === walk.length}
+          title="Rates every tire you haven't touched as Good">
+          Mark the rest good
+        </button>
+        <Button variant="ghost" disabled={idx >= walk.length - 1}
+          aria-label="Next tire"
+          onClick={() => onCursor(walk[idx + 1])}>Next ›</Button>
+      </div>
+    </div>
+  )
 }
 
 // ---- Firma: canvas con pointer events (dedo y mouse) ----------------------
@@ -84,6 +215,9 @@ export default function WalkaroundPage({ onNavigate }: {
   const [phase, setPhase] = useState<'start' | number | 'review' | 'done'>('start')
   const [run, setRun] = useState<WalkaroundRun | null>(null)
   const [states, setStates] = useState<Record<number, StepState>>({})
+  // Paso 'tires': calificaciones por posición y llanta actual, por paso.
+  const [tireDrafts, setTireDrafts] = useState<Record<number, TireDrafts>>({})
+  const [tireCursor, setTireCursor] = useState<Record<number, string>>({})
   const [result, setResult] = useState<WalkaroundRun | null>(null)
   const [unit, setUnit] = useState('')
   const [driver, setDriver] = useState('')
@@ -108,14 +242,32 @@ export default function WalkaroundPage({ onNavigate }: {
     states[id] ?? { verdict: '', value: '', note: '', photos: 0 }
   const patch = (id: number, p: Partial<StepState>) =>
     setStates((s) => ({ ...s, [id]: { ...st(id), ...p } }))
+  const tiresOf = (id: number): TireDrafts => tireDrafts[id] ?? {}
+  const patchTire = (id: number, pos: string, p: Partial<TireDraft>) =>
+    setTireDrafts((all) => ({
+      ...all,
+      [id]: { ...all[id], [pos]: { ...EMPTY_TIRE, ...all[id]?.[pos], ...p } },
+    }))
+  const restGood = (id: number) => setTireDrafts((all) => {
+    const cur = { ...all[id] }
+    for (const p of run?.layout.walk ?? []) {
+      if (!cur[p]?.rating) cur[p] = { ...EMPTY_TIRE, ...cur[p], rating: 'good' }
+    }
+    return { ...all, [id]: cur }
+  })
 
   async function begin() {
     const info = units.find((u) => u.unit === unit)
     setBusy(true)
     try {
-      const r = await startWalkaround(unit, driver, info?.company ?? '')
+      // Pistas del fleet para el layout de ejes por defecto de la unidad.
+      const r = await startWalkaround(unit, driver, info?.company ?? '', {
+        kind: info?.kind, unit_type: info?.unit_type, subtype: info?.subtype,
+      })
       setRun(r)
       setStates({})
+      setTireDrafts({})
+      setTireCursor({})
       setSigDrawn(false)
       setPhase(0)
     } catch (e) {
@@ -153,6 +305,11 @@ export default function WalkaroundPage({ onNavigate }: {
 
   function canAdvance(step: WalkStep): boolean {
     const s = st(step.id)
+    if (step.type === 'tires') {
+      const walk = run?.layout.walk ?? []
+      return !step.required
+        || tireCounts(walk, tiresOf(step.id)).rated === walk.length
+    }
     if (step.type === 'photo' && step.required && s.photos === 0) return false
     if ((step.type === 'photo' || step.type === 'check') && step.required
       && s.verdict === '') return false
@@ -187,12 +344,26 @@ export default function WalkaroundPage({ onNavigate }: {
     if (!run) return
     setBusy(true)
     try {
-      const out = await submitWalkaround(run.id, run.steps.map((s) => ({
-        step_id: s.id,
-        verdict: st(s.id).verdict,
-        value: st(s.id).value,
-        note: st(s.id).note,
-      })))
+      const out = await submitWalkaround(run.id, run.steps.map((s) => {
+        if (s.type === 'tires') {
+          const drafts = tiresOf(s.id)
+          return {
+            step_id: s.id,
+            tires: run.layout.walk
+              .filter((p) => drafts[p]?.rating)
+              .map((p) => ({
+                pos: p, rating: drafts[p].rating as TireRating,
+                tread: drafts[p].tread, note: drafts[p].note,
+              })),
+          }
+        }
+        return {
+          step_id: s.id,
+          verdict: st(s.id).verdict,
+          value: st(s.id).value,
+          note: st(s.id).note,
+        }
+      }))
       setResult(out)
       setPhase('done')
       notifyOk('Walkaround submitted', `${out.defects_created} defect(s) reported`)
@@ -293,7 +464,11 @@ export default function WalkaroundPage({ onNavigate }: {
 
   // ---------- Review ----------
   if (phase === 'review') {
-    const defects = run.steps.filter((s) => st(s.id).verdict === 'defect')
+    const walk = run.layout.walk
+    // Cada llanta 'bad' nace como su propio defecto.
+    const defectCount = run.steps.reduce((n, s) => n + (s.type === 'tires'
+      ? tireCounts(walk, tiresOf(s.id)).bad
+      : st(s.id).verdict === 'defect' ? 1 : 0), 0)
     return (
       <div className="page wk-page">
         <div className="wk-runhead">
@@ -303,6 +478,22 @@ export default function WalkaroundPage({ onNavigate }: {
         <div className="wk-card">
           {run.steps.map((s) => {
             const state = st(s.id)
+            if (s.type === 'tires') {
+              const c = tireCounts(walk, tiresOf(s.id))
+              const dot = c.bad ? 'defect' : c.rated === walk.length ? 'ok' : ''
+              return (
+                <div key={s.id} className="wk-review-row">
+                  <span className={`wk-review-dot ${dot}`} />
+                  <span className="wk-review-label">
+                    {s.label}
+                    {c.bad > 0 && <em> — {c.bad} bad tire{c.bad > 1 ? 's' : ''}</em>}
+                  </span>
+                  <span className="wk-review-meta">
+                    {c.rated}/{walk.length}{c.fair ? ` · ${c.fair} fair` : ''}
+                  </span>
+                </div>
+              )
+            }
             return (
               <div key={s.id} className="wk-review-row">
                 <span className={`wk-review-dot ${state.verdict || (s.type === 'read' || s.type === 'sign' ? 'ok' : '')}`} />
@@ -319,9 +510,9 @@ export default function WalkaroundPage({ onNavigate }: {
             )
           })}
         </div>
-        {defects.length > 0 && (
+        {defectCount > 0 && (
           <p className="wk-review-note">
-            {defects.length} defect{defects.length > 1 ? 's' : ''} will be
+            {defectCount} defect{defectCount > 1 ? 's' : ''} will be
             reported with photos and enter the Defects backlog.
           </p>
         )}
@@ -420,6 +611,34 @@ export default function WalkaroundPage({ onNavigate }: {
               value={state.note}
               onChange={(e) => patch(step.id, { note: e.target.value })} />
           )}
+        </>
+      )}
+
+      {step.type === 'tires' && (
+        <>
+          <TireStep layout={run.layout} drafts={tiresOf(step.id)}
+            cursor={tireCursor[step.id] ?? run.layout.walk[0]}
+            onCursor={(p) => setTireCursor((c) => ({ ...c, [step.id]: p }))}
+            onPatch={(pos, p) => patchTire(step.id, pos, p)}
+            onRestGood={() => restGood(step.id)} />
+          <input ref={fileRef} type="file" accept="image/*" capture="environment"
+            hidden onChange={(e) => addPhoto(step, e.target.files?.[0])} />
+          <button
+            className={`wk-photozone slim ${state.photos > 0 ? 'has' : ''}`}
+            disabled={busy}
+            onClick={() => fileRef.current?.click()}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+              width="22" height="22">
+              <path d="M4 8h3l2-2h6l2 2h3v11H4z" />
+              <circle cx="12" cy="13" r="3.2" />
+            </svg>
+            <span>
+              {state.photos > 0
+                ? `${state.photos} photo${state.photos > 1 ? 's' : ''} ✓ — add another`
+                : 'Photo of a damaged tire (optional)'}
+            </span>
+          </button>
         </>
       )}
 

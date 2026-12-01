@@ -7,6 +7,53 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.21.0] - 2026-12-01
+
+Diagramas por unidad y mapa de llantas en el walkaround. Los diagramas
+viejos eran un dibujo fijo por zonas (el mismo tractor para toda unidad) y
+la inspección de llantas era una foto genérica; ahora cada unidad se dibuja
+con SU configuración de ejes y el chofer califica llanta por llanta.
+
+### Agregado
+- **Layouts de ejes por unidad** (`core/unit_layouts.py`, catálogo único
+  servido por `GET /api/unit-layouts`): tractor 3 ejes (duales o anchas),
+  tractor 2 ejes, camión rígido, dry van, reefer, flatbed y chasis
+  portacontenedor. Posiciones con la convención de la industria (LF/RF,
+  2LO…3RO; tráileres 1LO…2RO) y orden de recorrido del chofer (baja por la
+  izquierda, vuelve por la derecha). Default por tipo/subtipo de la unidad;
+  el taller lo corrige por unidad (`POST /api/units/{unit}/layout`,
+  maint.edit).
+- **Paso "Tire map" en el walkaround** (tipo de paso `tires`): diagrama
+  interactivo de la unidad, chips de posiciones, calificación Good / Fair /
+  Bad, banda en 32avos (opcional) y "Mark the rest good". Una banda bajo el
+  mínimo DOT (4/32" dirección, 2/32" el resto) queda Bad sola, en la UI y en
+  el server. Cada llanta Bad nace como defecto real ("Tires - 2LI: bad,
+  5/32\" — nota") con las fotos del paso; todas quedan en `walkaround_tire`
+  (historial por posición). El layout se snapshotea al arrancar, como los
+  pasos. El pre-trip por defecto de una org nueva ya trae el mapa de llantas.
+- **Diagrama nuevo** (`UnitDiagram` + `unitGeometry.ts`, geometría pura y
+  reutilizable por la app móvil) en el perfil de unidad, en Defects y en el
+  reporte PDF: cada llanta con su última calificación y cada pieza
+  (motor, cabina, luces, frenos, suspensión, caja, puertas, patas…) en rojo
+  si tiene defectos abiertos. `GET /api/units/{unit}/tires`.
+- Tests: `test_unit_layouts.py` (catálogo, recorrido, default, override,
+  rutas con RBAC) y `test_walkarounds.py` ampliado (validación del mapa,
+  defectos por llanta, mínimo DOT, última calificación, tráiler).
+
+### Cambiado
+- Los defectos del walkaround de un tráiler nacen como `trailer` (antes
+  todos nacían `truck`).
+- Se elimina `TruckDiagram` (vistas top/front/side fijas) y su CSS.
+
+### Corregido
+- `unit_settings`: limpiar el estado operativo de una unidad sin nickname
+  ni notas borraba la entrada entera, campañas incluidas. Los setters ahora
+  miran todos los campos antes de borrar.
+
+### Nota
+- Migración Alembic `d0e1f2a3b4c5` (tabla nueva `walkaround_tire`), encima
+  de la de planes (`c9d0e1f2a3b4`): esta versión va DESPUÉS de v2.20.0.
+
 ## [2.20.0] - 2026-12-01
 
 La app respeta los tres planes que vende el sitio (Basic · Fleet · Premium,

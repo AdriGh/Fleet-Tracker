@@ -4217,67 +4217,7 @@ td.dur-high {
   box-shadow: var(--shadow-sm);
   padding: 24px 22px;
 }
-.truck-diagram { width: 100%; max-width: 440px; }
-.truck-svg { width: 100%; height: auto; display: block; }
-.truck-frame { stroke: var(--border-strong); stroke-width: 5; stroke-linecap: round; }
-.truck-rim { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1.5; }
-
-.truck-chassis { fill: var(--truck-chassis); }
-
-.truck-zone .zfill { stroke-width: 1.4; transition: fill .15s, filter .15s; }
-.truck-zone.ok .zfill { fill: var(--truck-ok); stroke: var(--truck-ok-stroke); }
-.truck-zone.has .zfill { fill: var(--truck-has); stroke: var(--truck-has-stroke); }
-.truck-zone { cursor: help; }
-[data-theme='dark'] .truck-zone:hover .zfill { filter: brightness(1.4) saturate(1.08); }
-[data-theme='light'] .truck-zone:hover .zfill { filter: brightness(0.82); }
-
-/* Detalles realistas del top / front */
-.truck-shade { pointer-events: none; }
-.truck-tiretext { pointer-events: none; }
-.truck-tread { stroke: rgba(0, 0, 0, .40); stroke-width: 1.3; }
-.truck-tlabel {
-  fill: #fff; font-family: inherit; font-weight: 700; text-anchor: middle;
-  stroke: rgba(0, 0, 0, .45); stroke-width: .5px; paint-order: stroke;
-}
-.truck-grille, .truck-wsplit { stroke: rgba(0, 0, 0, .42); stroke-width: 1.6; }
-.truck-grille-frame {
-  fill: rgba(0, 0, 0, .18); stroke: var(--truck-ok-stroke); stroke-width: 1.4;
-  pointer-events: none;
-}
-
-.zone-badge circle { fill: var(--danger); }
-.zone-badge text {
-  fill: #fff; font-size: 11px; font-weight: 700;
-  text-anchor: middle; font-family: inherit;
-}
-
-.truck-legend {
-  list-style: none; margin: 10px 0 0; padding: 0;
-  display: flex; gap: 18px; justify-content: center;
-  font-size: 11.5px; color: var(--text-muted);
-}
-.truck-legend li { display: flex; align-items: center; gap: 6px; }
-.lg-swatch { width: 13px; height: 13px; border-radius: 3px; border: 1.5px solid; }
-.sw-has { background: var(--truck-has); border-color: var(--truck-has-stroke); }
-.sw-ok { background: var(--truck-ok); border-color: var(--truck-ok-stroke); }
-
-/* Líneas de detalle estilo blueprint (no son zonas coloreables) */
-.truck-detail {
-  fill: none;
-  stroke: var(--border-strong);
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.truck-detail.solid { fill: var(--surface); }
-
-/* Detalle del tráiler / etiqueta del tipo de unidad en el diagrama */
-.door-split {
-  fill: var(--border-strong);
-  stroke: var(--border-strong);
-  stroke-width: 1.4;
-  opacity: .8;
-}
+/* Etiqueta del tipo de unidad bajo el diagrama (Defects) */
 .truck-kind-tag {
   margin-top: 6px;
   font-size: 11.5px; font-weight: 700;
@@ -4311,26 +4251,6 @@ td.dur-high {
 .status-pill.open {
   background: var(--ui-warn-bg);
   color: var(--ui-warn);
-}
-
-/* Toggle de vista del diagrama (Top / Side) */
-.view-toggle {
-  display: inline-flex; gap: 3px; align-self: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 9px; padding: 3px; margin-bottom: 4px;
-}
-.vt-btn {
-  border: none; background: none;
-  font-family: inherit; font-size: 12px; font-weight: 600;
-  color: var(--text-muted);
-  padding: 4px 14px; border-radius: 6px;
-  transition: background .15s, color .15s;
-}
-.vt-btn:hover { color: var(--text); }
-.vt-btn.active {
-  background: var(--surface); color: var(--accent);
-  box-shadow: var(--shadow-sm);
 }
 
 /* ===== Reporte PDF por unidad ============================================ */
@@ -4445,14 +4365,11 @@ td.dur-high {
   flex: 1; margin: 0; border: 1px solid #e3e7ee; border-radius: 9px;
   padding: 6px 6px 4px; background: #fcfcfe; min-width: 0;
 }
-.ur-dgm .truck-diagram { margin: 0; }
 .ur-dgm svg { width: 100%; height: auto; display: block; }
 .ur-dgm figcaption {
   text-align: center; font-size: 8.5px; color: #6b7280; margin-top: 3px;
   text-transform: uppercase; letter-spacing: .05em;
 }
-/* En el PDF el diagrama va sin selector ni leyenda (hay caption por vista). */
-.unit-report .view-toggle, .unit-report .truck-legend { display: none; }
 
 .ur-zoneline {
   font-size: 9.5px; color: #374151; margin: 0 0 12px;
@@ -10255,6 +10172,222 @@ iframe.wo-preview { border: 1px solid var(--border); }
 }
 .wk-foot { display: flex; gap: 10px; }
 .wk-foot > * { flex: 1; padding-block: 13px; }
+
+/* Paso "tires" (v2.21): diagrama + posición actual + calificación */
+.wk-tires { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+.wk-tires-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 10px; font-size: var(--fs-small); color: var(--text-muted);
+}
+.wk-tires-head b {
+  color: var(--text); font-variant-numeric: tabular-nums;
+}
+.wk-tires .unit-diagram { max-width: 300px; margin: 0 auto; }
+.wk-tire-chips {
+  display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px;
+  scrollbar-width: thin;
+  /* Sin esto, el ancho intrínseco de los 10 chips (sin wrap) ensancha toda
+     la página en el teléfono: la fila scrollea, no empuja. */
+  width: 100%; contain: inline-size;
+}
+.wk-tire-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 7px;
+  padding: 9px 13px; border-radius: var(--radius-btn);
+  border: 1.5px solid var(--border-strong); background: var(--surface);
+  color: var(--text); font-family: var(--font-mono);
+  font-size: var(--fs-small); font-weight: var(--fw-bold); cursor: pointer;
+}
+.wk-tire-chip.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.wk-tire-chip .dot { width: 8px; height: 8px; border-radius: 50%; }
+.wk-tire-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.wk-tire-title { display: flex; align-items: baseline; gap: 10px; }
+.wk-tire-title strong {
+  font-family: var(--font-display); font-size: 1.35rem;
+}
+.wk-tire-title span { color: var(--text-muted); font-size: var(--fs-small); }
+.wk-tire-sub {
+  font-size: var(--fs-tiny); font-weight: var(--fw-bold);
+  color: var(--text-muted); text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+}
+.wk-rate { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wk-rate-btn {
+  padding: 14px 6px; border-radius: 13px; cursor: pointer;
+  border: 1.5px solid var(--border-strong); background: var(--surface);
+  color: var(--text); font-family: inherit; font-size: var(--fs-body);
+  font-weight: var(--fw-black);
+  transition: border-color var(--dur-fast), background var(--dur-fast);
+}
+.wk-rate-btn.r-good.sel {
+  background: color-mix(in srgb, var(--st-on-track) 16%, var(--surface));
+  border-color: var(--st-on-track); color: var(--st-on-track-ink);
+}
+.wk-rate-btn.r-fair.sel {
+  background: color-mix(in srgb, var(--st-upcoming) 18%, var(--surface));
+  border-color: var(--st-upcoming); color: var(--st-upcoming-ink);
+}
+.wk-rate-btn.r-bad.sel {
+  background: color-mix(in srgb, var(--st-overdue) 14%, var(--surface));
+  border-color: var(--st-overdue); color: var(--ui-danger);
+}
+.wk-tread { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.wk-tread-chip {
+  padding: 8px 11px; border-radius: var(--radius-btn); cursor: pointer;
+  border: 1px solid var(--border-strong); background: var(--surface-2);
+  color: var(--text); font-family: var(--font-mono);
+  font-size: var(--fs-small); font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.wk-tread-chip.sel { border-color: var(--accent); background: var(--accent-soft); }
+.wk-tread input {
+  width: 76px; padding: 8px 10px; border-radius: var(--radius-btn);
+  border: 1px solid var(--border-strong); background: var(--surface-2);
+  color: var(--text); font-family: var(--font-mono); font-size: var(--fs-small);
+}
+.wk-tire-warn {
+  margin: 0; font-size: var(--fs-small); font-weight: var(--fw-semibold);
+  color: var(--ui-danger);
+}
+.wk-tire-card .wk-note { margin-bottom: 0; }
+.wk-tire-nav {
+  display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px;
+  align-items: center;
+}
+.wk-tire-nav .btn-link { justify-self: center; }
+.wk-tire-nav > * { white-space: nowrap; }
+.wk-tire-nav .btn-link:disabled { color: var(--text-muted); cursor: default; }
+
+/* ----- Diagrama de una unidad con datos (UnitMap) ----- */
+.unit-map { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; }
+.unit-map .unit-diagram { max-width: 280px; }
+.unit-map-meta {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: 6px 14px; font-size: var(--fs-small); color: var(--text);
+}
+.unit-map-layout { display: inline-flex; align-items: center; gap: 8px; }
+.unit-map-layout span {
+  font-size: var(--fs-tiny); font-weight: var(--fw-bold);
+  color: var(--text-muted); text-transform: uppercase;
+}
+.unit-map-layout select {
+  background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-btn);
+  padding: 6px 9px; font-family: inherit; font-size: var(--fs-small);
+}
+
+/* ----- Diagrama por unidad (v2.21): vista superior por layout ----- */
+.unit-diagram {
+  width: 100%; display: flex; flex-direction: column;
+  align-items: center; gap: 6px;
+}
+.ud-front {
+  font-family: var(--font-mono); font-size: var(--fs-micro);
+  font-weight: var(--fw-bold); letter-spacing: var(--tracking-label);
+  text-transform: uppercase; color: var(--text-muted);
+}
+.ud-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.ud-frame rect { fill: var(--truck-chassis); }
+.ud-axle { stroke: var(--border-strong); stroke-width: 3.2; stroke-linecap: round; }
+.ud-z rect, .ud-z circle { stroke-width: 1.2; transition: fill .15s, stroke .15s; }
+.ud-z.ok rect, .ud-z.ok circle { fill: var(--surface-2); stroke: var(--border-strong); }
+.ud-z.has rect, .ud-z.has circle { fill: var(--truck-has); stroke: var(--truck-has-stroke); }
+.ud-z.ok.ud-box rect { fill: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.ud-z.ok.ud-deck rect { fill: transparent; stroke-dasharray: 4 3; }
+.ud-z.ok.ud-glass rect {
+  fill: color-mix(in srgb, var(--ui-info) 28%, var(--surface-2));
+  stroke: color-mix(in srgb, var(--ui-info) 60%, var(--border-strong));
+}
+.ud-z.ok.ud-light rect {
+  fill: color-mix(in srgb, var(--st-upcoming) 70%, var(--surface));
+  stroke: var(--st-upcoming);
+}
+.ud-z.ok.ud-tail rect {
+  fill: color-mix(in srgb, var(--st-overdue) 55%, var(--surface));
+  stroke: var(--st-overdue);
+}
+.ud-z.ok.ud-brake rect, .ud-z.ok.ud-spring rect,
+.ud-z.ok.ud-pin circle, .ud-z.ok.ud-leg rect, .ud-z.ok.ud-lock rect {
+  fill: var(--border-strong); stroke: var(--border-strong);
+}
+.ud-z.ok.ud-door rect { fill: var(--surface-3); }
+.ud-z.ok.ud-frame rect { fill: var(--truck-chassis); stroke: none; }
+.ud-z:hover rect, .ud-z:hover circle { filter: brightness(1.12); }
+.ud-trim rect { fill: var(--border-strong); }
+.ud-fifth circle {
+  fill: none; stroke: var(--border-strong); stroke-width: 1.6;
+  stroke-dasharray: 4 3;
+}
+.ud-reefer rect {
+  fill: color-mix(in srgb, var(--ui-info) 22%, var(--surface-2));
+  stroke: var(--ui-info);
+}
+.ud-caption {
+  font-family: var(--font-mono); font-size: 7px; font-weight: 700;
+  letter-spacing: .08em; text-anchor: middle; fill: var(--ui-info);
+  pointer-events: none;
+}
+.ud-tire rect { stroke-width: 1.4; }
+.ud-tire text {
+  font-family: var(--font-mono); font-size: 6.2px; font-weight: 700;
+  text-anchor: middle; pointer-events: none;
+}
+.ud-tire.t-good rect {
+  fill: var(--st-on-track);
+  stroke: color-mix(in srgb, var(--st-on-track) 70%, #000);
+}
+.ud-tire.t-fair rect {
+  fill: var(--st-upcoming);
+  stroke: color-mix(in srgb, var(--st-upcoming) 70%, #000);
+}
+.ud-tire.t-bad rect {
+  fill: var(--st-overdue);
+  stroke: color-mix(in srgb, var(--st-overdue) 70%, #000);
+}
+.ud-tire.t-good text, .ud-tire.t-bad text { fill: #fff; }
+.ud-tire.t-fair text { fill: #1c1917; }
+.ud-tire.t-none rect { fill: var(--surface); stroke: var(--border-strong); }
+.ud-tire.t-none text { fill: var(--text-muted); }
+.ud-tire.t-zone rect { fill: var(--truck-has); stroke: var(--truck-has-stroke); }
+.ud-tire.t-zone text { fill: #fff; }
+.ud-tire .ud-tire-ring {
+  fill: none; stroke: var(--accent); stroke-width: 1.6;
+  stroke-dasharray: 3 2;
+}
+.ud-tire.is-btn { cursor: pointer; outline: none; }
+.ud-tire.is-btn:hover rect:not(.ud-tire-ring) { filter: brightness(1.1); }
+.ud-tire.is-btn:focus-visible rect:not(.ud-tire-ring) {
+  stroke: var(--accent); stroke-width: 2.4;
+}
+.ud-badge circle { fill: var(--danger); }
+.ud-badge text {
+  fill: #fff; font-size: 9px; font-weight: 700; text-anchor: middle;
+  font-family: inherit; pointer-events: none;
+}
+.ud-legend {
+  list-style: none; margin: 4px 0 0; padding: 0;
+  display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center;
+  font-size: var(--fs-tiny); color: var(--text-muted);
+}
+.ud-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.ud-legend .sw, .wk-tire-chip .dot {
+  display: inline-block; width: 11px; height: 11px; border-radius: 3px;
+  border: 1.5px solid var(--border-strong); background: var(--surface);
+}
+.wk-tire-chip .dot { width: 8px; height: 8px; border-radius: 50%; }
+.ud-legend .sw.t-good, .wk-tire-chip .dot.t-good {
+  background: var(--st-on-track); border-color: var(--st-on-track);
+}
+.ud-legend .sw.t-fair, .wk-tire-chip .dot.t-fair {
+  background: var(--st-upcoming); border-color: var(--st-upcoming);
+}
+.ud-legend .sw.t-bad, .wk-tire-chip .dot.t-bad {
+  background: var(--st-overdue); border-color: var(--st-overdue);
+}
+.ud-legend .sw.z-has { background: var(--truck-has); border-color: var(--truck-has-stroke); }
 
 /* Review + done */
 .wk-review-row {

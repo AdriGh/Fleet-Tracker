@@ -25,17 +25,19 @@ from sqlalchemy import delete, func, select
 from ..db import SessionLocal, Workflow, WorkflowStep
 
 # Tipos de paso. Cerrado a propósito: el walkaround (v2.16) renderiza cada
-# type con una UI concreta (checkbox / cámara / input numérico / firma);
-# un type desconocido sería un paso que el driver no puede completar.
-STEP_TYPES = ("check", "photo", "read", "sign")
+# type con una UI concreta (checkbox / cámara / input numérico / firma /
+# mapa de llantas); un type desconocido sería un paso que el driver no puede
+# completar. 'tires' (v2.21): el driver califica cada llanta de la unidad
+# sobre su diagrama (core/unit_layouts.py).
+STEP_TYPES = ("check", "photo", "read", "sign", "tires")
 
 # Seed del primer workflow del tenant: un pre-trip genérico REAL (luces,
-# gomas, acople, odómetro, firma) — el manager edita sobre algo que ya
+# llantas, acople, odómetro, firma) — el manager edita sobre algo que ya
 # funciona en vez de mirar un editor vacío.
 _DEFAULT_NAME = "Pre-trip"
 _DEFAULT_STEPS = [
     {"type": "photo", "label": "Lights & reflectors", "required": True},
-    {"type": "photo", "label": "Tires & wheels", "required": True},
+    {"type": "tires", "label": "Tires & wheels", "required": True},
     {"type": "check", "label": "Coupling & air lines", "required": True},
     {"type": "read", "label": "Odometer reading", "required": False},
     {"type": "sign", "label": "Driver signature", "required": True},

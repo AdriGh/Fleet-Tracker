@@ -13,7 +13,7 @@ import { StatCluster } from '../components/ds'
 import RankBars from '../components/RankBars'
 import StatusDonut from '../components/StatusDonut'
 import DefectsTrendChart from '../components/DefectsTrendChart'
-import TruckDiagram from '../components/TruckDiagram'
+import UnitMap from '../components/UnitMap'
 import UnitReport from '../components/UnitReport'
 import SummaryReport from '../components/SummaryReport'
 import Modal from '../components/Modal'
@@ -211,7 +211,7 @@ function UnitPanel(
       </div>
 
       <div className="unit-panel-truck">
-        <TruckDiagram zones={zones} kind={kind} />
+        <UnitMap unit={row.unit} hints={{ kind }} zones={zones} />
         <span className="truck-kind-tag">
           {kind === 'trailer' ? 'Trailer' : 'Truck'} · {row.unit}
         </span>
