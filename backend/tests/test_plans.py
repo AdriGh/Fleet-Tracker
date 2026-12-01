@@ -419,18 +419,20 @@ def test_alembic_migration():
             timeout=180)
         assert out.returncode == 0, out.stderr[-2000:]
 
-    alembic("upgrade", "b8c9d0e1f2a3")              # el head anterior
+    # Revisiones explícitas, no "head" / "-1": con migraciones posteriores
+    # encima, "-1" bajaría la última y no la de planes.
+    alembic("upgrade", "b8c9d0e1f2a3")              # la anterior a planes
     con = sqlite3.connect(path)
     con.execute("INSERT INTO organization (slug, name, active, created_at) "
                 "VALUES ('acme-test', 'Acme Test', 1, '2026-01-01')")
     con.commit()
     con.close()
-    alembic("upgrade", "head")
+    alembic("upgrade", "c9d0e1f2a3b4")
     con = sqlite3.connect(path)
     rows = con.execute("SELECT slug, plan FROM organization").fetchall()
     con.close()
     assert rows == [("acme-test", "fleet")], rows
-    alembic("downgrade", "-1")
+    alembic("downgrade", "b8c9d0e1f2a3")
     con = sqlite3.connect(path)
     cols = {r[1] for r in con.execute("PRAGMA table_info(organization)")}
     con.close()
