@@ -2,14 +2,16 @@
 //
 // Módulo PURO (sin React ni DOM): recibe el layout de ejes que manda el
 // backend (core/unit_layouts.py) y devuelve formas — carrocería, chasis,
-// ejes, llantas con su posición — que UnitDiagram pinta como SVG. Así la app
-// móvil puede dibujar exactamente lo mismo con react-native-svg.
+// ejes, llantas con su posición — que UnitDiagram pinta como SVG. La app
+// móvil (mobile/) importa ESTE archivo y dibuja lo mismo con
+// react-native-svg: por eso solo depende de unitTypes y truckZones, que
+// tampoco tocan el DOM.
 //
 // Cada pieza de carrocería lleva la zona de defecto de truckZones (engine,
 // cab, glass, lights…, body, doors, landingGear): los conteos de defectos
 // abiertos por zona pintan la pieza, igual que el diagrama anterior.
-import type { TireState, UnitAxle, UnitLayout } from './api'
 import type { ZoneId } from './truckZones'
+import type { TireState, UnitAxle, UnitLayout } from './unitTypes'
 
 /** Calificación por posición (lo que pinta el diagrama). */
 export type TireMap = Record<

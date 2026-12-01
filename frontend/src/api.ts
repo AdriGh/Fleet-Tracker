@@ -2920,34 +2920,11 @@ export type WorkflowStepType = 'check' | 'photo' | 'read' | 'sign' | 'tires'
 
 // --- Diagrama por unidad (v2.21): layout de ejes + llantas ---------------
 // El catálogo vive en el backend (core/unit_layouts.py); acá solo se dibuja.
-export type TireRating = 'good' | 'fair' | 'bad'
-export type UnitBody =
-  'tractor' | 'box_truck' | 'van' | 'reefer' | 'flatbed' | 'chassis'
-
-export interface UnitAxle {
-  n: number
-  kind: 'steer' | 'drive' | 'trailer'
-  dual: boolean
-  positions: string[]       // izquierda → derecha: LO, LI, RI, RO
-}
-
-export interface UnitLayout {
-  id: string
-  label: string
-  kind: 'truck' | 'trailer'
-  body: UnitBody
-  axles: UnitAxle[]
-  walk: string[]            // orden de recorrido del driver
-  override?: boolean        // true = el taller lo fijó a mano
-}
-
-export interface TireState {
-  rating: TireRating
-  tread: number | null      // 32avos de pulgada
-  note?: string
-  at?: string               // ISO de la última inspección
-  walkaround_id?: number
-}
+// Los tipos viven en unitTypes.ts (sin DOM) para compartirlos con mobile/.
+import type { TireRating, TireState, UnitLayout } from './unitTypes'
+export type {
+  TireRating, TireState, UnitAxle, UnitBody, UnitLayout,
+} from './unitTypes'
 
 export interface UnitTires {
   layout: UnitLayout
