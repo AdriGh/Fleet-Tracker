@@ -3,85 +3,301 @@
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/geist-mono';
 
-/* Tokens Rigsmith (design system jul-2026, tema dark) -> utilidades Tailwind v4
-   (bg-brand, text-ink, font-display, border-line...). El sitio es dark-locked,
-   asi que se toman los valores de :root[data-theme='dark'] del DS. */
-@theme {
+/* Rigsmith — tema CLARO "Forjado en luz" (rediseño nov-2026).
+   Valores = tokens light del DS (frontend/src/index.css :root) + rampa de calor.
+   Los NOMBRES heredados del sitio dark se conservan (bg-panel, text-faint,
+   bg-btn, ...) para que las utilidades existentes sigan compilando. */
+@theme static {
   --font-display: 'Space Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
 
-  --color-bg: #0a0a0b;
-  --color-surface: #161618;
-  --color-surface-2: #100f11; /* DS dark surface-2 (tracks, ghost btn) */
-  --color-surface-3: #1e1e21; /* DS dark surface-3 (elevados) */
-  --color-panel: #131316; /* binnacle: StatCluster / tiles de instrumento */
-  --color-line: #27272b;
-  --color-line-strong: #38383e;
-  --color-ink: #f4f4f5;
-  --color-muted: #a1a1aa;
-  /* faint: aclarado vs el #6b6b76 del DS para pasar AA (4.5:1) sobre bg/panel;
-     los literales del instrumento (Gauge sub) quedan DS-locked */
-  --color-faint: #8b8b95;
+  /* --- Superficies (zinc, nunca beige) --- */
+  --color-bg: #f5f5f6;
+  --color-surface: #ffffff;
+  --color-surface-2: #f1f1f3;
+  --color-surface-3: #e8e8eb;
+  --color-panel: #ffffff;
+  --color-line: #ececef;
+  --color-line-strong: #dcdce0;
+  --color-line-heavy: #c4c4cc;
+  --color-control: #8a8a94;
 
-  --color-brand: #e11900; /* rojo pleno de marca (gradientes, tile del logo) */
-  --color-brand-bright: #ff4438; /* acento sobre dark (texto, iconos, LEDs) */
-  --color-brand-soft: #ff6a52;
+  /* --- Texto --- */
+  --color-ink: #18181b;
+  --color-ink-2: #3f3f46;
+  --color-muted: #52525b;
+  --color-faint: #6b6b76;
+
+  /* --- Marca (rojo escaso: accion primaria, seleccion, peligro real) --- */
+  --color-brand: #e11900;
+  --color-brand-bright: #ff4438;
+  --color-brand-soft: rgba(225, 25, 0, 0.09);
   --color-brand-deep: #b71400;
-  --color-btn: #e2231a; /* btn-primary dark del DS */
-  --color-btn-hover: #f0463b;
+  --color-btn: #e11900;
+  --color-btn-hover: #c21600;
 
-  /* Tonos de instrumento (theme-invariant, excepcion intencional del DS) */
-  --color-gauge-ok: #34d399;
-  --color-gauge-warn: #fbbf24;
-  --color-gauge-info: #38bdf8;
-  --color-gauge-danger: #fb7185;
+  /* --- Calor (solo existe en movimiento o con dato fuera de rango) --- */
+  --color-heat: #ff7a1a;
+  --color-heat-core: #fff1dc;
+  --color-heat-warm: #b45309;
+  --color-anvil: #131316;
+  --color-anvil-line: #27272b;
 
+  /* --- Instrumento / estado: graficos (>=3:1 sobre blanco) --- */
+  --color-gauge-ok: #16a34a;
+  --color-gauge-warn: #b45309;
+  --color-gauge-info: #0891b2;
+  --color-gauge-danger: #dc2626;
+  /* --- Tintas de estado: texto (>=4.5:1 sobre blanco y sobre su tinte 10%) --- */
+  --color-ok-ink: #166534;
+  --color-warn-ink: #8a6200;
+  --color-info-ink: #0e6f8a;
+  --color-danger-ink: #b91c1c;
+
+  /* --- Tipografia --- */
+  --text-h1: clamp(2.5rem, 1.2rem + 3.4vw, 4rem);
+  --text-h1--line-height: 1;
+  --text-h1--letter-spacing: -0.035em;
+  --text-h1--font-weight: 700;
+  --text-h2: clamp(1.875rem, 1.3rem + 1.8vw, 3rem);
+  --text-h2--line-height: 1.05;
+  --text-h2--letter-spacing: -0.03em;
+  --text-h2--font-weight: 700;
+  --text-h3: 1.25rem;
+  --text-h3--line-height: 1.25;
+  --text-h3--letter-spacing: -0.02em;
+  --text-h3--font-weight: 600;
+  --text-lead: 1.1875rem;
+  --text-lead--line-height: 1.55;
+  --text-body: 1rem;
+  --text-body--line-height: 1.6;
+  --text-small: 0.875rem;
+  --text-small--line-height: 1.5;
+  --text-ui: 0.8125rem;
+  --text-ui--line-height: 1.4;
+  --text-eyebrow: 0.6875rem;
+  --text-eyebrow--line-height: 1.2;
+  --text-eyebrow--letter-spacing: 0.16em;
+  --text-eyebrow--font-weight: 500;
+  --text-label: 0.65625rem;
+  --text-label--line-height: 1.2;
+  --text-label--letter-spacing: 0.12em;
+  --text-label--font-weight: 500;
+  --text-price: clamp(3rem, 2.2rem + 2.6vw, 4rem);
+  --text-price--line-height: 1;
+  --text-price--letter-spacing: -0.03em;
+  --text-price--font-weight: 700;
+
+  /* --- Radios (nombres propios: no pisan los de Tailwind) --- */
+  --radius-btn: 11px;
+  --radius-card: 16px;
+  --radius-stage: 22px;
+  --radius-plate: 28px;
+
+  /* --- Elevacion clara --- */
+  --shadow-plate: 0 1px 2px rgba(24, 24, 27, 0.05), 0 1px 3px rgba(24, 24, 27, 0.05);
+  --shadow-paper: 0 20px 40px -20px rgba(24, 24, 27, 0.28);
+  --shadow-stage: 0 24px 60px -28px rgba(24, 24, 27, 0.28), 0 4px 14px -8px rgba(24, 24, 27, 0.1);
+  --shadow-cta: 0 2px 8px -1px rgba(225, 25, 0, 0.35);
+  --shadow-cta-hover: 0 8px 22px -8px rgba(225, 25, 0, 0.45);
+
+  /* --- Easings --- */
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-out-soft: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-strike: cubic-bezier(0.2, 0, 0, 1);
+  --ease-reveal: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Duraciones (CSS). Espejo JS en src/lib/motion.ts */
+:root {
+  --dur-strike: 120ms;
+  --dur-fast: 150ms;
+  --dur-mid: 220ms;
+  --dur-slow: 340ms;
+  --dur-quench: 360ms;
+  --dur-reveal: 600ms;
+  --dur-cool: 900ms;
+  --dur-forge: 3100ms;
+  --heat: 0;
 }
 
 html {
   scroll-behavior: smooth;
-  /* non-static: evita el warning de useScroll({target}) de motion (el
-     container default es <html>) sin impacto de layout */
+  /* non-static: evita el warning de useScroll({target}) de motion */
   position: relative;
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
 }
 body {
   margin: 0;
   background: var(--color-bg);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 16px;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+:where(h1, h2, h3) {
+  text-wrap: balance;
+}
+:where(p, li) {
+  text-wrap: pretty;
+}
+[id] {
+  scroll-margin-top: 88px;
+}
+/* Foco con teclado (Shift+Tab) debajo de barras fijas (QA AX-02): el control enfocado queda
+   bajo el nav de 64 px y, en /features <1024, también bajo la barra de chips (64 + ~68).
+   Sin html { scroll-padding-top }: haría saltar la página 276–462 px al enfocar.
+   Especificidad (0,2,1) > [id]; el nav está fuera de <main>, así que enfocarlo no scrollea. */
+main :focus-visible {
+  scroll-margin-top: 88px;
+}
+main [data-sticky-bar] :focus-visible {
+  scroll-margin-top: 0;
+}
+@media (max-width: 1023.98px) {
+  main [data-sticky-bar] ~ * :focus-visible {
+    scroll-margin-top: 140px;
+  }
+}
+/* Anillo de foco global (no se apaga con utilidades: es intencional) */
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
 ::selection {
-  background: color-mix(in srgb, var(--color-brand) 45%, transparent);
+  background: rgba(225, 25, 0, 0.16);
+  color: var(--color-ink);
+}
+.tnum {
+  font-variant-numeric: tabular-nums;
 }
 
-/* Grano sutil fijo del DS dark: rompe el negro plano (no repinta al scrollear) */
-.grain::after {
+/* Espanol corre 15-25% mas largo: el H1 baja ~8% */
+:lang(es) .text-h1 {
+  font-size: clamp(2.25rem, 1.1rem + 3.1vw, 3.7rem);
+}
+
+/* Texto que se "enfria": color = mezcla brand-deep -> ink segun --heat (0..1).
+   ForgeCard escribe --heat en su raiz. Sin color-mix: queda ink. */
+.rs-hot {
+  color: var(--color-ink);
+  color: color-mix(in oklab, var(--color-brand-deep) calc(var(--heat) * 100%), var(--color-ink));
+}
+
+/* Grilla de plano de taller (solo detras de los dos demos) */
+.rs-grid {
+  background-image:
+    linear-gradient(var(--color-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-line) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 75%);
+}
+
+/* Fila de chips con scroll horizontal interno (nunca scroll de pagina) */
+.rs-scroll-x {
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 24px), transparent 100%);
+}
+.rs-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+/* Slider nativo (calculadoras, scrubber). El componente pone --fill: NN% */
+.rs-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 44px;
+  background: transparent;
+  cursor: pointer;
+  --fill: 50%;
+}
+.rs-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--color-ink) var(--fill), var(--color-surface-3) var(--fill));
+}
+.rs-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--color-ink);
+  box-shadow: var(--shadow-plate);
+}
+.rs-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-surface-3);
+}
+.rs-range::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-ink);
+}
+.rs-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--color-ink);
+}
+.rs-range:focus-visible {
+  outline: none;
+}
+.rs-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+.rs-range:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+/* LED: 3 pulsos y queda fijo (WCAG 2.2.2) */
+.rs-led {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.rs-led[data-pulse='true']::after {
   content: '';
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 60;
-  pointer-events: none;
-  opacity: 0.04;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 130px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 0 currentColor;
+  animation: rsPulse 1.2s var(--ease-out-soft) 3;
+}
+@keyframes rsPulse {
+  0% {
+    box-shadow: 0 0 0 0 currentColor;
+    opacity: 0.6;
+  }
+  100% {
+    box-shadow: 0 0 0 7px currentColor;
+    opacity: 0;
+  }
 }
 
-/* Animacion firma del logo: la llave ratchetea alrededor del anillo hex.
-   (brand/rigsmith-logo-animation.css del handoff, tal cual.) */
+/* Firma del logo: la llave ratchetea alrededor del anillo hex */
 .rs-wrench {
   transform-box: view-box;
   transform-origin: 67px 150px;
 }
 .rs-logo:hover .rs-wrench {
-  animation: rsRatchet 1.6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+  animation: rsRatchet 1.6s cubic-bezier(0.34, 1.56, 0.64, 1) 1;
 }
-/* Auto (sin hover): finito — 3 ciclos por entrada al viewport (WCAG 2.2.2) */
 .rs-logo.rs-logo-auto .rs-wrench {
   animation: rsRatchet 1.6s cubic-bezier(0.34, 1.56, 0.64, 1) 3;
 }
@@ -110,14 +326,29 @@ body {
   }
 }
 
+/* Efectos reducidos: SO (prefers-reduced-motion) o toggle del footer.
+   EffectsProvider pone data-effects="reduced" en <html> en ambos casos. */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  .rs-wrench {
-    animation: none !important;
-  }
-  .grain::after {
-    display: none;
+}
+html[data-effects='reduced'] {
+  scroll-behavior: auto;
+}
+html[data-effects='reduced'] *,
+html[data-effects='reduced'] *::before,
+html[data-effects='reduced'] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+}
+
+/* Alto contraste pedido por el usuario */
+@media (prefers-contrast: more) {
+  :root {
+    --color-faint: #52525b;
+    --color-line: #a1a1aa;
+    --color-line-strong: #8a8a94;
   }
 }
