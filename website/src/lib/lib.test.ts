@@ -14,6 +14,11 @@ import {
   fleetPrice,
   marketPrice,
   savings,
+  PLANS,
+  PLAN_ORDER,
+  planPrice,
+  planSavings,
+  minAssetsFor,
 } from './pricing.ts'
 import { DUR, EASE, coolingEase, ms } from './motion.ts'
 import { canUseServiceWorker, isElectron, isStandalone, finePointer } from './platform.ts'
@@ -70,6 +75,38 @@ test('pricing: constantes y casos 10/16/17/100/300/500', () => {
     assert.equal(savings(n), keep, `savings ${n}`)
   }
   assert.equal(savings(1), 0)
+})
+
+test('pricing: tres planes (Basic $2/$29, Fleet $3/$49, Premium $5/$99)', () => {
+  assert.deepEqual([...PLAN_ORDER], ['basic', 'fleet', 'premium'])
+  assert.deepEqual(PLANS.basic, { perAsset: 2, min: 29 })
+  assert.deepEqual(PLANS.fleet, { perAsset: PER_ASSET, min: FLEET_MIN })
+  assert.deepEqual(PLANS.premium, { perAsset: 5, min: 99 })
+  // Desde cuántas unidades rige el precio por unidad (antes, el mínimo).
+  assert.equal(minAssetsFor('basic'), 15)
+  assert.equal(minAssetsFor('fleet'), MIN_ASSETS_FOR_PER_ASSET)
+  assert.equal(minAssetsFor('premium'), 20)
+  const cases: Array<[number, number, number, number]> = [
+    // assets, basic, fleet, premium
+    [10, 29, 49, 99],
+    [15, 30, 49, 99],
+    [20, 40, 60, 100],
+    [100, 200, 300, 500],
+    [500, 1000, 1500, 2500],
+  ]
+  for (const [n, basic, fleet, premium] of cases) {
+    assert.equal(planPrice('basic', n), basic, `basic ${n}`)
+    assert.equal(planPrice('fleet', n), fleet, `fleet ${n}`)
+    assert.equal(fleetPrice(n), fleet, `fleetPrice ${n}`)
+    assert.equal(planPrice('premium', n), premium, `premium ${n}`)
+  }
+  // Basic y Fleet siempre quedan bajo el promedio del mercado; Premium nunca (es el caro).
+  for (let n = 10; n <= 500; n += 5) {
+    assert.ok(planSavings('basic', n) > 0, `basic ahorra a ${n}`)
+    assert.ok(planSavings('fleet', n) > 0, `fleet ahorra a ${n}`)
+    assert.equal(planSavings('premium', n), 0, `premium a ${n}`)
+  }
+  assert.equal(planSavings('fleet', 100), savings(100))
 })
 
 test('motion: tokens y enfriamiento de Newton', () => {

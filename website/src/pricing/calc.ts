@@ -4,10 +4,12 @@
 // Uso:
 //   const n = clampAssets(raw)          // 10..500 en pasos de 5
 //   pageStep(100, 1)                     // 150 (PageUp; ←→ = ±5 los hace el range nativo)
-//   quote(100)                           // { fleet: 300, market: 500, savings: 200 }
-//   tier(15) / tier(20) / tier(300)      // 'minimum' | 'standard' | 'volume'
+//   quote(100)                           // { price: 300, market: 500, savings: 200 }  (Fleet)
+//   quote(100, 'premium')                // { price: 500, market: 500, savings: 0 }
+//   tier(15) / tier(20) / tier(300)      // 'minimum' | 'standard' | 'volume'  (Fleet)
+//   tier(15, 'basic')                    // 'standard' (Basic: por unidad desde 15)
 //   thumbAt(f)                           // 'calc(11px + (100% - 22px) * f)' — centro del thumb
-import { ENTERPRISE_FROM, MIN_ASSETS_FOR_PER_ASSET, fleetPrice, marketPrice, savings } from '../lib/pricing.ts'
+import { ENTERPRISE_FROM, marketPrice, minAssetsFor, planPrice, planSavings, type PlanId } from '../lib/pricing.ts'
 
 /** Rango del control, en unidades. ←→ nativo = ±step; PageUp/PageDown (propio) = ±page. */
 export const RANGE = { min: 10, max: 500, step: 5, page: 50, initial: 100 } as const
@@ -16,7 +18,7 @@ export const RANGE = { min: 10, max: 500, step: 5, page: 50, initial: 100 } as c
 export const THUMB_PX = 22
 
 export type Tier = 'minimum' | 'standard' | 'volume'
-export type Quote = { fleet: number; market: number; savings: number }
+export type Quote = { price: number; market: number; savings: number }
 
 /** Cualquier número -> valor válido del control (10..500, múltiplo de 5 desde 10). */
 export function clampAssets(n: number): number {
@@ -41,14 +43,14 @@ export function thumbAt(f: number): string {
   return `calc(${THUMB_PX / 2}px + (100% - ${THUMB_PX}px) * ${Number(x.toFixed(5))})`
 }
 
-/** Qué nota va bajo el total: mínimo de $49, precio por unidad, o volumen (300+). */
-export function tier(n: number): Tier {
-  if (n < MIN_ASSETS_FOR_PER_ASSET) return 'minimum'
+/** Qué nota va bajo el total: el mínimo del plan, precio por unidad, o volumen (300+). */
+export function tier(n: number, plan: PlanId = 'fleet'): Tier {
+  if (n < minAssetsFor(plan)) return 'minimum'
   if (n >= ENTERPRISE_FROM) return 'volume'
   return 'standard'
 }
 
-/** Totales mensuales, siempre desde lib/pricing. */
-export function quote(n: number): Quote {
-  return { fleet: fleetPrice(n), market: marketPrice(n), savings: savings(n) }
+/** Totales mensuales del plan, siempre desde lib/pricing. */
+export function quote(n: number, plan: PlanId = 'fleet'): Quote {
+  return { price: planPrice(plan, n), market: marketPrice(n), savings: planSavings(plan, n) }
 }

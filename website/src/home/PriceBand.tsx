@@ -43,7 +43,8 @@ const EN = {
   eyebrow: 'PRICING',
   per: 'per asset / month',
   title: 'Priced per unit. Not per person.',
-  sub: `${usd(PER_ASSET)} per asset a month — trucks, trailers and chassis. Every feature, unlimited users, billed monthly. First ${TRIAL_DAYS} days free, no card.`,
+  // Fleet (el plan que se vende). Basic y Premium viven en /pricing (link "See all three plans").
+  sub: `${usd(PER_ASSET)} per asset a month on Fleet — trucks, trailers and chassis. The shop, the cold chain and AI scanning, unlimited users, billed monthly. First ${TRIAL_DAYS} days free, no card.`,
   label: 'Units in your fleet',
   perMonth: '/mo',
   valueText: (n: number) => `${n} units, ${usd(fleetPrice(n))} a month`,
@@ -58,13 +59,13 @@ const EN = {
   volumeAfter: '.',
   /** Sin email de contacto: la misma nota sin "talk to us". */
   volumeNoContact: `${ENTERPRISE_FROM}+ units? Volume pricing.`,
-  full: 'Full pricing',
+  full: 'See all three plans',
 }
 const ES: typeof EN = {
   eyebrow: 'PRECIOS',
   per: 'por unidad / mes',
   title: 'Se cobra por unidad. No por persona.',
-  sub: `${usd(PER_ASSET)} por unidad al mes: tractores, tráilers y chasis. Todas las funciones, usuarios ilimitados, cobro mensual. Los primeros ${TRIAL_DAYS} días son gratis, sin tarjeta.`,
+  sub: `${usd(PER_ASSET)} por unidad al mes con Fleet: tractores, tráilers y chasis. El taller, la cadena de frío y el escaneo con IA, usuarios ilimitados, cobro mensual. Los primeros ${TRIAL_DAYS} días son gratis, sin tarjeta.`,
   label: 'Unidades en tu flota',
   perMonth: '/mes',
   valueText: (n: number) => `${n} unidades, ${usd(fleetPrice(n))} al mes`,
@@ -78,7 +79,7 @@ const ES: typeof EN = {
   volumeTalk: 'hablemos',
   volumeAfter: '.',
   volumeNoContact: `¿${ENTERPRISE_FROM}+ unidades? Precio por volumen.`,
-  full: 'Ver precios completos',
+  full: 'Ver los tres planes',
 }
 
 const clamp = (n: number) => Math.min(MAX, Math.max(MIN, n))

@@ -16,8 +16,30 @@ test('quote: totals at 10/16/17/100/300/500 assets come from lib/pricing', () =>
     [500, 1500, 2500, 1000],
   ]
   for (const [n, fleet, market, savings] of cases) {
-    assert.deepEqual(quote(n), { fleet, market, savings }, `at ${n} assets`)
+    assert.deepEqual(quote(n), { price: fleet, market, savings }, `at ${n} assets`)
+    assert.deepEqual(quote(n, 'fleet'), quote(n), `fleet is the default at ${n}`)
   }
+})
+
+test('quote: Basic and Premium at 10/100/500 assets', () => {
+  assert.deepEqual(quote(10, 'basic'), { price: 29, market: 50, savings: 21 })
+  assert.deepEqual(quote(100, 'basic'), { price: 200, market: 500, savings: 300 })
+  assert.deepEqual(quote(500, 'basic'), { price: 1000, market: 2500, savings: 1500 })
+  assert.deepEqual(quote(10, 'premium'), { price: 99, market: 50, savings: 0 })
+  assert.deepEqual(quote(100, 'premium'), { price: 500, market: 500, savings: 0 })
+  assert.deepEqual(quote(500, 'premium'), { price: 2500, market: 2500, savings: 0 })
+})
+
+test('tier: each plan has its own minimum threshold', () => {
+  // Basic: $29 / $2 => por unidad desde 15. Premium: $99 / $5 => desde 20.
+  assert.equal(tier(10, 'basic'), 'minimum')
+  assert.equal(tier(14, 'basic'), 'minimum')
+  assert.equal(tier(15, 'basic'), 'standard')
+  assert.equal(tier(15, 'premium'), 'minimum')
+  assert.equal(tier(19, 'premium'), 'minimum')
+  assert.equal(tier(20, 'premium'), 'standard')
+  assert.equal(tier(ENTERPRISE_FROM, 'basic'), 'volume')
+  assert.equal(tier(ENTERPRISE_FROM, 'premium'), 'volume')
 })
 
 test('tier: $49 minimum below 17, per asset from 17, volume from 300', () => {

@@ -6,6 +6,11 @@
 import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { pathForLang, stripLang, useLang, type Bilingual } from './i18n'
+import { fmtUSD } from '../lib/format'
+import { PLANS, TRIAL_DAYS } from '../lib/pricing'
+
+// /pricing: "desde" = el plan más barato (Basic). El Home y el hero hablan de Fleet ($3).
+const FROM = fmtUSD(PLANS.basic.perAsset)
 
 type Entry = { title: string; description: string }
 type Route = '/' | '/features' | '/pricing' | '/about'
@@ -38,13 +43,11 @@ const META: Record<Route, Bilingual<Entry>> = {
   '/pricing': {
     en: {
       title: 'Pricing — Rigsmith',
-      description:
-        '$3 per asset a month. Every feature, unlimited users, monthly billing. First 30 days free, no card.',
+      description: `From ${FROM} per asset a month. Three plans, unlimited users, monthly billing. First ${TRIAL_DAYS} days free, no card.`,
     },
     es: {
       title: 'Precios — Rigsmith',
-      description:
-        '$3 por unidad al mes. Todas las funciones, usuarios ilimitados, cobro mensual. Primeros 30 días gratis, sin tarjeta.',
+      description: `Desde ${FROM} por unidad al mes. Tres planes, usuarios ilimitados, cobro mensual. Primeros ${TRIAL_DAYS} días gratis, sin tarjeta.`,
     },
   },
   '/about': {
