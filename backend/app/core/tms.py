@@ -18,8 +18,8 @@ import datetime
 
 from sqlalchemy import select
 
-from ..db import SessionLocal, TmsDriver
-from . import samsara
+from ..db import SessionLocal, TmsDriver, default_org_id
+from . import samsara, tenant
 
 ROLES = ("owner_operator", "company_driver", "lease_operator")
 PAY_TYPES = ("percentage", "flat", "mileage", "hourly")
@@ -57,6 +57,14 @@ _DEMO_PROFILES: list[tuple] = [
 ]
 
 
+def _org() -> int:
+    """Taller del roster: el del request, o la org 'default' en los paths
+    sin contexto (scripts, seed demo), igual que la config por tenant. La
+    clave del roster es (taller, nombre): dos talleres pueden tener un
+    chofer con el mismo nombre (v2.23.1)."""
+    return tenant.get_current_org() or default_org_id()
+
+
 def seed_demo_profiles() -> int:
     """DEMO: crea perfiles de conductor con un spread realista de compliance.
 
@@ -78,14 +86,16 @@ def seed_demo_profiles() -> int:
         return (today + datetime.timedelta(days=offset)).isoformat()
 
     added = 0
+    org = _org()
     with SessionLocal() as session:
-        have = {n for (n,) in session.execute(select(TmsDriver.name)).all()}
+        have = set(session.scalars(
+            select(TmsDriver.name).where(TmsDriver.org_id == org)))
         for (name, truck, trailer, role, pay_type, pct,
              cdl, med, mvr, chouse) in _DEMO_PROFILES:
             if name in have:
                 continue
             session.add(TmsDriver(
-                name=name, company="SUMMIT FREIGHT",
+                org_id=org, name=name, company="SUMMIT FREIGHT",
                 driver_company=(f"{truck} - {name.split()[-1].upper()} "
                                 f"TRANSPORT LLC" if role == "owner_operator"
                                 else ""),
@@ -124,7 +134,7 @@ async def list_drivers() -> list[dict]:
     roster = await samsara.list_drivers()
     with SessionLocal() as session:
         profiles = {p.name: p for p in session.scalars(
-            select(TmsDriver)).all()}
+            select(TmsDriver).where(TmsDriver.org_id == _org())).all()}
     out = []
     for d in roster:
         p = profiles.get(d["name"])
@@ -147,10 +157,11 @@ def save_driver(name: str, fields: dict) -> dict:
     name = name.strip()
     if not name:
         raise ValueError("name is required")
+    org = _org()
     with SessionLocal() as session:
-        p = session.get(TmsDriver, name)
+        p = session.get(TmsDriver, (org, name))
         if p is None:
-            p = TmsDriver(name=name)
+            p = TmsDriver(org_id=org, name=name)
             session.add(p)
         if "company" in fields:
             p.company = str(fields["company"]).strip()[:64]

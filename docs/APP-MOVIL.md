@@ -163,11 +163,11 @@ a dos talleres, o el chofer que maneja para dos empresas).
   verificó por SMS, `token_version` (sesión) y la última actividad.
 - `user`: columnas nuevas `driver_account_id` (la cuenta, para las filas con
   rol `driver`) y `driver_key` (el chofer del roster que representa:
-  `tms_driver.name`, de donde salen su camión y su tráiler; vacío mientras
-  espera aprobación). Índice único por cuenta y taller. Rol nuevo `driver`,
-  sin scopes: no aparece en *Settings → Users* ni en la matriz de permisos,
-  no se crea ni se edita desde ahí y **no inicia sesión** (el chofer entra
-  con su cuenta).
+  `tms_driver.name` en el roster de ese taller, de donde salen su camión y
+  su tráiler; vacío mientras espera aprobación). Índice único por cuenta y
+  taller. Rol nuevo `driver`, sin scopes: no aparece en *Settings → Users*
+  ni en la matriz de permisos, no se crea ni se edita desde ahí y **no
+  inicia sesión** (el chofer entra con su cuenta).
 - `driver_invite` (org-scoped): `kind` `invite` (A: código de un solo uso
   para un chofer del roster; acá solo su HMAC) o `request` (B: pedido con el
   código del taller). `status`: invitación `pending` → `accepted` |

@@ -13,8 +13,9 @@ from datetime import date, datetime
 from pathlib import Path
 
 from sqlalchemy import (
-    Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text,
-    UniqueConstraint, create_engine, event, func, select,
+    Boolean, Date, DateTime, Float, ForeignKey, Index, Integer,
+    PrimaryKeyConstraint, String, Text, UniqueConstraint, create_engine,
+    event, func, select,
 )
 from sqlalchemy.orm import (
     DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker,
@@ -346,12 +347,25 @@ class TmsDriver(OrgScoped, Base):
 
     Extiende el roster vivo de Samsara con datos de despacho: contrato
     (rol, tipo de pago, %), equipo asignado, vencimientos de compliance
-    y contacto de emergencia. Clave = nombre normalizado del roster.
-    Vive solo en SQLite local (PII, gitignored).
+    y contacto de emergencia. Vive solo en SQLite local (PII, gitignored).
+
+    Clave = (taller, nombre del roster), v2.23.1. Cada taller tiene su
+    roster, y el mismo chofer puede estar en dos con el mismo nombre (un
+    chofer de la app con varios talleres). Antes la clave era solo el
+    nombre, único en toda la base.
     """
     __tablename__ = "tms_driver"
+    # Mismo nombre que Postgres le da por defecto a una PK: así coinciden la
+    # base creada desde el modelo y la migrada con Alembic (f2a3b4c5d6e7).
+    __table_args__ = (
+        PrimaryKeyConstraint("org_id", "name", name="tms_driver_pkey"),
+    )
 
-    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    # Parte de la clave: a diferencia del resto de las tablas OrgScoped,
+    # acá org_id no admite NULL.
+    org_id: Mapped[int] = mapped_column(
+        ForeignKey("organization.id"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
     company: Mapped[str] = mapped_column(String(64), default="")
     driver_company: Mapped[str] = mapped_column(String(120), default="")
     role: Mapped[str] = mapped_column(String(24), default="owner_operator")
@@ -1248,6 +1262,25 @@ def _migrate() -> None:
             conn.exec_driver_sql(
                 "CREATE INDEX IF NOT EXISTS ix_defect_org_id "
                 "ON defect (org_id)")
+        # v2.23.1: el roster de choferes es de cada taller, clave (org_id,
+        # name) en vez de solo name (paridad con la migración Alembic
+        # f2a3b4c5d6e7). SQLite no cambia una PK con ALTER: la ÚNICA vez que
+        # aparece la clave vieja, la tabla se rehace desde el modelo y se
+        # copian las filas (org_id ya quedó completo en el bucle de arriba).
+        # Guardado por PRAGMA: las corridas siguientes no hacen nada.
+        t_pk = {r[1]: r[5] for r in conn.exec_driver_sql(
+            "PRAGMA table_info(tms_driver)").fetchall()}
+        if t_pk and not t_pk.get("org_id"):
+            keep = ", ".join(c.name for c in TmsDriver.__table__.columns
+                             if c.name in t_pk)
+            conn.exec_driver_sql("DROP INDEX IF EXISTS ix_tms_driver_org_id")
+            conn.exec_driver_sql(
+                "ALTER TABLE tms_driver RENAME TO tms_driver_old")
+            TmsDriver.__table__.create(conn)
+            conn.exec_driver_sql(
+                f"INSERT INTO tms_driver ({keep}) "
+                f"SELECT {keep} FROM tms_driver_old")
+            conn.exec_driver_sql("DROP TABLE tms_driver_old")
         conn.commit()
 
 
