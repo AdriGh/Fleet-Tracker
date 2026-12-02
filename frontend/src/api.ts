@@ -747,7 +747,8 @@ export interface OrgBranding {
 // Basic · Fleet · Premium. El backend corta con 403 lo que el plan no trae
 // (core/plans.py); acá solo se usa para ocultar o avisar.
 export type PlanId = 'basic' | 'fleet' | 'premium'
-export type PlanFeature = 'cold_chain' | 'ai_scan' | 'live_map' | 'driver_notices'
+export type PlanFeature =
+  | 'cold_chain' | 'ai_scan' | 'live_map' | 'driver_notices' | 'driver_app'
 
 export interface PlanInfo {
   id: PlanId
@@ -3180,20 +3181,23 @@ export async function getPmCompliance(): Promise<{
   return res.json()
 }
 
-// ----- App de choferes por invitación (v2.23, docs/APP-MOVIL.md §3) -------
-// A: el taller invita a un chofer del roster (SMS con link). B: el chofer
-// pide unirse con el código del taller y el taller lo aprueba. Los choferes
-// conectados solo usan la app móvil (/api/me/*).
+// ----- App de choferes (v2.23, docs/APP-MOVIL.md §3) ----------------------
+// A: el taller genera un código de un solo uso para un chofer del roster y
+// lo comparte (o lo manda por SMS con Twilio). B: el chofer pide unirse con
+// el código del taller y el taller lo aprueba. El chofer tiene una cuenta y
+// puede estar en varios talleres; solo usa la app móvil (/api/me/*).
+// Viene en Fleet y Premium.
 export interface DriverInvite {
   id: number
-  kind: 'link' | 'code'
-  status: 'pending' | 'verified' | 'accepted' | 'revoked' | 'rejected'
+  kind: 'invite' | 'request'
+  status: 'pending' | 'waiting' | 'accepted' | 'revoked' | 'rejected'
   roster_name: string
   name: string
   phone: string
   created_at: string
   expires_at: string | null
   expired: boolean
+  phone_verified?: boolean      // pedidos: número confirmado por SMS
 }
 
 export interface DriverAppDriver {
@@ -3201,15 +3205,17 @@ export interface DriverAppDriver {
   name: string
   roster_name: string
   phone: string
+  phone_verified: boolean
   since: string
 }
 
 export interface DriverAppOverview {
-  join: { code: string; enabled: boolean; link: string }
+  join: { code: string; enabled: boolean; link: string; message: string }
   invites: DriverInvite[]
   requests: DriverInvite[]
   drivers: DriverAppDriver[]
-  sms: { configured: boolean; dry_run: boolean }
+  /** live = Twilio enviando · test = dry run · off = sin Twilio. */
+  sms: { mode: 'live' | 'test' | 'off'; on: boolean }
   invite_days: number
   pii_masked: boolean
 }
@@ -3230,14 +3236,19 @@ export async function getDriverApp(): Promise<DriverAppOverview> {
   return res.json()
 }
 
-/** Invita a un chofer del roster. `phone` vacío = el teléfono del roster. */
-export function inviteDriver(roster_name: string, phone: string) {
+/** Código de un solo uso para un chofer del roster, con el mensaje para
+ *  compartir. Con `sendSms` (solo con Twilio) además sale por SMS; sin
+ *  `phone`, al del roster. */
+export function inviteDriver(roster_name: string, phone: string,
+  sendSms = false) {
   return postDriverApp<{
     invite: DriverInvite
+    code: string
     link: string
-    sms: { ok: boolean; simulated: boolean; error: string }
+    message: string
+    sms: { ok: boolean; simulated: boolean; error: string } | null
     replaces: boolean
-  }>('/invites', { roster_name, phone })
+  }>('/invites', { roster_name, phone, send_sms: sendSms })
 }
 
 export function approveDriverRequest(id: number, roster_name: string) {

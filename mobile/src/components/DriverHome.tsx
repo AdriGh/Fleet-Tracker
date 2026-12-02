@@ -1,15 +1,16 @@
 // "My unit" del chofer (v2.23): SUS unidades (las que el taller le asignó
 // en el roster), cada una con su diagrama y la última calificación de cada
 // llanta, cuándo le toca el PM y la inspección DOT, lo que está abierto en el
-// taller y los problemas ya reportados. Mientras el taller no lo aprueba
-// (entró con el código del taller) ve solo la espera.
+// taller (solo para ver) y los problemas ya reportados. Mientras el taller
+// no lo aprueba (entró con el código del taller) ve solo la espera.
+// Una cuenta, varios talleres: arriba elige el taller y abajo suma otro.
 import { router } from 'expo-router'
 import { useEffect } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 
 import { UnitDiagram } from '@/components/UnitDiagram'
 import { Body, Button, Card, ErrorText, Eyebrow, Screen, Title } from '@/components/ui'
-import type { DriverUnitView, DueStatus } from '@/lib/api'
+import type { DriverMe, DriverUnitView, DueStatus } from '@/lib/api'
 import type { TireMap } from '@/lib/geometry'
 import { useSession } from '@/lib/session'
 import { colors, radius } from '@/lib/theme'
@@ -121,13 +122,70 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
   )
 }
 
+/** Talleres de la cuenta (chips) + "Add a shop". Con uno solo, solo el
+ *  botón. */
+function ShopBar({ me, shopId, onPick }: {
+  me: DriverMe
+  shopId: number | null
+  onPick: (id: number) => void
+}) {
+  if (me.shops.length < 2) return null
+  return (
+    <View style={st.switch}>
+      {me.shops.map((s) => (
+        <Pressable key={s.id} onPress={() => onPick(s.id)}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: s.id === shopId }}
+          style={[st.chip, s.id === shopId && st.chipOn]}>
+          <Text style={st.chipText} numberOfLines={1}>{s.name}</Text>
+          {s.status !== 'active' || !s.available ? (
+            <Text style={st.chipMeta}>
+              {!s.available ? 'not on plan' : 'waiting'}
+            </Text>
+          ) : null}
+        </Pressable>
+      ))}
+    </View>
+  )
+}
+
+function AddShopButton() {
+  return (
+    <Button variant="ghost" title="Add a shop"
+      onPress={() => router.push('/add-shop')} />
+  )
+}
+
 export function DriverHome() {
-  const { api, unit, setUnit } = useSession()
-  const me = useAsync(() => api.me(), [api])
-  const units = me.data?.units ?? []
+  const {
+    api, unit, setUnit, shopId, setShop, refreshToken, notice, clearNotice,
+  } = useSession()
+  // `asked`: con qué taller se pidió. Al cambiar de taller, la respuesta
+  // anterior queda vieja: no se muestra ni se usa para elegir.
+  const q = useAsync(() => api.me().then((d) => ({ d, asked: shopId })), [api])
+  const fresh = q.data && q.data.asked === shopId ? q.data.d : null
+  const me = { ...q, data: fresh }
+  const shop = fresh?.shop ?? null
+  const units = shop?.units ?? []
   const current = units.find((u) => u.unit === unit) ?? units[0]
   const view = useAsync(
     current ? () => api.myUnit(current.unit) : null, [api, current?.unit])
+
+  // Sesión deslizante: el server manda un token renovado.
+  useEffect(() => { void refreshToken(q.data?.d.token) }, [q.data, refreshToken])
+
+  // El server confirma el taller elegido (o, con uno solo, lo elige él);
+  // si el elegido ya no está, el primero que funcione.
+  useEffect(() => {
+    if (!fresh || fresh.shops.length === 0) return
+    if (fresh.shop) {
+      if (shopId !== fresh.shop.id) void setShop(fresh.shop.id)
+      return
+    }
+    const pick = fresh.shops.find((s) => s.status === 'active' && s.available)
+      ?? fresh.shops[0]
+    void setShop(pick.id)
+  }, [fresh, shopId, setShop])
 
   // La unidad elegida vive en la sesión (la usa la inspección).
   useEffect(() => {
@@ -148,19 +206,79 @@ export function DriverHome() {
     )
   }
 
-  const { shop } = me.data
-  if (me.data.status === 'pending_approval') {
+  const bar = (
+    <>
+      {notice ? (
+        <Card>
+          <Body>{notice}</Body>
+          <Button variant="ghost" title="OK" onPress={clearNotice} />
+        </Card>
+      ) : null}
+      <ShopBar me={me.data} shopId={shop?.id ?? shopId}
+        onPick={(id) => void setShop(id)} />
+    </>
+  )
+
+  if (me.data.shops.length === 0) {
     return (
       <Screen>
-        <Eyebrow>{shop}</Eyebrow>
-        <Title>Waiting for approval</Title>
+        <Eyebrow>My unit</Eyebrow>
+        <Title>No shop yet</Title>
         <Card>
           <Body>
-            {`${shop} needs to confirm who you are before you see your `
-              + 'truck. You’ll get a text when they do.'}
+            You’re not connected to any shop right now. Ask the shop that
+            services your truck for a code.
+          </Body>
+          <Button title="Add a shop" onPress={() => router.push('/add-shop')} />
+          <Button variant="ghost" title="Check again" onPress={me.reload}
+            loading={me.loading} />
+        </Card>
+      </Screen>
+    )
+  }
+
+  if (!shop) {
+    return (
+      <Screen>
+        <Eyebrow>My unit</Eyebrow>
+        {bar}
+        <Body muted>Loading your shop…</Body>
+      </Screen>
+    )
+  }
+
+  if (!shop.available) {
+    return (
+      <Screen>
+        <Eyebrow>{shop.name}</Eyebrow>
+        <Title>Not available</Title>
+        {bar}
+        <Card>
+          <Body>
+            {`${shop.name}’s Rigsmith plan doesn’t include the driver app `
+              + 'right now. Ask them about it.'}
           </Body>
           <Button title="Check again" onPress={me.reload} loading={me.loading} />
         </Card>
+        <AddShopButton />
+      </Screen>
+    )
+  }
+
+  if (shop.status === 'pending_approval') {
+    return (
+      <Screen>
+        <Eyebrow>{shop.name}</Eyebrow>
+        <Title>Waiting for approval</Title>
+        {bar}
+        <Card>
+          <Body>
+            {`${shop.name} needs to confirm who you are before you see your `
+              + 'truck. Check again after they approve you.'}
+          </Body>
+          <Button title="Check again" onPress={me.reload} loading={me.loading} />
+        </Card>
+        <AddShopButton />
       </Screen>
     )
   }
@@ -168,15 +286,17 @@ export function DriverHome() {
   if (!current) {
     return (
       <Screen>
-        <Eyebrow>{shop}</Eyebrow>
+        <Eyebrow>{shop.name}</Eyebrow>
         <Title>No unit yet</Title>
+        {bar}
         <Card>
           <Body>
-            {`You’re connected, but ${shop} hasn’t assigned you a truck in `
-              + 'the roster yet. Ask them to add it.'}
+            {`You’re connected, but ${shop.name} hasn’t assigned you a truck `
+              + 'in the roster yet. Ask them to add it.'}
           </Body>
           <Button title="Check again" onPress={me.reload} loading={me.loading} />
         </Card>
+        <AddShopButton />
       </Screen>
     )
   }
@@ -184,10 +304,11 @@ export function DriverHome() {
   return (
     <Screen>
       <View>
-        <Eyebrow>{`My unit · ${shop}`}</Eyebrow>
+        <Eyebrow>{`My unit · ${shop.name}`}</Eyebrow>
         <Title>{current.unit}</Title>
         {current.title ? <Body muted>{current.title}</Body> : null}
       </View>
+      {bar}
 
       {units.length > 1 && (
         <View style={st.switch}>
@@ -210,6 +331,7 @@ export function DriverHome() {
         : !view.error && <Body muted>Loading your unit…</Body>}
 
       <Button title="Start inspection" onPress={() => router.push('/inspect')} />
+      <AddShopButton />
     </Screen>
   )
 }
@@ -217,13 +339,14 @@ export function DriverHome() {
 const st = StyleSheet.create({
   big: { fontSize: 22, fontWeight: '800' },
   mid: { fontSize: 17, fontWeight: '700' },
-  switch: { flexDirection: 'row', gap: 8 },
+  switch: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.sm,
     borderWidth: 1.5, borderColor: colors.borderStrong,
   },
   chipOn: { borderColor: colors.accent, backgroundColor: colors.surface2 },
   chipText: { color: colors.text, fontWeight: '700' },
+  chipMeta: { color: colors.muted, fontSize: 11, marginTop: 1 },
   row: {
     flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingVertical: 9,
     borderBottomWidth: 1, borderBottomColor: colors.border,

@@ -27,7 +27,7 @@ export function PlanBadge({ feature, className = '' }: {
 /** Lo que suma el plan siguiente, en una línea (mismo orden que el sitio). */
 export const UPGRADE_LINE =
   'Fleet adds cold chain monitoring with reefer → work order, '
-  + 'AI invoice scanning and the Live Map.'
+  + 'AI invoice scanning, the Live Map and the driver app.'
 
 export default function PlanGate({ feature, title, sub }: {
   feature: PlanFeature

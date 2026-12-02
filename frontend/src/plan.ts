@@ -17,6 +17,7 @@ export const FEATURE_LABEL: Record<PlanFeature, string> = {
   ai_scan: 'AI invoice scanning',
   live_map: 'Live Map',
   driver_notices: 'Driver notices',
+  driver_app: 'Driver app',
 }
 
 // Plan más barato que trae cada función (hoy, Fleet para todas).
@@ -25,6 +26,7 @@ export const REQUIRED_PLAN: Record<PlanFeature, string> = {
   ai_scan: 'Fleet',
   live_map: 'Fleet',
   driver_notices: 'Fleet',
+  driver_app: 'Fleet',
 }
 
 // Fuera del provider (o si el backend no mandó plan) no se oculta nada: es

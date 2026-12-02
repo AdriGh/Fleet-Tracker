@@ -57,12 +57,27 @@ IS_SQLITE = DATABASE_URL.startswith("sqlite")
 DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173",
                "http://localhost:8081", "http://127.0.0.1:8081"]
 
-# v2.23 — app de choferes: base del link de invitación que viaja por SMS
-# (core/driver_invites.py). Por defecto, el deep link de la app (scheme
-# "rigsmith" de mobile/app.json). En producción conviene un link universal
-# https (abre la app si está instalada; si no, manda a la tienda).
+# v2.23 — app de choferes: base del link que abre la app con el código
+# cargado (core/driver_invites.py). Por defecto, el deep link de la app
+# (scheme "rigsmith" de mobile/app.json), que WhatsApp y la app de mensajes
+# no abren: por eso el mensaje para compartir solo lo incluye si es https.
+# En producción conviene un link universal https (abre la app si está
+# instalada; si no, manda a la tienda).
 DRIVER_APP_LINK = (os.environ.get("FLEET_DRIVER_APP_LINK", "").strip()
                    or "rigsmith://join")
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+
+
+# Retención (decisión del dueño): las invitaciones y pedidos de choferes
+# cerrados se borran a los N días. 0 = nunca. El número es una propuesta.
+DRIVER_INVITE_RETENTION_DAYS = _int_env("FLEET_DRIVER_INVITE_RETENTION_DAYS",
+                                        90)
 
 # Modo demo del ELD: usa datos sinteticos (core.demo_eld) en vez de Samsara.
 # Si no se fuerza, se activa solo cuando no hay Samsara configurada.

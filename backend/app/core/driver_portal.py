@@ -12,8 +12,11 @@ cuándo le toca el PM y la inspección DOT, los problemas ya reportados y las
 órdenes abiertas en el taller, e inspecciona su unidad. No ve costos, ni
 otras unidades, ni datos de otros choferes.
 
-Las rutas ya garantizan rol 'driver' activo y el tenant de su org en el
-contexto (las consultas OrgScoped se acotan solas).
+Las rutas ya garantizan una cuenta de chofer con una membresía activa en
+el taller elegido (rol 'driver', header X-Rigsmith-Shop) y el tenant de ese
+taller en el contexto (las consultas OrgScoped se acotan solas). Un chofer
+con varios talleres ve cada uno por separado: nada se mezcla entre talleres.
+Las órdenes del taller se ven y no se editan (decisión del dueño).
 """
 
 from __future__ import annotations
@@ -24,8 +27,10 @@ from ..db import (
     Defect, SessionLocal, TmsDriver, User, Walkaround, WalkaroundStep,
     WorkOrder,
 )
-from . import maint, manual_units, samsara, unit_layouts, walkarounds
-from .driver_invites import InviteError, driver_status, mask_phone, shop_name
+from . import (
+    driver_invites, maint, manual_units, samsara, unit_layouts, walkarounds,
+)
+from .driver_invites import InviteError, driver_status, shop_name
 
 # Órdenes que el chofer ve como "en el taller" (sin costos ni notas).
 _ACTIVE_WO = ("open", "assigned", "in_progress")
@@ -124,21 +129,34 @@ async def _my_unit(user: User, unit: str) -> tuple[dict, str]:
 
 # ----- Perfil y unidades --------------------------------------------------------
 
-async def profile(user_id: int) -> dict:
-    """GET /api/me: quién soy, de qué taller, si ya me aprobaron y mis
-    unidades (pantalla de inicio de la app)."""
-    user = _driver(user_id)
+async def profile(account_id: int, member: dict | None) -> dict:
+    """GET /api/me: la cuenta, sus talleres y, del taller elegido, si ya lo
+    aprobaron y sus unidades (pantalla de inicio de la app). Sin taller
+    elegido (varios y ningún header) `shop` es None y la app elige.
+    Devuelve además un token renovado (sesión deslizante)."""
+    out: dict = {
+        "account": driver_invites.account_info(account_id),
+        "shops": driver_invites.shops_for(account_id),
+        "shop": None,
+        "token": driver_invites.refresh_token(account_id),
+    }
+    if member is None:
+        return out
+    user = _driver(member["id"])
     status = driver_status(user)
-    units, company = (await _my_units(user)) if status == "active" else ([], "")
-    return {
-        "user": {"id": user.id, "name": user.name,
-                 "roster_name": user.driver_key,
-                 "phone": mask_phone(user.phone)},
-        "shop": shop_name(user.org_id),
+    available = driver_invites.app_included(user.org_id)
+    units, company = ((await _my_units(user))
+                      if status == "active" and available else ([], ""))
+    out["shop"] = {
+        "id": user.org_id,
+        "name": shop_name(user.org_id),
         "status": status,
+        "available": available,
+        "roster_name": user.driver_key,
         "company": company,
         "units": units,
     }
+    return out
 
 
 def _board_row(board: dict, unit: str) -> dict | None:

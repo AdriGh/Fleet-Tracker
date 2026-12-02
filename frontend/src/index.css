@@ -6829,38 +6829,51 @@ table.defects-table td {
 
 /* ----- Settings → Driver app (v2.23): invitaciones y código del taller ----- */
 .drv-head-badge { margin-left: auto; }
-.drv-warn {
+/* Sin Twilio no es un error: los códigos se comparten a mano. */
+.drv-note {
   margin: 0 0 16px;
   padding: 10px 12px;
   border-radius: 8px;
   font-size: 13px;
   line-height: 1.45;
   color: var(--text);
-  background: rgba(217, 119, 6, 0.1);
-  border: 1px solid rgba(217, 119, 6, 0.35);
-}
-.drv-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: -6px 0 4px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  min-width: 0;
-}
-.drv-link code {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 2px 6px;
 }
+/* El código recién generado, listo para mandar. */
+.drv-share {
+  margin: 4px 0 6px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.drv-share-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.drv-share-who {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.drv-share-msg {
+  margin: 4px 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.drv-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.drv-share-actions a.btn { text-decoration: none; }
+.drv-share .settings-help { margin: 0; }
 .drv-code-row {
   display: flex;
   gap: 18px;

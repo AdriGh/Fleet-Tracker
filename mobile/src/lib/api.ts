@@ -6,17 +6,22 @@
 // El token lo guarda session.tsx en el llavero del teléfono.
 //
 // v2.23: dos tipos de cuenta. El personal del taller usa la API de siempre
-// (flota, PM, walkarounds); el CHOFER invitado por su taller solo puede usar
-// /api/me/* (sus unidades y sus walkarounds) — el backend le corta el resto.
+// (flota, PM, walkarounds) y además invita choferes desde el teléfono. El
+// CHOFER tiene su propia cuenta, puede estar en varios talleres y solo usa
+// /api/me/* (el backend le corta el resto); cada request lleva el taller
+// elegido en el header X-Rigsmith-Shop.
 import { Platform } from 'react-native'
 
 import type { TireRating, TireState, UnitLayout } from './geometry'
 
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  /** Motivo para reaccionar (account_exists, name_required, sms_off…). */
+  code: string
+  constructor(message: string, status: number, code = '') {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -142,12 +147,31 @@ export interface DriverUnit {
   title: string           // "2021 Freightliner Cascadia" (vacío si no se sabe)
 }
 
-export interface DriverProfile {
-  user: { id: number; name: string; roster_name: string; phone: string }
-  shop: string
+/** Un taller de la cuenta del chofer. */
+export interface DriverShop {
+  id: number
+  name: string
   status: 'active' | 'pending_approval'
-  company: string
-  units: DriverUnit[]
+  roster_name: string
+  /** false = el plan del taller no trae la app (Basic). */
+  available: boolean
+}
+
+export interface DriverAccount {
+  id: number
+  name: string
+  phone: string           // enmascarado: •••-0142
+  phone_verified: boolean
+}
+
+export interface DriverMe {
+  account: DriverAccount
+  shops: DriverShop[]
+  /** El taller elegido (header X-Rigsmith-Shop) con sus unidades; null si
+   * tiene varios y no eligió, o ninguno. */
+  shop: (DriverShop & { company: string; units: DriverUnit[] }) | null
+  /** Token renovado (sesión deslizante). */
+  token: string | null
 }
 
 /** Fila del tablero de PM o DOT para una unidad. */
@@ -179,33 +203,79 @@ export interface DriverUnitView extends DriverUnit {
   }[]
 }
 
-export interface JoinRequest {
-  phone: string
-  code?: string           // código del taller (pide `name`)
-  t?: string              // token del link del SMS
-  name?: string
-}
-
 export interface DriverSession {
   token: string
-  user: SessionUser
-  status: 'active' | 'pending_approval'
-  shop: string
+  account: DriverAccount
+  shops: DriverShop[]
+  shop_id: number | null
+  /** Sin SMS, entrar con la invitación de un taller en un teléfono nuevo
+   * deja afuera los demás talleres (se vuelven a sumar con su código). */
+  dropped?: string[]
+}
+
+/** Entrar con un código: la sesión, o (con SMS) que llegó un código de 6
+ * dígitos para verificar el número. */
+export type JoinResult = DriverSession | { otp: true; phone: string; shop: string }
+
+export function isSession(r: JoinResult): r is DriverSession {
+  return 'token' in r
+}
+
+/** El "usuario" de la sesión de un chofer (la app distingue por el rol). */
+export function driverUser(account: DriverAccount): SessionUser {
+  return { id: account.id, username: '', name: account.name || 'Driver',
+    role: 'driver' }
+}
+
+// ----- Personal: invitar choferes desde el teléfono (v2.23) -------------
+
+export interface DriverInviteRow {
+  id: number
+  kind: 'invite' | 'request'
+  status: string
+  roster_name: string
+  name: string
+  phone: string
+  created_at: string
+  expires_at: string | null
+  expired: boolean
+  phone_verified?: boolean
+}
+
+export interface DriverAppOverview {
+  join: { code: string; enabled: boolean; link: string; message: string }
+  invites: DriverInviteRow[]
+  requests: DriverInviteRow[]
+  drivers: { id: number; name: string; roster_name: string; phone: string;
+    phone_verified: boolean; since: string }[]
+  sms: { mode: 'live' | 'test' | 'off'; on: boolean }
+  invite_days: number
+  pii_masked: boolean
+}
+
+export interface InviteOut {
+  code: string
+  message: string
+  link: string
+  replaces: boolean
 }
 
 // ----- Cliente ------------------------------------------------------------
 
-async function readError(res: Response): Promise<string> {
+async function readError(res: Response): Promise<{ msg: string; code: string }> {
   try {
     const data = await res.json()
-    if (typeof data?.detail === 'string') return data.detail
+    const code = typeof data?.code === 'string' ? data.code : ''
+    if (typeof data?.detail === 'string') return { msg: data.detail, code }
     if (Array.isArray(data?.detail)) {
-      return data.detail.map((d: { msg?: string }) => d.msg).join('; ')
+      return {
+        msg: data.detail.map((d: { msg?: string }) => d.msg).join('; '), code,
+      }
     }
   } catch {
     /* respuesta no-JSON */
   }
-  return `Error ${res.status}`
+  return { msg: `Error ${res.status}`, code: '' }
 }
 
 export function normalizeBaseUrl(url: string): string {
@@ -215,21 +285,29 @@ export function normalizeBaseUrl(url: string): string {
 export interface ApiOptions {
   /** Cuenta de chofer: el walkaround va por /api/me/*. */
   driver?: boolean
-  /** Sesión guardada que el server ya no acepta (p. ej. el taller
-   * desconectó al chofer): session.tsx cierra la sesión. */
+  /** Taller elegido por el chofer (header X-Rigsmith-Shop). */
+  shopId?: number | null
+  /** Sesión guardada que el server ya no acepta (otro teléfono entró con
+   * la cuenta, o venció): session.tsx cierra la sesión. */
   onUnauthorized?: () => void
 }
 
-export function createApi(baseUrl: string, token?: string | null,
+/** `token` puede ser una función: la sesión renueva el token sin rehacer
+ * el cliente (las pantallas no vuelven a pedir todo). */
+export function createApi(baseUrl: string,
+  token?: string | null | (() => string | null | undefined),
   opts: ApiOptions = {}) {
   const base = normalizeBaseUrl(baseUrl)
   const walk = opts.driver ? '/api/me' : '/api'
+  const tokenNow = () => (typeof token === 'function' ? token() : token)
 
   async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers: Record<string, string> = {
       ...(init.headers as Record<string, string> | undefined),
     }
-    if (token) headers.Authorization = `Bearer ${token}`
+    const tok = tokenNow()
+    if (tok) headers.Authorization = `Bearer ${tok}`
+    if (opts.driver && opts.shopId) headers['X-Rigsmith-Shop'] = String(opts.shopId)
     let res: Response
     try {
       res = await fetch(`${base}${path}`, { ...init, headers })
@@ -238,8 +316,9 @@ export function createApi(baseUrl: string, token?: string | null,
         `Can't reach the server at ${base}. Check the address and your connection.`, 0)
     }
     if (!res.ok) {
-      if (res.status === 401 && token) opts.onUnauthorized?.()
-      throw new ApiError(await readError(res), res.status)
+      if (res.status === 401 && tok) opts.onUnauthorized?.()
+      const err = await readError(res)
+      throw new ApiError(err.msg, res.status, err.code)
     }
     return res.json() as Promise<T>
   }
@@ -287,17 +366,44 @@ export function createApi(baseUrl: string, token?: string | null,
     submitWalkaround: (runId: number, results: StepResult[]) =>
       req<WalkaroundRun>(`${walk}/walkarounds/${runId}/submit`,
         json({ results })),
-    // Choferes (docs/APP-MOVIL.md §3, A + B): pedir el código SMS (con el
-    // link de la invitación, con el código del taller o solo el número) y
-    // canjearlo por la sesión.
-    requestCode: (body: JoinRequest) =>
-      req<{ sent: boolean; phone: string; shop: string | null }>(
-        '/api/driver/join', json(body)),
+
+    // ----- Chofer: entrar (docs/APP-MOVIL.md §3) ------------------------
+    /** Si el server tiene SMS (verificar el número, entrar por texto). */
+    driverConfig: () =>
+      req<{ sms: boolean; invite_days: number }>('/api/driver/config'),
+    /** Con el código del taller o de la invitación. Sin SMS da la sesión;
+     * con SMS, manda el código de 6 dígitos (después, verifyPhone). */
+    joinWithCode: (code: string, phone: string, name = '') =>
+      req<JoinResult>('/api/driver/join', json({ code, phone, name })),
+    /** Entrar solo con el número (necesita SMS). */
+    requestSignIn: (phone: string) =>
+      req<{ sent: boolean; phone: string }>('/api/driver/login', json({ phone })),
     verifyPhone: (phone: string, otp: string) =>
       req<DriverSession>('/api/driver/verify', json({ phone, code: otp })),
-    me: () => req<DriverProfile>('/api/me'),
+
+    // ----- Chofer: con sesión -------------------------------------------
+    me: () => req<DriverMe>('/api/me'),
     myUnit: (unit: string) =>
       req<DriverUnitView>(`/api/me/units/${encodeURIComponent(unit)}`),
+    addShop: (code: string, name = '') =>
+      req<{ shop_id: number; shops: DriverShop[] }>(
+        '/api/me/shops', json({ code, name })),
+    leaveShop: (orgId: number) =>
+      req<{ shops: DriverShop[] }>(`/api/me/shops/${orgId}/leave`, json({})),
+
+    // ----- Personal: invitar choferes (Settings → Driver app en la web) -
+    driverApp: () => req<DriverAppOverview>('/api/driver-app'),
+    rosterNames: async () =>
+      ((await req<{ drivers?: { name: string }[] }>('/api/tms/drivers'))
+        .drivers ?? []).map((d) => d.name),
+    inviteDriver: (rosterName: string) =>
+      req<InviteOut>('/api/driver-app/invites',
+        json({ roster_name: rosterName, phone: '' })),
+    approveRequest: (id: number, rosterName: string) =>
+      req<unknown>(`/api/driver-app/invites/${id}/approve`,
+        json({ roster_name: rosterName })),
+    declineInvite: (id: number) =>
+      req<unknown>(`/api/driver-app/invites/${id}/decline`, json({})),
   }
 }
 

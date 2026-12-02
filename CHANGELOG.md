@@ -9,53 +9,65 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [2.23.0] - 2026-12-01
 
-Los choferes entran a la app móvil por invitación del taller (propuestas
-A + B de `docs/APP-MOVIL.md`). El taller paga; el chofer solo necesita su
-teléfono: sin contraseña, verificado con un código por SMS.
+Los choferes entran a la app móvil con un código que les manda su taller
+(propuestas A + B de `docs/APP-MOVIL.md`), con las decisiones del dueño: el
+taller genera los códigos y los comparte (Twilio es opcional), una cuenta
+por chofer con varios talleres y la app de chofer en Fleet y Premium. El
+taller paga; el chofer solo necesita su teléfono, sin contraseña.
 
 ### Agregado
-- **A — invitación por SMS desde el roster.** *Settings → Driver app*
-  (quien tiene `tms.edit`): se elige un chofer del roster, el teléfono sale
-  del roster y le llega un SMS con un link (7 días). El chofer confirma el
-  número con un código de 6 dígitos y queda conectado a ese chofer del
-  roster. El link también se puede copiar para mandarlo por otro lado.
+- **A — código de invitación para un chofer del roster.** *Settings →
+  Driver app* (quien tiene `tms.edit`) genera un código de un solo uso (7
+  días) con el mensaje listo para mandar: botón de compartir del sistema,
+  WhatsApp, email o copiar; con Twilio, también por SMS. El chofer lo
+  escribe en la app (o abre el link) y ve su unidad enseguida. Sirve también
+  para un teléfono nuevo (*New phone code*).
 - **B — código del taller (o su QR) con aprobación.** Cada taller tiene un
-  código (`BRAZ-7K4QM`) que se puede apagar o cambiar. El chofer lo escribe
-  con su nombre y su teléfono y queda esperando; el taller lo aprueba
+  código (`BRAZ-7K4QM`) que se puede compartir, apagar o cambiar. El chofer
+  lo escribe con su nombre y queda esperando; el taller lo aprueba
   emparejándolo con un chofer del roster, o lo rechaza.
-- **Volver a entrar** (teléfono nuevo, sesión cerrada) con el mismo código
-  por SMS, solo con el número. Una invitación sin abrir también se canjea
-  así (si el chofer instaló la app desde la tienda sin pasar por el link).
-- **Rol `driver`** con su propia API (`/api/me/*`): sus unidades (camión y
-  tráiler del roster), diagrama con la última calificación de cada llanta,
-  próximo PM, inspección DOT, órdenes abiertas en el taller (sin costos) y
-  problemas ya reportados; walkaround solo sobre sus unidades y solo de sus
-  corridas (`walkaround.user_id`).
-- En *Settings → Driver app*: pedidos por aprobar, invitaciones enviadas
-  (reenviar o cancelar) y choferes conectados (desconectar).
-- **App móvil:** *Driver sign-in* real (link, código del taller o número),
-  pantalla de espera de aprobación, *My unit* del chofer con sus unidades,
-  PM, DOT, taller y problemas reportados, inspección de sus unidades y
-  cuenta del chofer. Si el taller lo desconecta, la app cierra la sesión
-  sola y lo avisa.
-- Migración Alembic `e1f2a3b4c5d6` (`user.phone`, `user.driver_key`,
-  tabla `driver_invite`, `walkaround.user_id`) y paridad en la SQLite de dev.
-- `FLEET_DRIVER_APP_LINK`: base del link del SMS (por defecto el deep link
-  `rigsmith://join`).
-- Test `test_driver_invites.py` (13 casos).
+- **Una cuenta por chofer, varios talleres.** El chofer suma otro taller con
+  su código (*Add a shop*), elige el taller arriba de *My unit* y puede
+  dejar uno. Cada taller ve y desconecta solo a sus choferes.
+- **Con SMS (Twilio):** entrar con un código además confirma el número, y se
+  puede volver a entrar solo con el número.
+- **API del chofer** (`/api/me/*`, taller elegido con `X-Rigsmith-Shop`):
+  sus unidades (camión y tráiler del roster), diagrama con la última
+  calificación de cada llanta, próximo PM, inspección DOT, órdenes abiertas
+  en el taller (solo para ver; sin costos) y problemas ya reportados;
+  walkaround solo sobre sus unidades y solo de sus corridas
+  (`walkaround.user_id`).
+- **App móvil:** entrar con código (o con el número si hay SMS), espera de
+  aprobación, *My unit* con selector de talleres, *Add a shop*, cuenta con
+  sus talleres, e inspección de sus unidades. El personal del taller genera
+  y comparte códigos desde el teléfono (*Account → Invite drivers*) y
+  aprueba pedidos.
+- **Plan:** la app de chofer es la función `driver_app` de Fleet y Premium.
+  En Basic, la tarjeta muestra el aviso del plan y el backend corta con 403.
+- **Retención:** las invitaciones y pedidos cerrados se borran a los 90 días
+  (`FLEET_DRIVER_INVITE_RETENTION_DAYS`; 0 = nunca).
+- Migración Alembic `e1f2a3b4c5d6` (`driver_account`, `user.driver_key` y
+  `user.driver_account_id`, `driver_invite`, `driver_otp`,
+  `walkaround.user_id`) y paridad en la SQLite de dev.
+- `FLEET_DRIVER_APP_LINK`: base del link que abre la app con el código (por
+  defecto el deep link `rigsmith://join`).
+- Test `test_driver_invites.py` (17 casos).
 
 ### Seguridad
-- El rol `driver` solo puede usar `/api/me/*`: el resto de la API le
-  responde 403 (`driver_only`), lectura incluida.
-- Token del link y código SMS guardados como HMAC; el link solo sirve con el
-  teléfono al que se mandó. Código de 6 dígitos, 10 minutos y 5 intentos;
-  pedir y probar códigos tiene límite por teléfono y por IP
-  (`SEC3_DRIVER_*`). Entrar solo con el número no revela si es chofer de
-  algún taller.
-- Un teléfono por chofer del roster; desconectar, rechazar o cambiar de
-  teléfono invalida la sesión vieja en el acto. Teléfonos enmascarados en la
-  tarjeta para quien no tiene `pii.view`.
-- Los choferes no aparecen en *Settings → Users* ni se les puede poner
+- La sesión del chofer es de su cuenta y solo sirve en `/api/me/*`: el resto
+  de la API le responde 403 (`driver_only`), lectura incluida. Las filas de
+  membresía no inician sesión.
+- Códigos de invitación y SMS guardados como HMAC. Un código de un taller
+  da acceso a los datos de ese taller y nada más: sin SMS, el código público
+  del taller no abre una cuenta que ya está en algún taller, y una
+  invitación la abre solo con ese taller (los demás se vuelven a sumar con
+  su código).
+- Un teléfono a la vez: cada inicio de sesión nuevo cierra los demás.
+  Código SMS de 6 dígitos, 10 minutos y 5 intentos; límites por teléfono, IP
+  y cuenta (`SEC3_DRIVER_*`); los SMS solo van a números de EE. UU. y Canadá.
+  Entrar solo con el número no revela si es chofer de algún taller.
+- Teléfonos enmascarados en la tarjeta para quien no tiene `pii.view`. Los
+  choferes no aparecen en *Settings → Users* ni se les puede poner
   contraseña o cambiar el rol desde ahí.
 
 ## [2.22.0] - 2026-12-01

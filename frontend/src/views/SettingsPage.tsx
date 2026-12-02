@@ -544,6 +544,8 @@ const PLAN_ROWS: { feature: PlanFeature; label: string; desc: string }[] = [
   { feature: 'ai_scan', label: 'AI scanning', desc: '' },
   { feature: 'live_map', label: 'Live Map',
     desc: 'Live positions and map services' },
+  { feature: 'driver_app', label: 'Driver app',
+    desc: 'Drivers report problems and see their PM on their phone' },
 ]
 
 function aiScanText(p: PlanStatus): string {

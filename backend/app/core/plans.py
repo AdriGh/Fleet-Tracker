@@ -19,7 +19,8 @@ Matriz (fuente: `website/src/pricing/Plans.tsx`):
             sync con el ELD, reportes, usuarios ilimitados). SIN cadena de
             frío, escaneo con IA, mapa en vivo ni avisos a choferes.
   fleet   : todo Basic + cold_chain + ai_scan (uso razonable) + live_map +
-            driver_notices.
+            driver_notices + driver_app (la app móvil de choferes, v2.23:
+            decisión del dueño, 2026-12-01).
   premium : todo Fleet + escaneo con IA sin tope. El resto de Premium
             (migración asistida, onboarding, soporte prioritario, llaves de IA
             propias) son servicios, no funciones que limitar.
@@ -56,6 +57,7 @@ FEATURES: tuple[str, ...] = (
     "ai_scan",          # escaneo de invoices/estimates con IA (docscan)
     "live_map",         # Live Map: posiciones en vivo + POIs del mapa
     "driver_notices",   # avisos a choferes (email/SMS, /api/notify/*)
+    "driver_app",       # app móvil de choferes (/api/driver-app*, /api/me*)
 )
 
 # Nombres para la UI y los mensajes de error (se muestran tal cual: copy).
@@ -64,6 +66,7 @@ FEATURE_LABELS: dict[str, str] = {
     "ai_scan": "AI invoice scanning",
     "live_map": "Live Map",
     "driver_notices": "Driver notices",
+    "driver_app": "Driver app",
 }
 
 PLAN_FEATURES: dict[str, frozenset[str]] = {
@@ -81,6 +84,10 @@ _FEATURE_PATHS: tuple[tuple[str, str], ...] = (
     ("/api/pois", "live_map"),
     ("/api/notify", "driver_notices"),
     ("/api/workorders/scan", "ai_scan"),
+    # El taller gestiona choferes acá. Las rutas del chofer (/api/me*) y las
+    # públicas para entrar (/api/driver/*) chequean el plan del TALLER del
+    # chofer en main.py y en core/driver_invites.py.
+    ("/api/driver-app", "driver_app"),
 )
 
 # Contador de escaneos con IA del mes, por org (fila de org_setting).

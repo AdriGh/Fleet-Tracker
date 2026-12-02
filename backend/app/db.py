@@ -277,13 +277,68 @@ class User(Base):
     # contraseña la incrementa → invalida los tokens emitidos antes (revocación).
     token_version: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime)
-    # v2.23 — choferes de la app móvil (rol 'driver', por invitación): el
-    # teléfono verificado por SMS (E.164) y el chofer del roster (tms_driver)
-    # al que representa, del que salen sus unidades. Vacíos para el personal.
-    phone: Mapped[str] = mapped_column(String(20), default="",
-                                       server_default="")
+    # v2.23 — choferes de la app móvil. Una fila con rol 'driver' es la
+    # MEMBRESÍA de una cuenta de chofer (DriverAccount) en un taller: no
+    # inicia sesión por sí misma (auth.verify_token la rechaza). driver_key =
+    # el chofer del roster (tms_driver) al que representa, del que salen sus
+    # unidades; vacío mientras espera aprobación. Ambos vacíos para el personal.
     driver_key: Mapped[str] = mapped_column(String(128), default="",
                                             server_default="")
+    driver_account_id: Mapped[int | None] = mapped_column(
+        Integer, nullable=True)
+
+    # Una membresía por (cuenta, taller). El personal tiene NULL (los NULL
+    # no chocan entre sí en un índice único, ni en SQLite ni en Postgres).
+    __table_args__ = (
+        Index("ux_user_driver_account_org", "driver_account_id", "org_id",
+              unique=True),
+    )
+
+
+class DriverAccount(Base):
+    """Cuenta de chofer de la app móvil (v2.23, docs/APP-MOVIL.md §3).
+
+    La PERSONA: una por teléfono, aunque maneje para varios talleres que
+    usan Rigsmith (decisión del dueño). Cada taller es una membresía (fila
+    User con rol 'driver' y driver_account_id). No es OrgScoped: la cuenta
+    no pertenece a ningún taller. Su sesión (auth.issue_driver_token) solo
+    sirve en /api/me/*; token_version sube con cada inicio de sesión nuevo
+    (un teléfono a la vez)."""
+    __tablename__ = "driver_account"
+    # Los id no se reciclan: una membresía vieja nunca apunta a otra persona.
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    phone: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    # Cuándo se verificó el número con un código por SMS (None = entró solo
+    # con un código del taller, sin SMS configurado).
+    phone_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True)
+    token_version: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime | None] = mapped_column(
+        DateTime, nullable=True)
+
+
+class DriverOtp(Base):
+    """Código SMS de 6 dígitos pendiente (v2.23): verifica el teléfono antes
+    de entrar ('join': con un código del taller; 'login': solo con el
+    número). Solo existe con SMS configurado. Transitorio: se borra al
+    usarlo, y los vencidos los borra la purga. El código vive como HMAC."""
+    __tablename__ = "driver_otp"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    phone: Mapped[str] = mapped_column(String(20), index=True)
+    purpose: Mapped[str] = mapped_column(String(8))      # join | login
+    invite_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    org_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+    otp_hash: Mapped[str] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class TmsDriver(OrgScoped, Base):
@@ -803,33 +858,33 @@ class WalkaroundTire(OrgScoped, Base):
 
 
 class DriverInvite(OrgScoped, Base):
-    """Invitación de un chofer a la app móvil (v2.23, docs/APP-MOVIL.md §3).
+    """Invitación o pedido de un chofer a un taller (v2.23,
+    docs/APP-MOVIL.md §3).
 
     `kind`:
-      - 'link'  (propuesta A): el taller invita a un chofer del roster; el
-        link del SMS lleva un token de un solo uso (acá solo su HMAC).
-      - 'code'  (propuesta B): el chofer pidió unirse con el código del
-        taller; tras verificar el teléfono queda esperando aprobación.
-      - 'login': un chofer que ya tiene cuenta vuelve a entrar (teléfono
-        nuevo, sesión cerrada) con un código por SMS.
-    `status`: pending → (verified, solo 'code') → accepted | revoked |
-    rejected. El código SMS de 6 dígitos vive acá como HMAC, con
-    vencimiento e intentos. org-scoped (las rutas públicas fijan org_id a
-    mano: no hay tenant en el contexto)."""
+      - 'invite' (propuesta A): el taller invita a un chofer del roster con
+        un código de un solo uso (8 caracteres, 7 días) que comparte con el
+        botón de compartir o manda por SMS. Acá solo vive su HMAC
+        (token_hash). También es el "código para entrar" de un chofer ya
+        conectado que cambió de teléfono.
+      - 'request' (propuesta B): el chofer pidió unirse con el código del
+        taller y espera que lo aprueben; user_id = su membresía pendiente.
+    `status`: invite pending → accepted | revoked; request waiting →
+    accepted | rejected | revoked. Las cerradas se borran a los N días
+    (driver_invites.purge). org-scoped: las rutas públicas fijan org_id a
+    mano (no hay tenant en el contexto)."""
     __tablename__ = "driver_invite"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(8))
     status: Mapped[str] = mapped_column(String(12), index=True)
     roster_name: Mapped[str] = mapped_column(String(128), default="")
-    phone: Mapped[str] = mapped_column(String(20), index=True)
+    # Invitación: el teléfono al que el taller la mandó (opcional, si la
+    # compartió). Pedido: el de la cuenta que lo hizo.
+    phone: Mapped[str] = mapped_column(String(20), default="")
     name: Mapped[str] = mapped_column(String(120), default="")
     token_hash: Mapped[str] = mapped_column(String(64), default="",
                                             index=True)
-    otp_hash: Mapped[str] = mapped_column(String(64), default="")
-    otp_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime, nullable=True)
-    otp_attempts: Mapped[int] = mapped_column(Integer, default=0)
     created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
     expires_at: Mapped[datetime | None] = mapped_column(
@@ -1114,16 +1169,32 @@ def _migrate() -> None:
                 "ALTER TABLE organization ADD COLUMN plan VARCHAR(16) "
                 "NOT NULL DEFAULT 'fleet'")
         # v2.23: choferes de la app móvil (paridad con la migración Alembic
-        # e1f2a3b4c5d6). La tabla driver_invite la crea create_all.
+        # e1f2a3b4c5d6). driver_account, driver_otp y driver_invite las
+        # crea create_all.
         user_cols = {r[1] for r in conn.exec_driver_sql(
             'PRAGMA table_info("user")').fetchall()}
         for col, ddl in {
-            "phone": "VARCHAR(20) NOT NULL DEFAULT ''",
             "driver_key": "VARCHAR(128) NOT NULL DEFAULT ''",
+            "driver_account_id": "INTEGER",
         }.items():
             if col not in user_cols:
                 conn.exec_driver_sql(
                     f'ALTER TABLE "user" ADD COLUMN {col} {ddl}')
+        conn.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_user_driver_account_org "
+            'ON "user" (driver_account_id, org_id)')
+        # Una SQLite de desarrollo que probó el primer borrador de la app de
+        # choferes (sin cuentas: códigos SMS en driver_invite) se pone al
+        # día: esa tabla solo tenía invitaciones de prueba y sus choferes no
+        # tienen cuenta, así que no pueden volver a entrar.
+        inv_cols = {r[1] for r in conn.exec_driver_sql(
+            "PRAGMA table_info(driver_invite)").fetchall()}
+        if "otp_hash" in inv_cols:
+            conn.exec_driver_sql("DROP TABLE driver_invite")
+            DriverInvite.__table__.create(conn)
+            conn.exec_driver_sql(
+                "UPDATE \"user\" SET active = 0 WHERE role = 'driver' "
+                "AND driver_account_id IS NULL")
         walk_cols = {r[1] for r in conn.exec_driver_sql(
             "PRAGMA table_info(walkaround)").fetchall()}
         if walk_cols and "user_id" not in walk_cols:

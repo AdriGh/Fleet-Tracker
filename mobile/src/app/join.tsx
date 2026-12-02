@@ -1,25 +1,25 @@
-// Chofer: conectarse con su taller (docs/APP-MOVIL.md §3, A + B). Su cuenta
-// es su teléfono, verificado con un código por SMS. Tres caminos, una sola
-// pantalla:
-//  - con el LINK de la invitación (`rigsmith://join?t=…`): solo el número al
-//    que llegó el SMS; entra directo, lo invitó el taller;
-//  - con el CÓDIGO DEL TALLER (`rigsmith://join?code=…`, el QR del taller o
-//    escrito a mano) + su nombre: queda esperando que el taller lo apruebe;
-//  - solo el NÚMERO: una invitación que llegó por SMS pero se abrió la app
-//    desde la tienda, o volver a entrar (teléfono nuevo, sesión cerrada).
-import { router, useLocalSearchParams } from 'expo-router'
-import { useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+// Chofer: entrar a la app (docs/APP-MOVIL.md §3). Su cuenta es su número;
+// la abre con un CÓDIGO que le manda su taller:
+//  - código de invitación (`rigsmith://join?invite=…`, o escrito a mano):
+//    entra directo, lo invitó el taller (sirve también en un teléfono nuevo);
+//  - código del taller (`rigsmith://join?code=…`, el QR del taller): pide
+//    además su nombre y queda esperando que el taller lo apruebe.
+// Con SMS en el server, el número se confirma con un código de 6 dígitos, y
+// también se puede entrar solo con el número.
+import { Redirect, router, useLocalSearchParams } from 'expo-router'
+import { useEffect, useState } from 'react'
+import { View } from 'react-native'
 
 import {
   Body, Button, Card, ErrorText, Eyebrow, Field, Screen, Title,
 } from '@/components/ui'
-import { ApiError, createApi } from '@/lib/api'
+import {
+  ApiError, createApi, driverUser, isSession, type DriverSession,
+} from '@/lib/api'
 import { DEFAULT_API_URL, useSession } from '@/lib/session'
-import { colors } from '@/lib/theme'
 
-// Un server anterior a v2.23 no conoce estas rutas como públicas (401) o
-// no las tiene (405).
+// Un server anterior no conoce estas rutas como públicas (401) o no las
+// tiene (404/405).
 const OLD_SERVER = "This server doesn't support driver sign-in yet. "
   + 'Ask your shop to update Rigsmith.'
 
@@ -36,41 +36,93 @@ function pretty(e164: string): string {
   return m ? `(${m[1]}) ${m[2]}-${m[3]}` : e164
 }
 
+type Step = 'code' | 'number' | 'verify'
+
 export default function Join() {
-  const params = useLocalSearchParams<{ code?: string; t?: string }>()
-  const { signIn } = useSession()
-  const token = String(params.t ?? '')
+  const params = useLocalSearchParams<{ code?: string; invite?: string }>()
+  const { ready, session, isDriver, signIn, notice } = useSession()
   const [server, setServer] = useState(DEFAULT_API_URL)
-  const [withCode, setWithCode] = useState(!token && !!params.code)
-  const [code, setCode] = useState(String(params.code ?? ''))
-  const [name, setName] = useState('')
+  const [sms, setSms] = useState(false)
+  const [step, setStep] = useState<Step>('code')
+  const [code, setCode] = useState(String(params.invite ?? params.code ?? ''))
   const [phone, setPhone] = useState('')
+  const [name, setName] = useState('')
+  const [askName, setAskName] = useState(false)
   const [otp, setOtp] = useState('')
-  const [shop, setShop] = useState<string | null>(null)
-  const [step, setStep] = useState<'details' | 'verify'>('details')
+  const [sentTo, setSentTo] = useState('')   // a qué taller (o vacío)
+  const [viaCode, setViaCode] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [joining, setJoining] = useState(false)
   const [error, setError] = useState('')
 
+  // ¿El server tiene SMS? Define si se puede entrar solo con el número.
+  useEffect(() => {
+    let alive = true
+    createApi(server).driverConfig()
+      .then((c) => { if (alive) setSms(c.sms) })
+      .catch(() => { if (alive) setSms(false) })
+    return () => { alive = false }
+  }, [server])
+
   const e164 = toE164(phone)
-  const usingCode = !token && withCode
-  const ready = e164.length >= 11
-    && (!usingCode || (code.trim().length >= 4 && name.trim().length >= 2))
+  const phoneOk = e164.length >= 11
 
-  const fail = (e: unknown) => setError(
-    e instanceof ApiError && [401, 405].includes(e.status) ? OLD_SERVER
-      : e instanceof Error ? e.message : 'Something went wrong')
+  function fail(e: unknown) {
+    if (e instanceof ApiError) {
+      if ([401, 404, 405].includes(e.status) && !e.code) {
+        setError(OLD_SERVER)
+        return
+      }
+      if (e.code === 'name_required') {
+        setAskName(true)
+        setError('')
+        return
+      }
+      setError(e.message)
+      return
+    }
+    setError(e instanceof Error ? e.message : 'Something went wrong')
+  }
 
-  async function requestCode() {
+  async function finish(s: DriverSession) {
+    setJoining(true)
+    const dropped = s.dropped ?? []
+    await signIn(server, s.token, driverUser(s.account), s.shop_id,
+      dropped.length
+        ? `To see ${dropped.join(' and ')} on this phone again, ask them `
+          + 'for a code and tap Add a shop.'
+        : '')
+    router.replace('/')
+  }
+
+  async function submitCode() {
     setBusy(true)
     setError('')
     try {
-      const r = await createApi(server).requestCode({
-        phone: e164,
-        t: token || undefined,
-        code: usingCode ? code.trim() : undefined,
-        name: usingCode ? name.trim() : undefined,
-      })
-      setShop(r.shop)
+      const r = await createApi(server).joinWithCode(code.trim(), e164,
+        name.trim())
+      if (isSession(r)) {
+        await finish(r)
+      } else {
+        setSentTo(r.shop)
+        setViaCode(true)
+        setOtp('')
+        setStep('verify')
+      }
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitNumber() {
+    setBusy(true)
+    setError('')
+    try {
+      await createApi(server).requestSignIn(e164)
+      setSentTo('')
+      setViaCode(false)
       setOtp('')
       setStep('verify')
     } catch (e) {
@@ -84,9 +136,7 @@ export default function Join() {
     setBusy(true)
     setError('')
     try {
-      const r = await createApi(server).verifyPhone(e164, otp.trim())
-      await signIn(server, r.token, r.user, r.shop)
-      router.replace('/')
+      await finish(await createApi(server).verifyPhone(e164, otp.trim()))
     } catch (e) {
       fail(e)
     } finally {
@@ -94,78 +144,85 @@ export default function Join() {
     }
   }
 
+  const fromLink = !!(params.invite || params.code)
+
+  // Un chofer que ya entró y abre el link de OTRO taller: lo suma a su
+  // cuenta (sin volver a entrar). `joining`: no confundir con la sesión que
+  // esta misma pantalla acaba de abrir.
+  if (ready && session && isDriver && !joining) {
+    const link = String(params.invite ?? params.code ?? '')
+    return link
+      ? <Redirect href={{ pathname: '/add-shop', params: { code: link } }} />
+      : <Redirect href="/" />
+  }
+
   return (
     <Screen>
       <View style={{ gap: 6, marginTop: 24 }}>
         <Eyebrow>Drivers</Eyebrow>
-        <Title>{token ? 'You’re invited' : 'Join your shop'}</Title>
+        <Title>{step === 'number' ? 'Sign in with your number'
+          : fromLink ? 'You’re invited' : 'Join your shop'}</Title>
         <Body muted>
-          {token
-            ? 'Your shop invited you to Rigsmith. Confirm the mobile number '
-              + 'they texted and you’re in.'
-            : 'Report problems with your truck and see when your next PM is '
-              + 'due. Your shop pays for it — you just need your phone.'}
+          Report problems with your truck and see when your next PM is due.
+          Your shop pays for it — you just need your phone.
         </Body>
       </View>
+      {notice ? <ErrorText>{notice}</ErrorText> : null}
 
-      {step === 'details' ? (
+      {step === 'code' && (
         <Card>
-          {!token && (
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {([false, true] as const).map((v) => (
-                <Pressable key={String(v)} onPress={() => setWithCode(v)}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: withCode === v }}
-                  style={{
-                    flex: 1, paddingVertical: 10, borderRadius: 10,
-                    borderWidth: 1.5, alignItems: 'center',
-                    borderColor: withCode === v ? colors.accent : colors.borderStrong,
-                  }}>
-                  <Text style={{ color: colors.text, fontWeight: '700' }}>
-                    {v ? 'I have a shop code' : 'My shop texted me'}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-          {usingCode && (
+          <Field label="Code from your shop" value={code}
+            onChangeText={(v) => { setCode(v); setAskName(false) }}
+            autoCapitalize="characters" autoCorrect={false}
+            placeholder="K7QM-4XPA" />
+          <Field label="Your mobile number" value={phone} onChangeText={setPhone}
+            keyboardType="phone-pad" textContentType="telephoneNumber"
+            placeholder="(312) 555-0142" />
+          {askName && (
             <>
-              <Field label="Shop code" value={code} onChangeText={setCode}
-                autoCapitalize="characters" autoCorrect={false}
-                placeholder="BRAZ-7K4QM" />
+              <Body muted>
+                That’s your shop’s code. Add your name so they know who you
+                are: they approve you before you see your truck.
+              </Body>
               <Field label="Your full name" value={name} onChangeText={setName}
                 textContentType="name" autoCapitalize="words" />
             </>
           )}
-          <Field label="Mobile phone" value={phone} onChangeText={setPhone}
-            keyboardType="phone-pad" textContentType="telephoneNumber"
-            placeholder="(312) 555-0142" />
-          {!token && !usingCode && (
-            <Body muted>
-              Use the number your shop has on file. Already joined? Same
-              thing: we text you a code to sign back in.
-            </Body>
-          )}
-          {usingCode && (
-            <Body muted>
-              Your shop approves you before you see your truck. You’ll get a
-              text when they do.
-            </Body>
-          )}
           <Field label="Server" value={server} onChangeText={setServer}
             autoCapitalize="none" autoCorrect={false} keyboardType="url" />
           {error ? <ErrorText>{error}</ErrorText> : null}
-          <Button title="Text me a code" onPress={requestCode} loading={busy}
-            disabled={!ready} />
+          <Button title="Continue" onPress={submitCode} loading={busy}
+            disabled={code.trim().length < 4 || !phoneOk
+              || (askName && name.trim().length < 2)} />
         </Card>
-      ) : (
+      )}
+
+      {step === 'number' && (
+        <Card>
+          <Field label="Your mobile number" value={phone} onChangeText={setPhone}
+            keyboardType="phone-pad" textContentType="telephoneNumber"
+            placeholder="(312) 555-0142" />
+          <Body muted>
+            We text you a code to sign in. No text? Ask your shop for a new
+            code instead.
+          </Body>
+          <Field label="Server" value={server} onChangeText={setServer}
+            autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+          {error ? <ErrorText>{error}</ErrorText> : null}
+          <Button title="Text me a code" onPress={submitNumber} loading={busy}
+            disabled={!phoneOk} />
+        </Card>
+      )}
+
+      {step === 'verify' && (
         <Card>
           <Body>
-            {shop
-              ? `We texted a 6-digit code to ${pretty(e164)} for ${shop}.`
+            {sentTo
+              ? `We texted a 6-digit code to ${pretty(e164)} to confirm it’s `
+                + `your number (${sentTo}).`
               // Solo el número: el server no dice si existe (sin enumeración).
-              : `If ${pretty(e164)} is on file with a shop, we just texted it `
-                + 'a 6-digit code.'}
+              : `If ${pretty(e164)} has a Rigsmith driver account, we just `
+                + 'texted it a 6-digit code.'}
           </Body>
           <Field label="Code" value={otp}
             onChangeText={(v) => setOtp(v.replace(/\D/g, ''))}
@@ -175,10 +232,19 @@ export default function Join() {
           <Button title="Verify" onPress={verify} loading={busy}
             disabled={otp.trim().length !== 6} />
           <Button variant="ghost" title="Text me a new code"
-            onPress={requestCode} disabled={busy} />
+            onPress={viaCode ? submitCode : submitNumber} disabled={busy} />
           <Button variant="ghost" title="Change number"
-            onPress={() => { setError(''); setStep('details') }} />
+            onPress={() => { setError(''); setStep(viaCode ? 'code' : 'number') }} />
         </Card>
+      )}
+
+      {sms && step === 'code' && (
+        <Button variant="ghost" title="Already joined? Sign in with your number"
+          onPress={() => { setError(''); setStep('number') }} />
+      )}
+      {step === 'number' && (
+        <Button variant="ghost" title="I have a code from my shop"
+          onPress={() => { setError(''); setStep('code') }} />
       )}
       <Button variant="ghost" title="Shop staff? Sign in"
         onPress={() => router.replace('/login')} />

@@ -49,8 +49,9 @@ ROLE_SCOPES: dict[str, set[str]] = {
                "alerts.manage"},
     "mechanic": {"maint.edit", "fleet.edit"},
     "viewer": set(),
-    # v2.23: el chofer de la app móvil no tiene scopes: el middleware lo
-    # limita a /api/me/* (sus unidades, su walkaround) antes de mirar scopes.
+    # v2.23: la membresía de un chofer de la app móvil no tiene scopes ni
+    # inicia sesión: el chofer entra con su cuenta y el middleware lo limita
+    # a /api/me/* (sus unidades, su walkaround) antes de mirar scopes.
     "driver": set(),
 }
 

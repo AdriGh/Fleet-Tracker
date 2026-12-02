@@ -56,8 +56,7 @@ export default function Login() {
       </Card>
       <Card>
         <Body>
-          Driver? No password: sign in with your phone number, the link
-          your shop texted you or the shop code.
+          Driver? No password: join with the code your shop sent you.
         </Body>
         <Button variant="ghost" title="Driver sign-in" onPress={() => router.push('/join')} />
       </Card>

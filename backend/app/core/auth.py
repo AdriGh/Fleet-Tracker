@@ -25,15 +25,21 @@ from datetime import datetime
 
 from sqlalchemy import func, select
 
-from ..db import SessionLocal, User, default_org_id
+from ..db import DriverAccount, SessionLocal, User, default_org_id
 from . import secretstore, tenant
 
 # H4: 'safety' (cumplimiento: DVIR/PM/DOT, avisos, PII) sumado al set.
-# v2.23: 'driver' = chofer de la app móvil. Solo nace por invitación
-# (core/driver_invites.py) y solo usa /api/me/* (lo corta el middleware).
+# v2.23: 'driver' = membresía de un chofer de la app móvil en un taller
+# (core/driver_invites.py). No inicia sesión: el chofer entra con SU cuenta
+# (DriverAccount, token propio) y solo usa /api/me/* (lo corta el middleware).
 ROLES = ("admin", "dispatcher", "safety", "mechanic", "viewer", "driver")
 DRIVER_ROLE = "driver"
 TOKEN_TTL_S = 30 * 24 * 3600          # 30 días
+# Chofer: 180 días, y la app lo renueva cada vez que abre (GET /api/me).
+# Sin SMS, volver a entrar pide un código nuevo al taller: no conviene que
+# venza seguido.
+DRIVER_TOKEN_TTL_S = 180 * 24 * 3600
+_DRIVER_TOKEN_TAG = "drv"
 COOKIE_NAME = "fleet_session"         # SEC-4: cookie HttpOnly de sesión
 _PBKDF2_ITERS = 200_000
 
@@ -117,7 +123,9 @@ def verify_token(token: str) -> dict | None:
         return None
     with SessionLocal() as session:
         u = session.get(User, user_id)
-        if u is None or not u.active:
+        # v2.23: una membresía de chofer nunca es una sesión (el chofer
+        # entra con su cuenta: verify_driver_token).
+        if u is None or not u.active or u.role == DRIVER_ROLE:
             return None
         # SEC-4: revocación — la versión del token debe coincidir con la actual
         # del usuario (cambiar password la incrementa → invalida lo viejo).
@@ -125,6 +133,58 @@ def verify_token(token: str) -> dict | None:
             return None
         return {"id": u.id, "username": u.username, "name": u.name,
                 "role": u.role, "org_id": u.org_id}
+
+
+# ----- Sesión del chofer (v2.23) -------------------------------------------
+# Mismo esquema firmado que el personal, con otra etiqueta en el payload
+# ("drv.<cuenta>.<versión>.<vence>"): verify_token no lo acepta (el id no es
+# un número) y verify_driver_token no acepta el del personal.
+
+def issue_driver_token(account_id: int, token_version: int = 0) -> str:
+    payload = (f"{_DRIVER_TOKEN_TAG}.{account_id}.{token_version}."
+               f"{int(time.time()) + DRIVER_TOKEN_TTL_S}")
+    sig = hmac.new(_secret(), payload.encode("ascii"),
+                   hashlib.sha256).hexdigest()
+    b64 = base64.urlsafe_b64encode(payload.encode("ascii")).decode("ascii")
+    return f"{b64}.{sig}"
+
+
+def verify_driver_token(token: str) -> dict | None:
+    """La cuenta de chofer del token ({id, name, phone}) o None."""
+    try:
+        b64, sig = token.split(".", 1)
+        payload = base64.urlsafe_b64decode(b64.encode("ascii")) \
+            .decode("ascii")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    want = hmac.new(_secret(), payload.encode("ascii"),
+                    hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, want):
+        return None
+    parts = payload.split(".")
+    if len(parts) != 4 or parts[0] != _DRIVER_TOKEN_TAG:
+        return None
+    try:
+        account_id, tok_ver, expiry = (int(x) for x in parts[1:])
+    except ValueError:
+        return None
+    if expiry < time.time():
+        return None
+    with SessionLocal() as session:
+        acc = session.get(DriverAccount, account_id)
+        if acc is None or not acc.active \
+                or (acc.token_version or 0) != tok_ver:
+            return None
+        return {"id": acc.id, "name": acc.name, "phone": acc.phone}
+
+
+def driver_from_request(request) -> dict | None:
+    """Cuenta de chofer de la request: solo Bearer (la app móvil no usa la
+    cookie de la web)."""
+    header = request.headers.get("authorization") or ""
+    if not header.startswith("Bearer "):
+        return None
+    return verify_driver_token(header[7:].strip())
 
 
 def user_from_header(authorization: str | None) -> dict | None:
@@ -196,7 +256,7 @@ def login(username: str, password: str) -> dict | None:
     with SessionLocal() as session:
         u = session.scalar(select(User).where(
             User.username == username))
-        if u is None or not u.active \
+        if u is None or not u.active or u.role == DRIVER_ROLE \
                 or not verify_password(password, u.pw_hash):
             # Coste fijo ante usuario inexistente (timing uniforme).
             if u is None:

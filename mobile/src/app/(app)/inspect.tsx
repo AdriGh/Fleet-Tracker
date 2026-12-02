@@ -46,8 +46,8 @@ export default function Inspect() {
   const me = useAsync(isDriver ? () => api.me() : null, [api, isDriver])
   const info = useMemo((): UnitInfo | undefined => {
     if (isDriver) {
-      const u = me.data?.units.find((x) => x.unit === unit)
-      return u && { company: me.data?.company ?? '', label: u.title,
+      const u = me.data?.shop?.units.find((x) => x.unit === unit)
+      return u && { company: me.data?.shop?.company ?? '', label: u.title,
         hints: { kind: u.kind, unit_type: u.unit_type, subtype: u.subtype } }
     }
     const f = (fleet.data ?? []).find((x) => x.unit === unit)
