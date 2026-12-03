@@ -12,13 +12,17 @@ Lo que NO hay que perder:
     incluido, con un cuerpo que el frontend reconoce (code=plan_required);
   - lo que Basic SÍ trae (órdenes, partes, DVIR, reportes) sigue intacto;
   - el rol se sigue chequeando aparte del plan;
-  - el tope mensual de escaneos de Fleet: solo cuenta el escaneo exitoso,
-    corta con 429 al llegar y arranca de cero con el mes nuevo;
+  - el tope mensual de escaneos de Fleet: solo cuenta el escaneo exitoso
+    y resuelto con IA (el que cae al parser de texto no gasta cupo), corta
+    con 429 al llegar y arranca de cero con el mes nuevo;
   - el loop de alertas no abre work orders desde reefers en Basic;
   - las orgs existentes quedan en Fleet (nadie pierde nada al desplegar),
-    también en una SQLite de dev vieja y por la migración Alembic.
+    también en una SQLite de dev vieja y por la migración Alembic;
+  - scripts/set_plan.py dice sobre qué base trabajó (sin la contraseña) y
+    avisa si era una SQLite que no existía.
 """
 import asyncio
+import importlib.util
 import json
 import os
 import sqlite3
@@ -92,6 +96,18 @@ async def _scan_ok(raw, content_type):
 
 async def _scan_fails(raw, content_type):
     raise ValueError("Could not read the document")
+
+
+async def _scan_with_ai(raw, content_type):
+    return {"extract": {"complaints": [], "lines": []}, "model": "stub",
+            "tokens": {"input": 0, "output": 0}, "ai": True}
+
+
+async def _scan_no_ai(raw, content_type):
+    """Lo que devuelve docscan cuando el proveedor de IA falla y el PDF trae
+    capa de texto: lo resuelve el parser heurístico."""
+    return {"extract": {"complaints": [], "lines": []},
+            "model": docscan.NO_AI_MODEL, "tokens": {}, "ai": False}
 
 
 reefer.load_live = _reefer_live
@@ -290,6 +306,42 @@ def test_fleet_scan_cap():
     print("OK Fleet: tope mensual blando, solo cuenta el escaneo exitoso")
 
 
+# Texto de una factura ficticia, como el que trae la capa de texto de un PDF.
+_ACME_INVOICE_TEXT = (
+    "ACME TRUCK REPAIR\n"
+    "100 Main St\n"
+    "Springfield, IL 62701\n"
+    "Invoice # 10452\n"
+    "Date: 11/14/2026\n"
+    "Unit: T-100\n"
+    "2 Brake chamber 45.00 90.00\n"
+)
+
+
+def test_scan_without_ai_is_not_counted():
+    """Un escaneo que resolvió el parser de texto (sin IA) responde igual,
+    pero no cuenta como escaneo con IA: no gasta el cupo de Fleet ni infla el
+    uso de Settings -> Plan."""
+    _set("fleet")
+    _reset_scan_usage()
+    h = _headers()
+    docscan.scan = _scan_no_ai
+    try:
+        r = _scan(h)
+        assert r.status_code == 200, (r.status_code, r.text)
+        assert r.json()["ai"] is False, r.json()
+        assert plans.ai_scans_used(ORG) == 0, "el escaneo sin IA gastó cupo"
+        docscan.scan = _scan_with_ai
+        assert _scan(h).status_code == 200
+        assert plans.ai_scans_used(ORG) == 1
+    finally:
+        docscan.scan = _scan_ok
+    # Directo sobre docscan: el parser heurístico sale marcado sin IA.
+    out = docscan._scan_heuristic(_ACME_INVOICE_TEXT)
+    assert out["ai"] is False and out["model"] == docscan.NO_AI_MODEL, out
+    print("OK el escaneo resuelto sin IA no cuenta para el tope ni el uso")
+
+
 def test_premium_no_cap():
     _set("premium")
     _reset_scan_usage()
@@ -372,6 +424,118 @@ def test_set_plan_validation():
     print("OK set_plan valida plan y org; list_orgs muestra el plan")
 
 
+_SET_PLAN = _BACKEND / "scripts" / "set_plan.py"
+
+
+def _run_set_plan(url: str, *args: str, encoding: str = "utf-8"):
+    """Corre scripts/set_plan.py como lo corre el operador, con esa
+    DATABASE_URL. `encoding` es la página de códigos de la salida (cp1252 =
+    redirigida en Windows)."""
+    env = dict(os.environ)
+    env["DATABASE_URL"] = url
+    env.pop("FLEET_SKIP_DB_INIT", None)
+    env["PYTHONIOENCODING"] = encoding
+    env.pop("PYTHONUTF8", None)
+    return subprocess.run([sys.executable, str(_SET_PLAN), *args],
+                          cwd=_BACKEND, env=env, capture_output=True,
+                          text=True, encoding=encoding, timeout=180)
+
+
+def _set_plan_script(db_path: Path, *args: str,
+                     encoding: str = "utf-8") -> tuple[int, str]:
+    """El script contra una SQLite temporal: (código de salida, stdout)."""
+    out = _run_set_plan(f"sqlite:///{db_path.as_posix()}", *args,
+                        encoding=encoding)
+    return out.returncode, out.stdout
+
+
+def test_set_plan_script_names_the_db():
+    """El script dice sobre qué base trabaja: sin DATABASE_URL usa (y crea) la
+    SQLite local, y un "Listo" a secas hacía creer que se cambió producción."""
+    path = _TMP / "set_plan_script.db"
+    base = f"Base: sqlite:///{path.as_posix()}"
+    assert not path.exists()
+    # Listar sobre una SQLite que no existía: la nombra y avisa que es nueva.
+    code, out = _set_plan_script(path)
+    assert code == 0, out
+    assert out.splitlines()[0] == base, out
+    assert "AVISO" in out and "no existe" in out, out
+    assert any(line.split()[:3] == ["-", "default", "Fleet"]
+               for line in out.splitlines()), out      # el listado, no el aviso
+    assert path.exists()
+    # Cambiar: nombra la base, ya sin aviso (el archivo existía), y cambia.
+    code, out = _set_plan_script(path, "default", "basic")
+    assert code == 0, out
+    assert out.splitlines()[0] == base, out
+    assert "AVISO" not in out, out
+    assert "Listo: 'default' quedó en Basic." in out, out
+    con = sqlite3.connect(path)
+    rows = con.execute("SELECT slug, plan FROM organization").fetchall()
+    con.close()
+    assert rows == [("default", "basic")], rows
+    # Los códigos de salida de siempre: 1 = dato inválido, 2 = mal uso.
+    code, out = _set_plan_script(path, "default", "gold")
+    assert code == 1 and base in out and "Error:" in out, (code, out)
+    code, out = _set_plan_script(path, "default")
+    assert code == 2 and "Uso" in out, (code, out)
+    # Con la salida redirigida en Windows (cp1252) la ayuda trae una flecha
+    # que esa página no tiene: sale igual, sin UnicodeEncodeError.
+    code, out = _set_plan_script(path, "default", encoding="cp1252")
+    assert code == 2 and "Uso" in out, (code, out)
+    # Una URL con contraseña (Postgres) se muestra sin la contraseña.
+    spec = importlib.util.spec_from_file_location("set_plan_script", _SET_PLAN)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    shown = mod._db_label(
+        "postgresql+psycopg://acme:s3cret-pw@db.example.test:5432/dvir")
+    assert "s3cret-pw" not in shown, shown
+    assert shown.endswith("@db.example.test:5432/dvir"), shown
+    assert "s3cret" not in mod._db_label("no es una url s3cret-pw")
+    # Tampoco cuando la contraseña viene en el query de la URL (el resto del
+    # query se conserva: dice a qué servidor va)...
+    shown = mod._db_label("postgresql+psycopg://acme@db.example.test/dvir"
+                          "?password=s3cret-pw&sslmode=require")
+    assert "s3cret" not in shown, shown
+    assert shown.endswith("@db.example.test/dvir?sslmode=require"), shown
+    shown = mod._db_label("postgresql+psycopg://acme@db.example.test/dvir"
+                          "?SSLPassword=s3cret-pw&sslmode=require")
+    assert "s3cret" not in shown, shown
+    assert shown.endswith("@db.example.test/dvir?sslmode=require"), shown
+    # ...ni cuando el usuario o la contraseña traen una '@' o una '/' sin
+    # codificar: ya no se sabe dónde termina la contraseña (el resto queda
+    # como host, como nombre de base o en el query) y no se muestra nada.
+    bad_urls = ["postgresql+psycopg://" + rest for rest in (
+        "acme:p@ss-s3cret@db.example.test/dvir",
+        "acme:p@ss@s3cret@db.example.test/dvir",
+        "acme:p@ss/s3cret@db.example.test/dvir",
+        "acme:p@ss?k=s3cret@db.example.test/dvir",
+        "ac/me:s3cret@db.example.test/dvir")]
+    for bad in bad_urls:
+        shown = mod._db_label(bad)
+        assert "s3cret" not in shown and "no se muestra" in shown, (bad, shown)
+    # En una SQLite la '@' es parte de la ruta del archivo: se muestra.
+    assert "acme@shop" in mod._db_label("sqlite:///acme@shop/plan.db")
+    # Con una URL que no puede conectar el script corta ahí: el error de la
+    # conexión nombraría el host o el puerto, que son el resto de la
+    # contraseña. Listar o cambiar, da igual.
+    for url, args in ((bad_urls[0], ()),
+                      (bad_urls[0], ("default", "basic")),
+                      ("postgresql+psycopg://acme:p@ss:s3cret@db.example.test"
+                       "/dvir", ())):
+        res = _run_set_plan(url, *args)
+        said = res.stdout + res.stderr
+        assert res.returncode == 1 and "Error:" in res.stdout, said
+        assert res.stdout.startswith("Base: ("), said
+        assert "s3cret" not in said and "Traceback" not in said, said
+    # Una SQLite con ruta relativa suma la ruta completa del archivo.
+    shown = mod._db_label("sqlite:///rel-plan.db")
+    assert shown.startswith("sqlite:///rel-plan.db"), shown
+    assert os.path.abspath("rel-plan.db") in shown, shown
+    assert not Path("rel-plan.db").exists()             # solo la nombra
+    print("OK set_plan.py dice qué base tocó (sin contraseña) y avisa si es "
+          "nueva")
+
+
 def _run_py(code: str, db_path: Path) -> str:
     env = dict(os.environ)
     env["DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
@@ -450,10 +614,12 @@ if __name__ == "__main__":
     test_role_still_applies()
     test_auth_status_includes_plan()
     test_fleet_scan_cap()
+    test_scan_without_ai_is_not_counted()
     test_premium_no_cap()
     test_usage_resets_monthly()
     test_alerts_loop_respects_plan()
     test_set_plan_validation()
+    test_set_plan_script_names_the_db()
     test_old_dev_sqlite_gets_the_column()
     test_alembic_migration()
     print("\nALL PLAN TESTS PASSED")

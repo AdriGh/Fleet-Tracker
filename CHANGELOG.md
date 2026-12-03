@@ -27,10 +27,10 @@ facturación: solo el plan por organización y su enforcement.
   org no trae la función. El loop de alertas no evalúa `reefer_temp` ni el
   puente reefer → orden en Basic (las reglas quedan guardadas, inertes).
 - **Tope mensual de escaneos con IA en Fleet** ("uso razonable"): contador
-  por org y mes en `org_setting`; solo cuenta el escaneo exitoso; al
-  llegar al tope, **429** con el motivo. El número lo decide el dueño: env
-  `FLEET_AI_SCAN_CAP` (sin ella no hay tope, pero se cuenta igual para
-  decidir con el uso real). Premium nunca topea.
+  por org y mes en `org_setting`; solo cuenta el escaneo exitoso y resuelto
+  con IA; al llegar al tope, **429** con el motivo. El número lo decide el
+  dueño: env `FLEET_AI_SCAN_CAP` (sin ella no hay tope, pero se cuenta
+  igual para decidir con el uso real). Premium nunca topea.
 - `GET /api/plan` (plan + uso de IA del mes) y `plan` en `/api/auth/status`.
 - **Frontend**: Live Map y Cold Chain muestran un aviso "on the Fleet plan"
   en vez de la pantalla (chip FLEET en el menú); el escáner de la nueva
@@ -53,6 +53,29 @@ facturación: solo el plan por organización y su enforcement.
 - Pendiente del dueño: el número del tope de Fleet, el plan por defecto de
   las orgs existentes y nuevas, y si Premium queda exento del límite
   anti-abuso SEC-3 (150 escaneos por usuario por día).
+
+### Corregido
+- **Un escaneo resuelto sin IA contaba igual como escaneo con IA.** Cuando
+  el proveedor de IA falla y el PDF trae capa de texto, lo resuelve el
+  parser de texto; ese escaneo sumaba al contador del mes (el tope de Fleet
+  y el uso de Settings → Plan). Ahora el resultado de `docscan` dice si usó
+  IA (`ai`) y la ruta cuenta solo esos. Un resultado sin el dato cuenta como
+  IA: nunca se cuenta de menos.
+- **El contador de escaneos de la tarjeta Plan podía quedar atrasado hasta
+  un minuto**: volver a Settings justo después de escanear mostraba el
+  número viejo. La tarjeta pide el dato fresco cada vez que se abre.
+- **`scripts/set_plan.py` no decía qué base había tocado.** Sin
+  `DATABASE_URL` trabaja sobre la SQLite local (y la crea si no existe), y
+  un "Listo" a secas hacía creer que se había cambiado producción. Ahora la
+  primera línea nombra la base, sin la contraseña (tampoco la que viene en
+  el query de la URL) y con la ruta completa si es una SQLite relativa; si
+  es una SQLite que no existe, avisa antes de crearla que nace nueva, solo
+  con la organización `default`. Una URL con una `@` sin codificar en el
+  usuario o la contraseña no se muestra, y si con la URL no se puede
+  conectar el script corta ahí con un error, sin tocar nada. La ayuda ya
+  no corta el script con la salida redirigida en Windows.
+- Tests: dos casos nuevos en `test_plans.py` (el escaneo sin IA no gasta
+  cupo; el script nombra la base y oculta la contraseña).
 
 ## [2.19.1] - 2026-12-02
 

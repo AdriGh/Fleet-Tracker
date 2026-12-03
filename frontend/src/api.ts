@@ -1343,6 +1343,8 @@ export async function scanWoDocument(file: File): Promise<{
   extract: WoScanExtract
   model: string
   tokens: { input: number; output: number }
+  // false si lo resolvió el parser de texto (no cuenta como escaneo con IA).
+  ai?: boolean
 }> {
   const fd = new FormData()
   fd.append('file', file)

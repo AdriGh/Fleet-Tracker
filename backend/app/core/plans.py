@@ -9,7 +9,8 @@ es la ÚNICA fuente de qué función incluye cada plan. El enforcement vive en:
     con 403 cualquier request (GET incluido) a una función que el plan de la
     org no trae. Manda el backend; el frontend solo oculta o avisa;
   - la ruta `/api/workorders/scan`, que además aplica el tope mensual de
-    escaneos con IA (el "uso razonable" de Fleet) y cuenta cada escaneo;
+    escaneos con IA (el "uso razonable" de Fleet) y cuenta cada escaneo
+    resuelto con IA;
   - el loop de `alerts.py`, que no evalúa las reglas de cadena de frío
     (`reefer_temp`, `reefer_fault_wo` → work order) si la org no tiene
     `cold_chain`.
@@ -234,9 +235,10 @@ def check_ai_scan(org_id: int | None) -> None:
     """Lanza PlanLimitError si la org ya usó el tope mensual de su plan.
 
     Tope BLANDO, a propósito: se chequea antes de escanear y se cuenta solo el
-    escaneo exitoso (un escaneo que falla no gasta cupo), así que dos
-    escaneos simultáneos justo en el borde pueden pasarse por uno. Para "uso
-    razonable" alcanza; un tope contable exacto pediría reservar el cupo."""
+    escaneo exitoso y resuelto con IA (uno que falla, o que resuelve el parser
+    de texto, no gasta cupo), así que dos escaneos simultáneos justo en el
+    borde pueden pasarse por uno. Para "uso razonable" alcanza; un tope
+    contable exacto pediría reservar el cupo."""
     plan = plan_for(org_id)
     cap = ai_scan_cap(plan)
     if cap is None:

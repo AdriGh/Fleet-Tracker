@@ -715,10 +715,13 @@ async def wo_scan(request: Request, file: UploadFile = File(...)):
         result = await docscan.scan(raw, file.content_type or "")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    # Solo el escaneo exitoso cuenta para el tope del mes (uno que falla no
-    # gasta cupo). Se cuenta en todos los planes: el uso real es el dato con
-    # el que se decide el número de Fleet.
-    plans.record_ai_scan(org_id)
+    # Solo el escaneo exitoso Y resuelto con IA cuenta para el tope del mes:
+    # uno que falla no gasta cupo, y tampoco el que cayó al parser de texto
+    # (docscan lo marca con "ai": False). Un resultado sin ese dato cuenta
+    # como IA: nunca se cuenta de menos. Se cuenta en todos los planes: el
+    # uso real es el dato con el que se decide el número de Fleet.
+    if result.get("ai", True):
+        plans.record_ai_scan(org_id)
     return result
 
 

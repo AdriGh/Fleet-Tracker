@@ -551,7 +551,9 @@ function aiScanText(p: PlanStatus): string {
 }
 
 function PlanCard() {
-  const q = useQuery({ queryKey: ['plan'], queryFn: getPlan })
+  // staleTime 0: el contador de escaneos se pide fresco cada vez que se abre
+  // Settings (con el minuto global, volver de escanear mostraba el viejo).
+  const q = useQuery({ queryKey: ['plan'], queryFn: getPlan, staleTime: 0 })
   const p = q.data
   return (
     <section className="card">
