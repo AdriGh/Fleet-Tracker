@@ -42,13 +42,36 @@ con SU configuración de ejes y el chofer califica llanta por llanta.
 
 ### Cambiado
 - Los defectos del walkaround de un tráiler nacen como `trailer` (antes
-  todos nacían `truck`).
+  todos nacían `truck`) cuando la corrida sabe que la unidad es un tráiler:
+  el workflow tiene el paso "Tire map" y la corrida arrancó con el tipo de
+  la unidad (la web lo manda desde el fleet y queda en el layout del
+  snapshot), o el taller le fijó un layout de tráiler. Con un workflow sin
+  mapa de llantas y sin layout fijado siguen naciendo `truck`: la corrida
+  no guarda el tipo de la unidad.
 - Se elimina `TruckDiagram` (vistas top/front/side fijas) y su CSS.
 
 ### Corregido
 - `unit_settings`: limpiar el estado operativo de una unidad sin nickname
   ni notas borraba la entrada entera, campañas incluidas. Los setters ahora
   miran todos los campos antes de borrar.
+- Defects y el reporte PDF dibujaban un reefer o un flatbed como "Dry van"
+  (y un camión rígido como tractor): le pasaban al diagrama solo
+  camión/tráiler. Ahora mandan las mismas pistas que el perfil de la unidad
+  (tipo y subtipo de su fila del fleet), y el panel de Defects y los botones
+  del reporte esperan al fleet para no dibujar el layout equivocado. Si dos
+  unidades del fleet comparten número, gana la del tipo del defecto.
+- Una unidad agregada a mano perdía su subtipo al entrar al fleet
+  (`manual_units`): un reefer o un flatbed manual salía "Dry van" y un
+  camión rígido manual, tractor de 10 llantas. La fila del fleet ahora trae
+  `subtype`, que también elige el layout del "Tire map" del walkaround de
+  esa unidad. Como el subtipo es texto libre, "chassis" en el de un camión
+  (un "cab chassis") ya no lo vuelve chasis portacontenedor. Tests en
+  `test_unit_layouts.py`.
+- Al enviar un walkaround se invalidaba una clave de caché que ninguna
+  consulta usa (`dvir-defects`), así que el diagrama de llantas y los
+  defectos podían mostrar lo anterior hasta un minuto. Ahora se invalidan
+  las llantas de la unidad (`unit-tires`), los defectos guardados
+  (`db-defects`) y el historial del chofer (`driver-history`).
 
 ### Nota
 - Migración Alembic `d0e1f2a3b4c5` (tabla nueva `walkaround_tire`), encima

@@ -12,7 +12,9 @@ Lo que NO hay que perder:
   - el override por unidad sobrevive a editar el perfil y a limpiar el
     estado operativo (antes limpiar el estado podía borrar las campañas);
   - las rutas: catálogo y llantas para cualquier autenticado, fijar el
-    layout exige maint.edit.
+    layout exige maint.edit;
+  - una unidad agregada a mano llega al fleet con su subtipo (sin él un
+    reefer manual se dibujaba como dry van).
 """
 import os
 import sys
@@ -26,12 +28,13 @@ if str(_BACKEND) not in sys.path:
 _TMP = Path(tempfile.mkdtemp())
 os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP / 'layouts.db').as_posix()}"
 os.environ["FLEET_SECRETS_DIR"] = str(_TMP / "secrets")
+os.environ["FLEET_DEMO"] = "1"      # GET /api/fleet sin red (ELD sintético)
 
 from fastapi.testclient import TestClient            # noqa: E402
 
 from app import db                                    # noqa: E402
 from app.core import (                                # noqa: E402
-    auth, tenant, unit_layouts, unit_settings)
+    auth, manual_units, tenant, unit_layouts, unit_settings)
 from app.main import app                              # noqa: E402
 
 tenant.set_current_org(db.default_org_id())
@@ -74,6 +77,15 @@ def test_default_by_type():
     assert d("trailer", subtype="flatbed") == "flatbed_tandem"
     assert d("trailer", unit_type="chassis") == "chassis_tandem"
     assert d("truck", subtype="box truck") == "straight_truck"
+    # El subtipo es texto libre: "chassis" en el de un camión (cab chassis)
+    # no lo vuelve chasis portacontenedor; en un tráiler o sin tipo, sí. Una
+    # unidad manual de tipo chassis llega con kind "truck" y sigue siéndolo.
+    assert d("truck", "truck", "Cab chassis") == "tractor_6x4"
+    assert d("truck", subtype="chassis cab") == "tractor_6x4"
+    assert d(unit_type="truck", subtype="Cab chassis") == "tractor_6x4"
+    assert d("trailer", "trailer", "Container chassis") == "chassis_tandem"
+    assert d(subtype="chassis") == "chassis_tandem"
+    assert d("truck", "chassis") == "chassis_tandem"
     print("OK default por tipo de unidad")
 
 
@@ -138,9 +150,55 @@ def test_routes():
     print("OK rutas: catálogo, llantas por unidad y layout con maint.edit")
 
 
+def test_manual_unit_keeps_subtype():
+    """La fila del fleet de una unidad manual trae su subtipo: es la pista
+    con la que el diagrama elige reefer / flatbed / camión rígido. Sin ella
+    un reefer manual salía "Dry van" y un camión rígido, tractor de 10
+    llantas."""
+    manual_units.add({"unit": "R-880", "unit_type": "trailer",
+                      "subtype": "Reefer", "company": "Acme"})
+    manual_units.add({"unit": "B-120", "unit_type": "truck",
+                      "subtype": "Straight truck", "company": "Acme"})
+    # El subtipo es texto libre: el de este camión no lo vuelve un chasis.
+    manual_units.add({"unit": "C-300", "unit_type": "truck",
+                      "subtype": "Cab chassis", "company": "Acme"})
+    want = {"R-880": ("Reefer", "reefer_tandem"),
+            "B-120": ("Straight truck", "straight_truck"),
+            "C-300": ("Cab chassis", "tractor_6x4")}
+
+    def check(rows: list[dict], origin: str) -> dict[str, dict]:
+        by_unit = {u["unit"]: u for u in rows}
+        for unit, (subtype, layout) in want.items():
+            row = by_unit[unit]
+            assert row["source"] == "manual", (origin, row)
+            assert row.get("subtype") == subtype, (origin, row)
+            assert unit_layouts.default_layout(
+                row["kind"], row["unit_type"], row["subtype"]) == layout, (
+                origin, row)
+        return by_unit
+
+    check(manual_units.merge_into_fleet([]), "merge_into_fleet")
+    # La ruta real, con el ELD sintético: las manuales se suman al fleet.
+    viewer = _bearer("viewer")
+    r = client.get("/api/fleet", headers=viewer)
+    assert r.status_code == 200, r.text
+    fleet = check(r.json()["units"], "GET /api/fleet")
+    assert len(fleet) > len(want), "el fleet demo no vino en la respuesta"
+    # Con esas pistas, el diagrama de la unidad sale con su layout.
+    for unit, (_subtype, layout) in want.items():
+        row = fleet[unit]
+        r = client.get(f"/api/units/{unit}/tires", headers=viewer, params={
+            "kind": row["kind"], "unit_type": row["unit_type"],
+            "subtype": row["subtype"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["layout"]["id"] == layout, (unit, r.json()["layout"])
+    print("OK unidad manual: el subtipo llega al fleet y elige el layout")
+
+
 if __name__ == "__main__":
     test_positions_and_walk_order()
     test_default_by_type()
     test_override_survives_profile_edits()
     test_routes()
+    test_manual_unit_keeps_subtype()
     print("\nALL UNIT LAYOUT TESTS PASSED")

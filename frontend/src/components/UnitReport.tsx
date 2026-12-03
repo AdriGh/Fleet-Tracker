@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Defect } from '../api'
+import type { Defect, UnitHints } from '../api'
 import { analyzeUnit } from '../defectGroups'
 import {
   analyzeGroup, groupByCategory, SEVERITY_LABEL, type Severity,
@@ -14,6 +14,9 @@ export interface ReportRow {
   company: string
   status: Record<string, number>
   records: Defect[]
+  /** Pistas del fleet para el layout del diagrama (las del perfil de la
+   *  unidad). Sin ellas el diagrama se elige solo por `kind`. */
+  hints?: UnitHints
 }
 
 function fmtDate(d: Date): string {
@@ -123,7 +126,8 @@ function ReportPage({ row, generated }: { row: ReportRow; generated: string }) {
           dibujos genéricos. */}
       <div className="ur-diagrams">
         <figure className="ur-dgm">
-          <UnitMap unit={row.unit} hints={{ kind }} zones={zones} />
+          <UnitMap unit={row.unit} hints={row.hints ?? { kind }}
+            zones={zones} />
           <figcaption>Top view</figcaption>
         </figure>
       </div>

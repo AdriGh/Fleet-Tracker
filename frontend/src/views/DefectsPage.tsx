@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   fetchEvidenceCounts, listDefects, listDefectStats, listFleet,
   listOpenDefects,
-  type Defect, type FleetUnit,
+  type Defect, type FleetUnit, type UnitHints,
 } from '../api'
 import EvidenceGallery from '../components/EvidenceGallery'
 import Skeleton from '../components/Skeleton'
@@ -14,7 +14,7 @@ import RankBars from '../components/RankBars'
 import StatusDonut from '../components/StatusDonut'
 import DefectsTrendChart from '../components/DefectsTrendChart'
 import UnitMap from '../components/UnitMap'
-import UnitReport from '../components/UnitReport'
+import UnitReport, { type ReportRow } from '../components/UnitReport'
 import SummaryReport from '../components/SummaryReport'
 import Modal from '../components/Modal'
 import { type Kind } from '../truckZones'
@@ -138,8 +138,11 @@ function downloadCSV(m: Cell[][], name = 'defects.csv') {
 // derecha (rojo = con defectos, verde = sin defectos). Abajo, a lo ancho, la
 // evidencia fotográfica (v2.14) de los registros DVIR de esa unidad.
 function UnitPanel(
-  { row, dbRecords, evCounts, onDownload }: {
+  { row, hints, dbRecords, evCounts, onDownload }: {
     row: UnitRow
+    /** Pistas del fleet para el layout del diagrama (las mismas que manda
+     *  el perfil de la unidad); null mientras el fleet carga. */
+    hints: UnitHints | null
     /** Registros de la tabla `defect` (DVIR importados) de esta unidad: los
      *  únicos con id real, del que cuelga la evidencia fotográfica. */
     dbRecords: Defect[]
@@ -174,7 +177,8 @@ function UnitPanel(
             {groups.length} distinct · {totalRep} reports
           </span>
           <span className="head-spacer" />
-          <button className="btn btn-ghost up-pdf" onClick={onDownload}>
+          <button className="btn btn-ghost up-pdf" onClick={onDownload}
+            disabled={!hints}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -211,7 +215,9 @@ function UnitPanel(
       </div>
 
       <div className="unit-panel-truck">
-        <UnitMap unit={row.unit} hints={{ kind }} zones={zones} />
+        {hints
+          ? <UnitMap unit={row.unit} hints={hints} zones={zones} />
+          : <Skeleton h={280} />}
         <span className="truck-kind-tag">
           {kind === 'trailer' ? 'Trailer' : 'Truck'} · {row.unit}
         </span>
@@ -272,7 +278,7 @@ export default function DefectsPage() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [copied, setCopied] = useState(false)
-  const [reportRows, setReportRows] = useState<UnitRow[] | null>(null)
+  const [reportRows, setReportRows] = useState<ReportRow[] | null>(null)
   const [listRows, setListRows] = useState<UnitRow[] | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -322,13 +328,34 @@ export default function DefectsPage() {
     () => evCountsQuery.data ?? {}, [evCountsQuery.data])
 
   // Drawer de detalle de unidad. La ficha completa (VIN, PM, etc.) sale del
-  // inventario de flota; se carga al abrir el primer drawer (caché compartida).
+  // inventario de flota, que se pide al abrir la página (caché compartida).
   const [drawerUnit, setDrawerUnit] = useState<FleetUnit | null>(null)
   const fleetQuery = useQuery({ queryKey: ['fleet'], queryFn: listFleet })
+  // Fila del fleet de una unidad (match normalizado): la usan el drawer y
+  // las pistas del diagrama. Si dos unidades comparten número (un camión y
+  // un tráiler), gana la del mismo tipo que el defecto.
+  function fleetUnitOf(unit: string, kind?: string): FleetUnit | undefined {
+    const key = normUnit(unit)
+    const hits = (fleetQuery.data ?? []).filter(
+      (u) => normUnit(u.unit) === key)
+    return hits.find((u) => u.kind === kind) ?? hits[0]
+  }
+  // Pistas para el layout del diagrama: las mismas que manda el perfil de la
+  // unidad (su fila del fleet), así un reefer o un flatbed no sale "Dry van".
+  // Fuera del fleet (o si el fleet no cargó) queda solo el tipo del defecto.
+  // El reporte las fija al pulsar: por eso "Download PDF" y "Export report"
+  // esperan a que el fleet termine de cargar.
+  function hintsOf(r: UnitRow): UnitHints {
+    const kind = r.kind === 'trailer' ? 'trailer' : 'truck'
+    const found = fleetUnitOf(r.unit, kind)
+    return found
+      ? { kind: found.kind || kind, unit_type: found.unit_type,
+        subtype: found.subtype }
+      : { kind }
+  }
+  const reportRow = (r: UnitRow): ReportRow => ({ ...r, hints: hintsOf(r) })
   function openUnit(r: UnitRow) {
-    const key = r.unit.trim().toUpperCase().replace(/\s+/g, '')
-    const found = (fleetQuery.data ?? []).find(
-      (u) => u.unit.trim().toUpperCase().replace(/\s+/g, '') === key)
+    const found = fleetUnitOf(r.unit, r.kind)
     setDrawerUnit(found ?? {
       id: r.unit, unit: r.unit, kind: r.kind,
       unit_type: r.kind === 'trailer' ? 'trailer' : 'truck',
@@ -640,7 +667,7 @@ export default function DefectsPage() {
             Export list
           </button>
           <button className="btn btn-ghost export-btn"
-            disabled={sortedRows.length === 0}
+            disabled={sortedRows.length === 0 || fleetQuery.isPending}
             onClick={() => { setPicked(new Set()); setExportOpen(true) }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -767,8 +794,11 @@ export default function DefectsPage() {
                           <tr className="unit-detail-row">
                             <td colSpan={5}>
                               <UnitPanel row={r} dbRecords={unitDbDefs}
+                                hints={fleetQuery.isPending
+                                  ? null : hintsOf(r)}
                                 evCounts={evCounts}
-                                onDownload={() => setReportRows([r])} />
+                                onDownload={
+                                  () => setReportRows([reportRow(r)])} />
                             </td>
                           </tr>
                         )}
@@ -791,7 +821,7 @@ export default function DefectsPage() {
             setPicked={setPicked}
             onExport={(rows) => {
               setExportOpen(false)
-              setReportRows(rows)
+              setReportRows(rows.map(reportRow))
             }}
           />
         </Modal>

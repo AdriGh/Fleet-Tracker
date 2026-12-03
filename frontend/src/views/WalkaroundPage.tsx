@@ -367,8 +367,13 @@ export default function WalkaroundPage({ onNavigate }: {
       setResult(out)
       setPhase('done')
       notifyOk('Walkaround submitted', `${out.defects_created} defect(s) reported`)
+      // Lo que la corrida escribió: llantas del diagrama (toda variante de
+      // pistas de la unidad), defectos de la tabla `defect` (Defects y el
+      // historial del chofer) y odómetro.
       qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
-      qc.invalidateQueries({ queryKey: ['dvir-defects'] })
+      qc.invalidateQueries({ queryKey: ['unit-tires', run.unit] })
+      qc.invalidateQueries({ queryKey: ['db-defects'] })
+      qc.invalidateQueries({ queryKey: ['driver-history', run.driver] })
       qc.invalidateQueries({ queryKey: ['unit-odometer', run.unit] })
     } catch (e) {
       notifyErr("Couldn't submit", e)

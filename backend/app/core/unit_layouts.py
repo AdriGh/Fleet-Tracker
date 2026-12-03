@@ -125,7 +125,9 @@ def default_layout(kind: str = "", unit_type: str = "",
     t = (unit_type or "").strip().lower()
     k = (kind or "").strip().lower()
     s = (subtype or "").strip().lower()
-    if t == "chassis" or "chassis" in s:
+    # El subtipo es texto libre (alta manual): "chassis" en el de un CAMIÓN
+    # ("cab chassis") no lo vuelve un chasis portacontenedor.
+    if t == "chassis" or (t != "truck" and k != "truck" and "chassis" in s):
         return "chassis_tandem"
     if k == "trailer" or t == "trailer":
         if "reefer" in s:
