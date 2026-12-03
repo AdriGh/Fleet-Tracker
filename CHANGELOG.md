@@ -7,6 +7,42 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.22.0] - 2026-12-01
+
+Arranca la app móvil (iOS / Android) para talleres y choferes, con la
+propuesta de cómo un taller invita a sus choferes.
+
+### Agregado
+- **`mobile/`: app Expo SDK 58 + Expo Router + TypeScript (v0).** Un solo
+  código para iOS y Android, contra el mismo backend que la web (Bearer;
+  sesión en el llavero del teléfono). Pantallas:
+  - login del personal del taller;
+  - *My unit*: diagrama de la unidad con la última calificación de cada
+    llanta y próximo PM;
+  - *Inspect*: walkaround completo con mapa de llantas, checks con foto de
+    la cámara, odómetro y firma con el dedo;
+  - *Account*;
+  - *Join a shop* para choferes: la interfaz de la invitación, con el backend
+    pendiente.
+
+  Cómo correrla en el teléfono con Expo Go: `mobile/README.md`.
+- **`docs/APP-MOVIL.md`:** propuestas para invitar choferes (A: SMS con link
+  desde el roster; B: código o QR del taller con aprobación; C: usuario y
+  PIN, no recomendada). Recomendación A + B, con el modelo de datos, la API,
+  la seguridad, los planes y las preguntas abiertas para el dueño. Ejemplos
+  con nombres ficticios.
+- `frontend/src/unitTypes.ts`: los tipos del layout de ejes, sin DOM, para
+  que la app móvil importe la MISMA geometría del diagrama que la web
+  (`unitGeometry.ts`, vía `watchFolders` de Metro).
+- Test `test_cors.py`.
+
+### Corregido
+- **CORS quedaba debajo del middleware de autenticación:** el preflight
+  `OPTIONS` de un origen de desarrollo recibía el 401 de la auth y ninguna
+  respuesta de error llevaba las cabeceras CORS. Con el proxy de Vite (mismo
+  origen) nunca se notó; con la app móvil en web (`:8081`, ahora en
+  `DEV_ORIGINS`) sí. CORS pasa a ser la capa más externa; la auth no cambia.
+
 ## [2.21.0] - 2026-12-01
 
 Diagramas por unidad y mapa de llantas en el walkaround. Los diagramas

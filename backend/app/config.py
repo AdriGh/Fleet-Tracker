@@ -51,8 +51,11 @@ def _resolve_database_url() -> str:
 DATABASE_URL = _resolve_database_url()
 IS_SQLITE = DATABASE_URL.startswith("sqlite")
 
-# Origenes permitidos para CORS (servidor de desarrollo de Vite).
-DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+# Origenes permitidos para CORS (servidor de desarrollo de Vite y, desde
+# v2.22, la versión web de la app móvil en desarrollo: `npx expo start --web`
+# en mobile/, puerto 8081). La app nativa no pasa por CORS.
+DEV_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173",
+               "http://localhost:8081", "http://127.0.0.1:8081"]
 
 # Modo demo del ELD: usa datos sinteticos (core.demo_eld) en vez de Samsara.
 # Si no se fuerza, se activa solo cuando no hay Samsara configurada.

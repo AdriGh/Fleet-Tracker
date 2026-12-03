@@ -1,0 +1,36 @@
+# dependencias
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# nativo (Continuous Native Generation: ios/ y android/ se generan)
+/ios
+/android
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.DS_Store
+
+# variables locales (la URL del server de cada uno)
+.env
+.env*.local
+
+# typescript
+*.tsbuildinfo

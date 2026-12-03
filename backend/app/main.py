@@ -48,12 +48,8 @@ async def _lifespan(app: FastAPI):
 app = FastAPI(title="DVIR Report Generator", version=__version__,
               lifespan=_lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=config.DEV_ORIGINS,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# CORS se registra AL FINAL del archivo (después de los @app.middleware), para
+# quedar como la capa más EXTERNA: ver el bloque "CORS" más abajo.
 
 # ----- Enforcement de autenticación (fase G7) ----------------------------
 # Toda la API exige token salvo la allowlist (salud, login/setup/estado y
@@ -244,6 +240,22 @@ async def _security_headers(request: Request, call_next):
         h.setdefault("Content-Security-Policy-Report-Only", _CSP)
     return response
 
+
+# ----- CORS (capa más externa) ---------------------------------------------
+# Starlette ejecuta primero el ÚLTIMO middleware registrado. Antes CORS se
+# registraba primero y quedaba ADENTRO del de auth: el preflight OPTIONS de un
+# origen de desarrollo (la app móvil en web, :8081) chocaba con el 401 del
+# auth y ninguna respuesta de error llevaba las cabeceras CORS. Con el proxy
+# de Vite (mismo origen) nunca se notó. Afuera de todo, CORS contesta el
+# preflight sin tocar la auth (que sigue exigiendo token en la request real)
+# y etiqueta también los 401/403. Solo afecta a los orígenes de DEV_ORIGINS;
+# la app nativa no pasa por CORS.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=config.DEV_ORIGINS,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # bind_tenant corre para toda ruta de la API: fija el ContextVar de tenant
 # (H6 fase 3) en el contexto del endpoint, donde corren las queries.
