@@ -3220,13 +3220,27 @@ export interface DriverAppOverview {
   pii_masked: boolean
 }
 
+/** Error de /api/driver-app: el mensaje de siempre y, cuando la tarjeta
+ *  tiene que reaccionar, el `code` del server (roster_connected…). */
+export class DriverAppError extends Error {
+  code: string
+  constructor(message: string, code = '') {
+    super(message)
+    this.code = code
+  }
+}
+
 async function postDriverApp<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api/driver-app${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body ?? {}),
   })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) {
+    const data = await res.clone().json().catch(() => null)
+    throw new DriverAppError(await readError(res),
+      typeof data?.code === 'string' ? data.code : '')
+  }
   return res.json()
 }
 
@@ -3251,9 +3265,13 @@ export function inviteDriver(roster_name: string, phone: string,
   }>('/invites', { roster_name, phone, send_sms: sendSms })
 }
 
-export function approveDriverRequest(id: number, roster_name: string) {
+/** Aprueba un pedido como un chofer del roster. Si otro teléfono ya está
+ *  conectado como ese chofer, el server responde `roster_connected` y no
+ *  cambia nada: con `replace` (después de preguntar) lo desconecta. */
+export function approveDriverRequest(id: number, roster_name: string,
+  replace = false) {
   return postDriverApp<{ invite: DriverInvite }>(
-    `/invites/${id}/approve`, { roster_name })
+    `/invites/${id}/approve`, { roster_name, replace })
 }
 
 export function declineDriverInvite(id: number) {

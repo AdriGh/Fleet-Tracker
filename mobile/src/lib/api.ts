@@ -254,6 +254,9 @@ export interface DriverAppOverview {
 }
 
 export interface InviteOut {
+  /** La invitación como quedó guardada (el nombre, con la escritura del
+   *  roster). */
+  invite: DriverInviteRow
   code: string
   message: string
   link: string
@@ -399,9 +402,12 @@ export function createApi(baseUrl: string,
     inviteDriver: (rosterName: string) =>
       req<InviteOut>('/api/driver-app/invites',
         json({ roster_name: rosterName, phone: '' })),
-    approveRequest: (id: number, rosterName: string) =>
-      req<unknown>(`/api/driver-app/invites/${id}/approve`,
-        json({ roster_name: rosterName })),
+    // Si otro teléfono ya está conectado como ese chofer, el server no lo
+    // desconecta sin `replace`: responde 409 con code `roster_connected`.
+    approveRequest: (id: number, rosterName: string, replace = false) =>
+      req<{ invite: DriverInviteRow }>(
+        `/api/driver-app/invites/${id}/approve`,
+        json({ roster_name: rosterName, replace })),
     declineInvite: (id: number) =>
       req<unknown>(`/api/driver-app/invites/${id}/decline`, json({})),
   }

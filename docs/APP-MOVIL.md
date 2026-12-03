@@ -194,7 +194,7 @@ a dos talleres, o el chofer que maneja para dos empresas).
 | Chofer (taller elegido) | `GET/POST /api/me/walkarounds` · `GET /api/me/walkarounds/{id}` · `POST /api/me/walkarounds/{id}/submit` · `POST /api/me/walksteps/{id}/photos` | su historial e inspeccionar **sus** unidades |
 | Taller | `GET /api/driver-app` | código del taller, códigos sin usar, pedidos por aprobar y choferes conectados |
 | Taller (`tms.edit`) | `POST /api/driver-app/invites` | código de un solo uso para un chofer del roster, con el mensaje para compartir; con `send_sms` (y Twilio), además por SMS |
-| Taller (`tms.edit`) | `POST /api/driver-app/invites/{id}/approve` · `/decline` | aprueba un pedido emparejándolo con el roster, rechaza o cancela |
+| Taller (`tms.edit`) | `POST /api/driver-app/invites/{id}/approve` · `/decline` | aprueba un pedido emparejándolo con el roster (si ese chofer ya está conectado en otro teléfono responde 409 `roster_connected` sin cambiar nada; con `replace: true` lo desconecta), rechaza o cancela |
 | Taller (`tms.edit`) | `POST /api/driver-app/drivers/{id}/disconnect` | saca al chofer de este taller |
 | Taller (`tms.edit`) | `POST /api/driver-app/join-code` | apaga/prende el código o lo cambia por uno nuevo |
 

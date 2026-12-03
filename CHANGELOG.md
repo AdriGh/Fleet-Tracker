@@ -51,7 +51,7 @@ taller paga; el chofer solo necesita su teléfono, sin contraseña.
   `walkaround.user_id`) y paridad en la SQLite de dev.
 - `FLEET_DRIVER_APP_LINK`: base del link que abre la app con el código (por
   defecto el deep link `rigsmith://join`).
-- Test `test_driver_invites.py` (17 casos).
+- Test `test_driver_invites.py` (20 casos).
 
 ### Seguridad
 - La sesión del chofer es de su cuenta y solo sirve en `/api/me/*`: el resto
@@ -69,6 +69,32 @@ taller paga; el chofer solo necesita su teléfono, sin contraseña.
 - Teléfonos enmascarados en la tarjeta para quien no tiene `pii.view`. Los
   choferes no aparecen en *Settings → Users* ni se les puede poner
   contraseña o cambiar el rol desde ahí.
+
+### Corregido
+- **El nombre del roster escrito a mano conecta al chofer con sus
+  unidades.** Las unidades salen del perfil del roster con ese nombre: un
+  nombre escrito con otras mayúsculas o con espacios de más conectaba al
+  chofer sin camión y sin aviso, y contaba como otro chofer (dos teléfonos
+  podían quedar conectados como el mismo). Al invitar y al aprobar, el
+  server guarda ahora la escritura del perfil del roster. El mismo nombre
+  con otra escritura cuenta además como el mismo chofer (un solo teléfono,
+  una sola invitación abierta) y encuentra su perfil aunque el perfil se
+  haya escrito distinto o se haya creado después. Si dos perfiles solo
+  difieren en mayúsculas, no se adivina cuál es, y entre los dos sigue
+  habiendo un solo teléfono. Un nombre que el roster no tiene se sigue
+  aceptando; en la web, *Make code* y *Approve* preguntan antes de seguir
+  con uno que no está en la lista. El SMS de la invitación encuentra el
+  teléfono del roster aunque el nombre venga escrito distinto; si el roster
+  trae más de un teléfono para ese nombre, pide escribirlo.
+- **Aprobar un pedido ya no desconecta otro teléfono sin avisar.** Si el
+  chofer del roster elegido ya está conectado en otro teléfono,
+  `POST /api/driver-app/invites/{id}/approve` responde 409
+  (`roster_connected`) sin cambiar nada; la web y la app preguntan y
+  reintentan con `replace: true`.
+- **La tarjeta *Driver app* se actualiza sola:** cada 30 segundos y al
+  volver a la ventana, así un pedido nuevo (y el aviso *N waiting*) aparece
+  sin recargar. En la app, *Invite drivers* también vuelve a pedir cada 30
+  segundos, sin parpadeo.
 
 ## [2.22.0] - 2026-12-01
 

@@ -49,15 +49,41 @@ def _driver(user_id: int) -> User:
         return user
 
 
+def _roster_profile(session, user: User) -> TmsDriver | None:
+    """Perfil del roster del chofer: el del nombre exacto o, si no hay, el
+    ÚNICO perfil del taller que coincide según driver_invites.roster_key (un
+    nombre que el taller escribió a mano antes de que el perfil existiera,
+    o con otras mayúsculas). Si coinciden varios, ninguno."""
+    key = (user.driver_key or "").strip()
+    if not key:
+        return None
+    row = session.scalar(select(TmsDriver).where(
+        TmsDriver.org_id == user.org_id, TmsDriver.name == key))
+    if row is not None:
+        return row
+    want = driver_invites.roster_key(key)
+    same = [n for n in session.scalars(select(TmsDriver.name).where(
+                TmsDriver.org_id == user.org_id)).all()
+            if driver_invites.roster_key(n) == want]
+    if len(same) != 1:
+        return None
+    return session.scalar(select(TmsDriver).where(
+        TmsDriver.org_id == user.org_id, TmsDriver.name == same[0]))
+
+
+def _roster_spelling(user: User) -> str:
+    """El nombre del chofer como lo tiene el roster del taller (el de su
+    perfil); sin perfil, el que se guardó al conectarlo."""
+    with SessionLocal() as session:
+        row = _roster_profile(session, user)
+        return row.name if row is not None else (user.driver_key or "")
+
+
 def _assignment(user: User) -> tuple[list[dict], str]:
     """([{unit, kind}], empresa) del chofer del roster. Vacío si todavía
     espera aprobación o el taller no le asignó unidad."""
-    key = (user.driver_key or "").strip()
-    if not key:
-        return [], ""
     with SessionLocal() as session:
-        row = session.scalar(select(TmsDriver).where(
-            TmsDriver.org_id == user.org_id, TmsDriver.name == key))
+        row = _roster_profile(session, user)
         if row is None:
             return [], ""
         truck, trailer = (row.truck or "").strip(), (row.trailer or "").strip()
@@ -220,7 +246,7 @@ async def start_walkaround(user_id: int, unit: str) -> dict:
     row, company = await _my_unit(user, unit)
     # El nombre del roster: es el que el taller reconoce en Defects/DVIR.
     return walkarounds.start(
-        row["unit"], user.driver_key or user.name, company, row["kind"],
+        row["unit"], _roster_spelling(user) or user.name, company, row["kind"],
         row["unit_type"], row["subtype"], user_id=user.id)
 
 

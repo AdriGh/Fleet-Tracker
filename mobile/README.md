@@ -109,7 +109,8 @@ mobile/
   src/components/     UnitDiagram (react-native-svg), TireInspector, SignaturePad,
                       app-tabs (nativas) y app-tabs.web (web)
   src/lib/            api (cliente con Bearer), session (llavero), geometry,
-                      photos (cámara), theme (colores de la web), useAsync
+                      photos (cámara), theme (colores de la web), useAsync,
+                      confirm (confirmación nativa)
 ```
 
 ## Pendiente para publicar en las tiendas

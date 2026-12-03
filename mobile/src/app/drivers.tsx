@@ -5,7 +5,7 @@
 // (allá además: QR, desconectar y códigos sin usar). Pide permiso de roster
 // (tms.edit) y plan Fleet o Premium: el backend corta igual.
 import { Redirect, router } from 'expo-router'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   Platform, Pressable, Share, StyleSheet, Text, TextInput, View,
 } from 'react-native'
@@ -13,7 +13,9 @@ import {
 import {
   Body, Button, Card, ErrorText, Eyebrow, Screen, Title,
 } from '@/components/ui'
+import { ApiError } from '@/lib/api'
 import type { DriverInviteRow, InviteOut } from '@/lib/api'
+import { confirm } from '@/lib/confirm'
 import { useSession } from '@/lib/session'
 import { colors, radius } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
@@ -75,15 +77,30 @@ export default function Drivers() {
   const [error, setError] = useState('')
   const names = useMemo(() => roster.data ?? [], [roster.data])
 
+  // Un pedido nuevo aparece solo: con la pantalla abierta se vuelve a pedir
+  // cada 30 s, en silencio (no parpadea ni borra los mensajes ni el código
+  // que está en pantalla).
+  const loaded = over.data !== null
+  const refreshOver = over.refresh
+  useEffect(() => {
+    if (!loaded) return
+    const timer = setInterval(refreshOver, 30_000)
+    return () => clearInterval(timer)
+  }, [loaded, refreshOver])
+
   if (ready && (!session || isDriver)) return <Redirect href="/" />
 
+  /** `fn` devuelve false si el usuario canceló (ni mensaje ni recarga) o,
+   *  si el mensaje de éxito depende de la respuesta, ese mensaje. */
   async function act(fn: () => Promise<unknown>, ok = '') {
     setBusy(true)
     setError('')
     setMsg('')
     try {
-      await fn()
-      if (ok) setMsg(ok)
+      const done = await fn()
+      if (done === false) return
+      const note = typeof done === 'string' ? done : ok
+      if (note) setMsg(note)
       over.reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong')
@@ -95,7 +112,28 @@ export default function Drivers() {
   async function invite(name: string) {
     await act(async () => {
       const out = await api.inviteDriver(name)
-      setMade({ ...out, who: name })
+      // El nombre, como lo guardó el server (la escritura del roster).
+      setMade({ ...out, who: out.invite?.roster_name || name })
+    })
+  }
+
+  /** Aprueba un pedido como un chofer del roster. Si otro teléfono ya está
+   *  conectado como ese chofer, el server no lo desconecta sin preguntar:
+   *  avisa (roster_connected) y recién con el OK se reintenta. */
+  async function approve(r: DriverInviteRow, name: string) {
+    await act(async () => {
+      let out
+      try {
+        out = await api.approveRequest(r.id, name)
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'roster_connected') throw e
+        if (!await confirm(`Approve as ${name}?`, e.message, 'Approve')) {
+          return false
+        }
+        out = await api.approveRequest(r.id, name, true)
+      }
+      setApproving(null)
+      return `${r.name} approved as ${out.invite?.roster_name || name}`
     })
   }
 
@@ -183,10 +221,7 @@ export default function Drivers() {
                   {approving === r.id ? (
                     <RosterSearch names={names} busy={busy}
                       placeholder={`Who is ${r.name} in the roster?`}
-                      onPick={(n) => void act(async () => {
-                        await api.approveRequest(r.id, n)
-                        setApproving(null)
-                      }, `${r.name} approved as ${n}`)} />
+                      onPick={(n) => void approve(r, n)} />
                   ) : (
                     <View style={st.reqActions}>
                       <Button title="Approve…" disabled={busy}

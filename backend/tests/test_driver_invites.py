@@ -23,6 +23,13 @@ Lo que NO hay que perder (decisiones del dueño, 2026-12-01):
   - código SMS: vence, 5 intentos; límites por teléfono, IP y cuenta; entrar
     con un número desconocido no revela nada;
   - desconectar saca al chofer de ESE taller y nada más;
+  - el nombre del roster escrito a mano (otras mayúsculas, espacios de más)
+    queda con la escritura del roster: de ese nombre salen las unidades;
+  - aprobar un pedido como un chofer que ya está conectado no desconecta al
+    otro teléfono sin `replace` (409 roster_connected);
+  - el mismo chofer del roster escrito de dos formas es UN chofer: ve sus
+    unidades aunque el perfil se haya escrito distinto, y nunca queda en dos
+    teléfonos; nada de eso cruza talleres;
   - las invitaciones cerradas se borran a los N días;
   - los choferes no aparecen en Settings → Users ni inician sesión como
     usuarios; la migración Alembic sube y baja limpia.
@@ -33,6 +40,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -50,8 +58,8 @@ from fastapi.testclient import TestClient            # noqa: E402
 
 from app import db                                    # noqa: E402
 from app.core import (                                # noqa: E402
-    auth, driver_invites, evidence, org_config, plans, ratelimit,
-    sms_service, tenant, tms, workflows,
+    auth, driver_invites, driver_portal, evidence, org_config, plans,
+    ratelimit, sms_service, tenant, tms, workflows,
 )
 from app.main import app                              # noqa: E402
 
@@ -695,6 +703,332 @@ def test_rate_limits():
     print("OK límites por teléfono, IP y cuenta")
 
 
+# Choferes del roster del taller A para los nombres escritos a mano.
+P_JAMES, E_JAMES = "(312) 555-0131", "+13125550131"
+P_JAMES2, E_JAMES2 = "(312) 555-0132", "+13125550132"
+P_JAMES3, E_JAMES3 = "(312) 555-0133", "+13125550133"
+P_NORA, P_HANK, P_TESS = "(312) 555-0134", "(312) 555-0135", "(312) 555-0136"
+
+
+def _roster_drivers(roster: str) -> list[dict]:
+    """Choferes conectados al taller A como `roster`, se escriba como se
+    escriba."""
+    over = client.get("/api/driver-app", headers=_staff_headers()).json()
+    return [d for d in over["drivers"]
+            if d["roster_name"].casefold() == roster.casefold()]
+
+
+def _request_to_join(phone: str, name: str) -> tuple[str, dict]:
+    """Un pedido con el código del taller A: (token del chofer, el pedido)."""
+    staff = _staff_headers()
+    code = client.get("/api/driver-app", headers=staff).json()["join"]["code"]
+    r = _join(code, phone, name=name)
+    assert r.status_code == 200, r.text
+    req = next(x for x in client.get("/api/driver-app", headers=staff)
+               .json()["requests"] if x["name"] == name)
+    return r.json()["token"], req
+
+
+def test_roster_name_as_typed():
+    """El nombre del roster escrito a mano (minúsculas, espacios de más)
+    queda con la escritura del roster: de ese nombre exacto salen las
+    unidades, y con él se cuenta "un teléfono por chofer del roster"."""
+    _loose_limits()
+    staff = _staff_headers()
+    with _as_org(ORG):
+        tms.save_driver("James Carter", {"company": "SUMMIT FREIGHT",
+                                         "truck": "733", "trailer": "T-64"})
+        tms.save_driver("Nora Whitfield", {"company": "SUMMIT FREIGHT",
+                                           "truck": "845"})
+    # Invitación: se guarda y se devuelve como lo tiene el roster.
+    r = _invite("  james   carter ")
+    assert r.status_code == 200, r.text
+    inv = r.json()
+    assert inv["invite"]["roster_name"] == "James Carter"
+    assert inv["invite"]["name"] == "James Carter" and inv["replaces"] is False
+    s1 = _join(inv["code"], P_JAMES).json()
+    assert s1["shops"][0]["roster_name"] == "James Carter"
+    assert _units(_me(s1["token"])) == ["733", "T-64"]
+    # Otra escritura del mismo nombre es el MISMO chofer: avisa que reemplaza
+    # y, al usarla en otro teléfono, el primero se desconecta.
+    inv = _invite("JAMES CARTER").json()
+    assert inv["invite"]["roster_name"] == "James Carter"
+    assert inv["replaces"] is True
+    s2 = _join(inv["code"], P_JAMES2).json()
+    assert _me(s1["token"])["shops"] == []
+    assert _units(_me(s2["token"])) == ["733", "T-64"]
+    james = _roster_drivers("James Carter")
+    assert [(d["roster_name"], d["phone"]) for d in james] == [
+        ("James Carter", E_JAMES2)]
+    # Y queda una sola invitación abierta por chofer, se escriba como sea.
+    a = _invite("james carter").json()
+    b = _invite("James  Carter").json()
+    assert _join(a["code"], P_JAMES).status_code == 410
+    open_inv = [i for i in client.get("/api/driver-app", headers=staff)
+                .json()["invites"]
+                if i["roster_name"].casefold() == "james carter"]
+    assert [(i["id"], i["roster_name"]) for i in open_inv] == [
+        (b["invite"]["id"], "James Carter")]
+    client.post(f"/api/driver-app/invites/{b['invite']['id']}/decline",
+                headers=staff)
+    # Aprobación de un pedido: igual.
+    tok, req = _request_to_join(P_NORA, "Nora W.")
+    r = client.post(f"/api/driver-app/invites/{req['id']}/approve",
+                    json={"roster_name": " nora  WHITFIELD "}, headers=staff)
+    assert r.status_code == 200, r.text
+    assert r.json()["invite"]["roster_name"] == "Nora Whitfield"
+    me = _me(tok)
+    assert me["shop"]["roster_name"] == "Nora Whitfield"
+    assert _units(me) == ["845"]
+    # Un nombre que el roster no tiene se sigue aceptando (texto libre),
+    # como se escribió y sin los espacios de más: el chofer se conecta, sin
+    # unidades. Con otra escritura sigue siendo el mismo chofer (una sola
+    # invitación abierta, avisa que reemplaza).
+    r = _invite("  Hank   Mercer ")
+    assert r.status_code == 200, r.text
+    hank = r.json()
+    assert hank["invite"]["roster_name"] == "Hank Mercer"
+    other = _invite("hank MERCER").json()
+    assert other["invite"]["roster_name"] == "hank MERCER"
+    assert _join(hank["code"], P_HANK).status_code == 410   # la reemplazó
+    hank = _invite("Hank Mercer").json()
+    assert _join(other["code"], P_HANK).status_code == 410  # y a esta también
+    sh = _join(hank["code"], P_HANK).json()
+    me = _me(sh["token"])
+    assert me["shop"]["status"] == "active" and me["shop"]["units"] == []
+    again = _invite("hank mercer").json()     # el chofer ya conectado
+    assert again["invite"]["roster_name"] == "hank mercer"
+    assert again["replaces"] is True
+    client.post(f"/api/driver-app/invites/{again['invite']['id']}/decline",
+                headers=staff)
+    # El mismo acento en otra forma Unicode (al pegar el nombre desde otro
+    # programa) es el mismo nombre.
+    with _as_org(ORG):
+        tms.save_driver("Jos\u00e9 Pe\u00f1a", {"company": "SUMMIT FREIGHT",
+                                                "truck": "977"})
+    pasted = unicodedata.normalize("NFD", "jos\u00e9  pe\u00f1a")
+    assert pasted != "jos\u00e9  pe\u00f1a"
+    inv = _invite(pasted).json()
+    assert inv["invite"]["roster_name"] == "Jos\u00e9 Pe\u00f1a"
+    # Una letra de ancho completo (teclado asiático) es la misma letra.
+    assert driver_invites.roster_key("\uff2aames  Carter") == "james carter"
+    client.post(f"/api/driver-app/invites/{inv['invite']['id']}/decline",
+                headers=staff)
+    # Con SMS y sin teléfono en el form, el del roster vivo se encuentra
+    # aunque el nombre venga escrito distinto.
+    real_roster = tms.list_drivers
+
+    async def _fake_roster() -> list[dict]:
+        return [{"name": "James Carter", "phone": P_JAMES3},
+                {"name": "Nora Whitfield", "phone": ""}]
+
+    tms.list_drivers = _fake_roster
+    SMS["on"] = True
+    try:
+        r = _invite("james  carter", send_sms=True)
+        assert r.status_code == 200, r.text
+        assert r.json()["invite"]["phone"] == E_JAMES3
+        assert r.json()["code"] in _last_sms(E_JAMES3)
+        assert _invite("nora whitfield", send_sms=True).status_code == 400
+
+        # Si dos choferes del roster coinciden con ese nombre, no se elige
+        # un teléfono: hay que escribirlo.
+        async def _twice() -> list[dict]:
+            return [{"name": "James Carter", "phone": P_JAMES3},
+                    {"name": "JAMES CARTER", "phone": P_JAMES}]
+
+        tms.list_drivers = _twice
+        sent = len(OUTBOX)
+        twice = _invite("James Carter", send_sms=True)
+        assert twice.status_code == 400, twice.text
+        assert "more than one driver" in twice.json()["detail"], twice.text
+        assert len(OUTBOX) == sent
+
+        # Igual si el roster trae dos veces el mismo nombre exacto (el ELD
+        # junta las empresas del taller) con teléfonos distintos...
+        async def _same_name() -> list[dict]:
+            return [{"name": "James Carter", "phone": P_JAMES3},
+                    {"name": "James Carter", "phone": P_JAMES}]
+
+        tms.list_drivers = _same_name
+        assert _invite("James Carter", send_sms=True).status_code == 400
+        assert len(OUTBOX) == sent
+
+        # ...pero el mismo número con otro formato es un solo teléfono.
+        async def _same_phone() -> list[dict]:
+            return [{"name": "James Carter", "phone": P_JAMES3},
+                    {"name": "James Carter", "phone": "312-555-0133"}]
+
+        tms.list_drivers = _same_phone
+        r = _invite("james carter", send_sms=True)
+        assert r.status_code == 200, r.text
+        assert r.json()["invite"]["phone"] == E_JAMES3
+        assert len(OUTBOX) == sent + 1
+        assert r.json()["code"] in _last_sms(E_JAMES3)
+    finally:
+        SMS["on"] = False
+        tms.list_drivers = real_roster
+    client.post(f"/api/driver-app/invites/{r.json()['invite']['id']}/decline",
+                headers=staff)
+    STATE["james"] = s2["token"]
+    STATE["hank"] = sh["token"]
+    print("OK el nombre del roster escrito a mano queda como en el roster")
+
+
+def test_approve_asks_before_disconnecting():
+    """Aprobar un pedido como un chofer del roster que ya está conectado
+    desconecta al otro teléfono: el server no lo hace sin `replace`."""
+    _loose_limits()
+    staff = _staff_headers()
+    old = STATE["james"]                       # James Carter, en P_JAMES2
+    tok, req = _request_to_join(P_JAMES3, "J. Carter")
+    approve = f"/api/driver-app/invites/{req['id']}/approve"
+    r = client.post(approve, json={"roster_name": "james carter"},
+                    headers=staff)
+    assert r.status_code == 409 and r.json()["code"] == "roster_connected"
+    assert "James Carter" in r.json()["detail"]
+    # No cambió nada: el pedido sigue esperando y el otro teléfono conectado.
+    over = client.get("/api/driver-app", headers=staff).json()
+    assert [x["status"] for x in over["requests"]
+            if x["id"] == req["id"]] == ["waiting"]
+    assert [d["phone"] for d in _roster_drivers("James Carter")] == [E_JAMES2]
+    assert _units(_me(old)) == ["733", "T-64"]
+    assert _me(tok)["shop"]["status"] == "pending_approval"
+    r = client.post(approve, json={"roster_name": "james carter",
+                                   "replace": False}, headers=staff)
+    assert r.status_code == 409 and r.json()["code"] == "roster_connected"
+    # Con `replace` (el taller ya confirmó) hace lo de siempre.
+    r = client.post(approve, json={"roster_name": "james carter",
+                                   "replace": True}, headers=staff)
+    assert r.status_code == 200, r.text
+    assert r.json()["invite"]["roster_name"] == "James Carter"
+    assert _me(old)["shops"] == []
+    assert _units(_me(tok)) == ["733", "T-64"]
+    assert [d["phone"] for d in _roster_drivers("James Carter")] == [E_JAMES3]
+    # Un chofer del roster que nadie tiene conectado se aprueba sin
+    # `replace`.
+    with _as_org(ORG):
+        tms.save_driver("Tess Navarro", {"company": "SUMMIT FREIGHT",
+                                         "truck": "921"})
+    tok, req = _request_to_join(P_TESS, "Tess N.")
+    r = client.post(f"/api/driver-app/invites/{req['id']}/approve",
+                    json={"roster_name": "Tess Navarro"}, headers=staff)
+    assert r.status_code == 200, r.text
+    assert _units(_me(tok)) == ["921"]
+    print("OK aprobar como un chofer ya conectado pide confirmación")
+
+
+P_HANK2, E_HANK2 = "(312) 555-0137", "+13125550137"
+P_HANK3, E_HANK3 = "(312) 555-0138", "+13125550138"
+P_IVY, P_IVY2, E_IVY2 = "(312) 555-0139", "(312) 555-0140", "+13125550140"
+P_HANK4 = "(312) 555-0141"
+
+
+def test_same_driver_under_any_spelling():
+    """El mismo chofer del roster escrito de dos formas es UN chofer: ve sus
+    unidades aunque su perfil del roster se haya escrito distinto (o se haya
+    creado después), y nunca queda conectado en dos teléfonos."""
+    _loose_limits()
+    staff = _staff_headers()
+    # Hank Mercer se conectó con el nombre escrito a mano, sin perfil. El
+    # taller arma después su perfil, escrito de otra forma: ve su camión sin
+    # que lo vuelvan a invitar.
+    old = STATE["hank"]
+    assert _me(old)["shop"]["units"] == []
+    with _as_org(ORG):
+        tms.save_driver("HANK MERCER", {"company": "SUMMIT FREIGHT",
+                                        "truck": "950"})
+    me = _me(old)
+    assert _units(me) == ["950"] and me["shop"]["company"] == "SUMMIT FREIGHT"
+    # Su inspección sale con el nombre del roster (el que el taller reconoce).
+    r = client.post("/api/me/walkarounds", json={"unit": "950"},
+                    headers=_h(old))
+    assert r.status_code == 200, r.text
+    assert r.json()["driver"] == "HANK MERCER"
+    # Un código nuevo para él, escrito de una tercera forma: es el mismo
+    # chofer (avisa que reemplaza) y queda con la escritura del perfil.
+    inv = _invite("hank  mercer").json()
+    assert inv["invite"]["roster_name"] == "HANK MERCER"
+    assert inv["replaces"] is True
+    # Un pedido aprobado como él tampoco lo desconecta sin `replace`.
+    tok, req = _request_to_join(P_HANK3, "H. Mercer")
+    approve = f"/api/driver-app/invites/{req['id']}/approve"
+    r = client.post(approve, json={"roster_name": "Hank Mercer"},
+                    headers=staff)
+    assert r.status_code == 409 and r.json()["code"] == "roster_connected"
+    assert "HANK MERCER" in r.json()["detail"]
+    assert _units(_me(old)) == ["950"]
+    # Al usar el código en otro teléfono, el primero se desconecta: un solo
+    # teléfono para ese chofer, se haya escrito como se haya escrito.
+    s2 = _join(inv["code"], P_HANK2).json()
+    assert _me(old)["shops"] == []
+    assert _units(_me(s2["token"])) == ["950"]
+    assert [(d["roster_name"], d["phone"])
+            for d in _roster_drivers("hank mercer")] == [
+        ("HANK MERCER", E_HANK2)]
+    # Y con `replace` el pedido pasa a ser ese chofer.
+    r = client.post(approve, json={"roster_name": "Hank Mercer",
+                                   "replace": True}, headers=staff)
+    assert r.status_code == 200, r.text
+    assert r.json()["invite"]["roster_name"] == "HANK MERCER"
+    assert _me(s2["token"])["shops"] == []
+    assert _units(_me(tok)) == ["950"]
+    assert [(d["roster_name"], d["phone"])
+            for d in _roster_drivers("hank mercer")] == [
+        ("HANK MERCER", E_HANK3)]
+    # Dos perfiles que solo difieren en mayúsculas: no se adivina cuál es.
+    # El nombre queda como vino y el chofer, sin unidades, hasta que el
+    # taller lo escribe igual que uno de los dos.
+    with _as_org(ORG):
+        tms.save_driver("Ivy Lang", {"company": "SUMMIT FREIGHT",
+                                     "truck": "961"})
+        tms.save_driver("IVY LANG", {"company": "SUMMIT FREIGHT",
+                                     "truck": "962"})
+    inv = _invite("ivy lang").json()
+    assert inv["invite"]["roster_name"] == "ivy lang"
+    assert inv["replaces"] is False
+    s1 = _join(inv["code"], P_IVY).json()
+    me = _me(s1["token"])
+    assert me["shop"]["status"] == "active" and me["shop"]["units"] == []
+    inv = _invite("IVY LANG").json()
+    assert inv["invite"]["roster_name"] == "IVY LANG"
+    assert inv["replaces"] is True              # sigue siendo un solo teléfono
+    s2 = _join(inv["code"], P_IVY2).json()
+    assert _me(s1["token"])["shops"] == []
+    assert _units(_me(s2["token"])) == ["962"]
+    assert [(d["roster_name"], d["phone"])
+            for d in _roster_drivers("ivy lang")] == [("IVY LANG", E_IVY2)]
+    # Nada de esto cruza talleres: en el taller B "hank mercer" es otro
+    # chofer. No toma la escritura ni el camión del de A, no lo desconecta
+    # y no le cierra su invitación abierta.
+    hb = _staff_headers("dispatcher", org_id=_org_b())
+    mine = _invite("Hank Mercer").json()
+    assert mine["invite"]["roster_name"] == "HANK MERCER"
+    inv = _invite("hank mercer", headers=hb).json()
+    assert inv["invite"]["roster_name"] == "hank mercer"
+    assert inv["replaces"] is False
+    sb = _join(inv["code"], P_HANK4).json()
+    assert _me(sb["token"])["shop"]["units"] == []
+    # Lo mismo sin un taller en el contexto, donde el único filtro que queda
+    # es el org_id explícito de cada consulta.
+    assert tenant.get_current_org() is None
+    with db.SessionLocal() as s:
+        assert driver_invites._roster_name(
+            s, _org_b(), "hank mercer") == "hank mercer"
+        b_user = s.query(db.User).filter(
+            db.User.org_id == _org_b(), db.User.role == "driver",
+            db.User.driver_key == "hank mercer").one()
+        s.expunge(b_user)
+    assert driver_portal._assignment(b_user) == ([], "")
+    assert _units(_me(tok)) == ["950"]
+    assert mine["invite"]["id"] in [
+        i["id"] for i in client.get("/api/driver-app", headers=staff)
+        .json()["invites"]]
+    client.post(f"/api/driver-app/invites/{mine['invite']['id']}/decline",
+                headers=staff)
+    print("OK el mismo chofer escrito de dos formas es un solo chofer")
+
+
 def test_purge():
     now = datetime.now()
     with db.SessionLocal() as s:
@@ -834,6 +1168,9 @@ if __name__ == "__main__":
     test_new_phone_with_many_shops_without_sms()
     test_with_sms()
     test_rate_limits()
+    test_roster_name_as_typed()
+    test_approve_asks_before_disconnecting()
+    test_same_driver_under_any_spelling()
     test_purge()
     test_drivers_hidden_from_users()
     test_alembic_migration()

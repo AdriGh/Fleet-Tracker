@@ -5,12 +5,13 @@
 // uno. Cada taller maneja su conexión desde Settings → Driver app.
 import { router } from 'expo-router'
 import { useState } from 'react'
-import { Alert, Platform, StyleSheet, Text, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
 
 import {
   Body, Button, Card, ErrorText, Eyebrow, Screen, Title,
 } from '@/components/ui'
 import type { DriverShop } from '@/lib/api'
+import { confirm } from '@/lib/confirm'
 import { useSession } from '@/lib/session'
 import { colors } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
@@ -22,19 +23,6 @@ function Row({ label, value }: { label: string; value: string }) {
       <Text style={st.value}>{value}</Text>
     </View>
   )
-}
-
-/** Confirmación nativa (en web, la del navegador). */
-function confirm(title: string, message: string, ok: string): Promise<boolean> {
-  if (Platform.OS === 'web') {
-    return Promise.resolve(globalThis.confirm?.(`${title}\n\n${message}`) ?? false)
-  }
-  return new Promise((resolve) => {
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-      { text: ok, style: 'destructive', onPress: () => resolve(true) },
-    ])
-  })
 }
 
 function shopState(s: DriverShop): string {

@@ -59,6 +59,7 @@ import hmac
 import json
 import re
 import secrets
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
@@ -67,7 +68,7 @@ from sqlalchemy import and_, delete, or_, select
 from .. import config
 from ..db import (
     DriverAccount, DriverInvite, DriverOtp, Organization, OrgSetting,
-    SessionLocal, User,
+    SessionLocal, TmsDriver, User,
 )
 from . import auth, org_config, plans, sms_service, tenant
 
@@ -438,20 +439,70 @@ def _attach(session, account: DriverAccount, org_id: int, *, name: str,
     return m
 
 
+def roster_key(name: str) -> str:
+    """Clave para comparar nombres del roster: el mismo nombre con otras
+    mayúsculas, con espacios de más o con los acentos en otra forma Unicode
+    (al pegarlo desde otro programa) es el mismo. Los acentos sí cuentan.
+    (No es contacts.name_key, que además quita acentos y signos.)"""
+    name = unicodedata.normalize("NFKC", name or "")
+    return re.sub(r"\s+", " ", name).strip().casefold()
+
+
+def _roster_name(session, org_id: int, raw: str) -> str:
+    """Cómo escribe el taller el nombre de un chofer del roster.
+
+    Las unidades del chofer salen del perfil del roster con ese nombre
+    (driver_portal._roster_profile). Por eso lo que llega escrito a mano
+    ("james  carter") se guarda con la escritura del perfil (TmsDriver) que
+    coincide según roster_key: si hay un perfil escrito igual, queda así; si
+    hay uno solo y está escrito distinto, se usa la escritura del perfil; si
+    hay varios que solo difieren en eso, no se adivina y queda como vino. Un
+    nombre sin perfil se acepta tal cual, con los espacios colapsados (el
+    texto libre es una decisión de diseño). Solo mira los perfiles
+    guardados: el roster vivo del ELD no se consulta."""
+    name = re.sub(r"\s+", " ", raw or "").strip()[:128]
+    key = roster_key(name)
+    if not key:
+        return ""
+    hits = {n for n in session.scalars(select(TmsDriver.name).where(
+                TmsDriver.org_id == org_id)).all()
+            if roster_key(n) == key}
+    return hits.pop() if len(hits) == 1 and name not in hits else name
+
+
+def _same_driver(session, org_id: int, roster_name: str) -> list[User]:
+    """Choferes ACTIVOS del taller conectados como ese chofer del roster,
+    esté escrito como esté: el mismo nombre con otras mayúsculas o espacios
+    es el mismo chofer (así dos escrituras nunca son dos teléfonos)."""
+    key = roster_key(roster_name)
+    if not key:
+        return []
+    return [u for u in session.scalars(select(User).where(
+                User.org_id == org_id, User.role == auth.DRIVER_ROLE,
+                User.active.is_(True))).all()
+            if roster_key(u.driver_key) == key]
+
+
+def _unused_invites(session, org_id: int,
+                    roster_name: str) -> list[DriverInvite]:
+    """Invitaciones (camino A) sin usar para ese chofer del roster, esté
+    escrito como esté."""
+    key = roster_key(roster_name)
+    return [i for i in session.scalars(select(DriverInvite).where(
+                DriverInvite.org_id == org_id, DriverInvite.kind == INVITE,
+                DriverInvite.status == PENDING)).all()
+            if roster_key(i.roster_name) == key]
+
+
 def _retire_roster(session, org_id: int, roster_name: str,
                    keep_user: int) -> None:
     """Una cuenta por chofer del roster: si otra ya era ese chofer (cambió
     de teléfono) deja de serlo en este taller, y se cierran las otras
     invitaciones abiertas para ese chofer."""
-    for other in session.scalars(select(User).where(
-            User.org_id == org_id, User.role == auth.DRIVER_ROLE,
-            User.driver_key == roster_name, User.id != keep_user,
-            User.active.is_(True))).all():
-        other.active = False
-    for inv in session.scalars(select(DriverInvite).where(
-            DriverInvite.org_id == org_id, DriverInvite.kind == INVITE,
-            DriverInvite.status == PENDING,
-            DriverInvite.roster_name == roster_name)).all():
+    for other in _same_driver(session, org_id, roster_name):
+        if other.id != keep_user:
+            other.active = False
+    for inv in _unused_invites(session, org_id, roster_name):
         inv.status = REVOKED
 
 
@@ -606,13 +657,9 @@ def create_invite(org_id: int, roster_name: str, phone: str = "",
     code = _fmt_invite_code(raw)
     now = _now()
     with SessionLocal() as session:
-        connected = session.scalar(select(User).where(
-            User.org_id == org_id, User.role == auth.DRIVER_ROLE,
-            User.active.is_(True), User.driver_key == roster_name))
-        for old in session.scalars(select(DriverInvite).where(
-                DriverInvite.org_id == org_id, DriverInvite.kind == INVITE,
-                DriverInvite.status == PENDING,
-                DriverInvite.roster_name == roster_name)).all():
+        roster_name = _roster_name(session, org_id, roster_name)
+        replaces = bool(_same_driver(session, org_id, roster_name))
+        for old in _unused_invites(session, org_id, roster_name):
             old.status = REVOKED
         inv = DriverInvite(
             org_id=org_id, kind=INVITE, status=PENDING,
@@ -622,7 +669,6 @@ def create_invite(org_id: int, roster_name: str, phone: str = "",
         session.add(inv)
         session.commit()
         out = _invite_dict(inv, mask=False)
-        replaces = connected is not None
     link = invite_link(invite_code=code)
     message = invite_message(shop_name(org_id), code, link)
     sms = None
@@ -632,13 +678,17 @@ def create_invite(org_id: int, roster_name: str, phone: str = "",
             "sms": sms, "replaces": replaces}
 
 
-def approve(org_id: int, invite_id: int, roster_name: str) -> dict:
+def approve(org_id: int, invite_id: int, roster_name: str,
+            replace: bool = False) -> dict:
     """Camino B: el taller acepta un pedido y lo empareja con un chofer del
-    roster (de ahí salen sus unidades)."""
+    roster (de ahí salen sus unidades). Si otro teléfono ya está conectado
+    como ese chofer, aprobar lo desconecta: sin `replace` no se hace
+    (409 roster_connected, para que la app pregunte antes)."""
     roster_name = re.sub(r"\s+", " ", roster_name or "").strip()[:128]
     if not roster_name:
         raise InviteError("Pick the roster driver this person is.")
     with SessionLocal() as session:
+        roster_name = _roster_name(session, org_id, roster_name)
         req = session.get(DriverInvite, invite_id)
         if req is None or req.org_id != org_id or req.kind != REQUEST:
             raise InviteError("Request not found.", 404)
@@ -650,6 +700,13 @@ def approve(org_id: int, invite_id: int, roster_name: str) -> dict:
                 or member.role != auth.DRIVER_ROLE or not member.active:
             raise InviteError("This driver left before you approved them.",
                               409)
+        if not replace and any(
+                u.id != member.id
+                for u in _same_driver(session, org_id, roster_name)):
+            raise InviteError(
+                f"{roster_name} is already connected on another phone. "
+                f"Approving this request disconnects that phone.", 409,
+                "roster_connected")
         member.driver_key = roster_name
         _retire_roster(session, org_id, roster_name, keep_user=member.id)
         req.status, req.roster_name = ACCEPTED, roster_name

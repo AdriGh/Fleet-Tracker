@@ -2952,10 +2952,23 @@ async def driver_app_invite(body: DriverInviteIn, request: Request):
     phone = body.phone.strip()
     if not phone and body.send_sms:
         # Sin teléfono en el form: el del roster (quien no ve PII no lo
-        # tiene en pantalla, pero el SMS puede salir igual).
-        roster = {d["name"]: d for d in await tms.list_drivers()}
-        phone = str((roster.get(body.roster_name.strip()) or {})
-                    .get("phone") or "")
+        # tiene en pantalla, pero el SMS puede salir igual). El nombre se
+        # busca como lo compara la invitación (sin mirar mayúsculas ni
+        # espacios de más). Si así el roster trae más de un teléfono (dos
+        # choferes, o el mismo en dos empresas del ELD con datos distintos),
+        # no se elige uno: hay que escribirlo.
+        want = driver_invites.roster_key(body.roster_name)
+        found = [str(d.get("phone") or "").strip()
+                 for d in await tms.list_drivers()
+                 if driver_invites.roster_key(d["name"]) == want]
+        # El mismo número con otro formato es el mismo teléfono.
+        phones = {sms_service.to_e164(p) or p: p for p in found}
+        if len(phones) > 1:
+            raise HTTPException(
+                status_code=400,
+                detail="The roster has more than one driver with this name. "
+                       "Type the phone number.")
+        phone = next(iter(phones.values()), "")
         if not phone:
             raise HTTPException(
                 status_code=400,
@@ -2974,6 +2987,7 @@ async def driver_app_invite(body: DriverInviteIn, request: Request):
 
 class DriverApproveIn(BaseModel):
     roster_name: str = Field(max_length=128)
+    replace: bool = False       # desconectar al teléfono que ya era ese chofer
 
 
 @router.post("/driver-app/invites/{invite_id}/approve")
@@ -2981,7 +2995,8 @@ def driver_app_approve(invite_id: int, body: DriverApproveIn,
                        request: Request):
     _user, org_id = _staff_org(request)
     try:
-        return driver_invites.approve(org_id, invite_id, body.roster_name)
+        return driver_invites.approve(org_id, invite_id, body.roster_name,
+                                      replace=body.replace)
     except driver_invites.InviteError as exc:
         return _invite_response(exc)
 

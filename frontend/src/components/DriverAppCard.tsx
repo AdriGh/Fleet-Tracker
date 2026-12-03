@@ -13,8 +13,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import QRCode from 'qrcode'
 import {
-  approveDriverRequest, declineDriverInvite, disconnectDriver, getDriverApp,
-  inviteDriver, listTmsDrivers, updateDriverJoinCode,
+  approveDriverRequest, declineDriverInvite, disconnectDriver, DriverAppError,
+  getDriverApp, inviteDriver, listTmsDrivers, updateDriverJoinCode,
   type DriverInvite, type TmsDriverRow,
 } from '../api'
 import { usePerms } from '../perms'
@@ -37,10 +37,31 @@ function fmtPhone(phone: string): string {
   return m ? `(${m[1]}) ${m[2]}-${m[3]}` : phone
 }
 
-/** Chofer del roster que coincide con el nombre que escribió el chofer. */
+/** Sin espacios de más: así guarda los nombres el server. */
+const tidyName = (name: string) => name.trim().replace(/\s+/g, ' ')
+
+/** Para comparar nombres casi como el server (roster_key): sin mirar
+ *  mayúsculas, espacios de más ni la forma Unicode en que vino escrito un
+ *  acento. El paso por mayúsculas junta ß con SS y las dos sigmas griegas,
+ *  como el casefold del server. */
+const nameKey = (name: string) =>
+  tidyName(name.normalize('NFKC')).toUpperCase().toLowerCase()
+
+/** Choferes del roster que coinciden con un nombre escrito a mano. */
+function rosterHits(name: string, roster: TmsDriverRow[]): TmsDriverRow[] {
+  const key = nameKey(name)
+  return roster.filter((d) => nameKey(d.name) === key)
+}
+
+/** Chofer del roster que coincide con un nombre escrito a mano (por el
+ *  chofer o por el taller). Si coinciden varios, solo el que está escrito
+ *  igual. '' si no hay. */
 function guessRoster(name: string, roster: TmsDriverRow[]): string {
-  const n = name.trim().toLowerCase()
-  return roster.find((d) => d.name.toLowerCase() === n)?.name ?? ''
+  const typed = tidyName(name)
+  const hits = rosterHits(typed, roster)
+  const hit = hits.find((d) => d.name === typed)
+    ?? (hits.length === 1 ? hits[0] : undefined)
+  return hit?.name ?? ''
 }
 
 /** Hoja de compartir del sistema (teléfono, Windows, Mac) o, si no hay,
@@ -132,8 +153,11 @@ export default function DriverAppCard() {
   const included = plan.has('driver_app')
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
+  // Un pedido nuevo tiene que aparecer solo (el aviso "N waiting" sale de
+  // acá): se refresca cada 30 s con la ventana a la vista y al volver a ella.
   const q = useQuery({ queryKey: ['driver-app'], queryFn: getDriverApp,
-    enabled: perms.can('tms.edit') && included })
+    enabled: perms.can('tms.edit') && included,
+    refetchInterval: 30_000, refetchOnWindowFocus: 'always' })
   const rosterQ = useQuery({ queryKey: ['tms-drivers'],
     queryFn: listTmsDrivers, enabled: open && included })
   const roster = useMemo(() => rosterQ.data ?? [], [rosterQ.data])
@@ -185,6 +209,27 @@ export default function DriverAppCard() {
     }
   }
 
+  /** Lo escrito a mano → el nombre que se manda. Si coincide con un chofer
+   *  del roster (sin mirar mayúsculas ni espacios de más), su escritura: de
+   *  ese nombre salen las unidades. Si el roster cargó y no está (o hay
+   *  varios con ese nombre y ninguno escrito igual), pregunta antes de
+   *  seguir (null = canceló). Sin roster a la vista no pregunta ni bloquea:
+   *  el server acepta el texto libre. */
+  function rosterNameFor(typed: string): string | null {
+    const name = tidyName(typed)
+    const hit = guessRoster(name, roster)
+    if (hit) return hit
+    if (roster.length === 0) return name
+    const ask = rosterHits(name, roster).length > 1
+      ? `The roster has more than one driver named ${name}. They’ll connect, `
+        + 'but they may not see a truck unless you pick one of them from '
+        + 'the list. Use this name anyway?'
+      : `${name} isn’t in the roster. They’ll connect, but they won’t see a `
+        + 'truck until the roster has a driver with that name. Use this name '
+        + 'anyway?'
+    return window.confirm(ask) ? name : null
+  }
+
   /** Código nuevo para un chofer del roster (invitar, reemplazar uno
    *  perdido o entrar en un teléfono nuevo). */
   async function makeCode(name: string, phone: string) {
@@ -194,12 +239,41 @@ export default function DriverAppCard() {
       // El del server ya viene en E.164 (salvo enmascarado, sin pii.view).
       const known = out.invite.phone && !isMasked(out.invite.phone)
         ? out.invite.phone : phone
-      setShare({ who: name, code: out.code, message: out.message,
+      // El nombre, como lo guardó el server (la escritura del roster).
+      setShare({ who: out.invite.roster_name || name, code: out.code,
+        message: out.message,
         phone: known, inviteId: out.invite.id, replaces: out.replaces })
       refresh()
       setRName(''); setRPhone('')
     } catch (e) {
       notifyErr('Couldn’t make the code', e)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /** Aprueba un pedido como un chofer del roster. Si otro teléfono ya está
+   *  conectado como ese chofer, el server no lo desconecta sin preguntar:
+   *  avisa (roster_connected) y recién con el OK se reintenta. */
+  async function approve(r: DriverInvite, typed: string) {
+    const name = rosterNameFor(typed)
+    if (name === null) return
+    setBusy(`approve:${r.id}`)
+    try {
+      let out
+      try {
+        out = await approveDriverRequest(r.id, name)
+      } catch (e) {
+        if (!(e instanceof DriverAppError) || e.code !== 'roster_connected')
+          throw e
+        if (!window.confirm(`${e.message} Approve anyway?`)) return
+        out = await approveDriverRequest(r.id, name, true)
+      }
+      refresh()
+      notifyOk(`${r.name} approved`,
+        `Connected as ${out.invite.roster_name || name}`)
+    } catch (e) {
+      notifyErr('Couldn’t do that', e)
     } finally {
       setBusy(null)
     }
@@ -337,7 +411,10 @@ export default function DriverAppCard() {
                   value={rPhone} onChange={(e) => setRPhone(e.target.value)} />
                 <button className="btn btn-primary btn-xs"
                   disabled={!rName.trim() || busy !== null}
-                  onClick={() => makeCode(rName.trim(), rPhone.trim())}>
+                  onClick={() => {
+                    const name = rosterNameFor(rName)
+                    if (name !== null) void makeCode(name, rPhone.trim())
+                  }}>
                   {busy?.startsWith('invite:') ? 'Making…' : 'Make code'}
                 </button>
               </div>
@@ -437,10 +514,7 @@ export default function DriverAppCard() {
                             <td className="drv-actions">
                               <button className="btn btn-primary btn-xs"
                                 disabled={!pick.trim() || busy !== null}
-                                onClick={() => run(`approve:${r.id}`,
-                                  () => approveDriverRequest(r.id, pick.trim()),
-                                  `${r.name} approved`,
-                                  `Connected as ${pick.trim()}`)}>
+                                onClick={() => void approve(r, pick)}>
                                 Approve
                               </button>
                               <button className="btn btn-ghost btn-xs"
