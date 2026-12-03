@@ -58,7 +58,7 @@ h = {"Authorization": "Bearer " + auth.issue_token(user["id"])}
 c = TestClient(app)
 r = c.post("/api/parts-requests", headers=h, json={
     "part_number": "FLT-100", "description": "Oil filter", "qty": 2,
-    "vendor": "Llano Parts Supply"})
+    "vendor": "Acme Parts"})
 assert r.status_code == 200, r.text
 r = c.get("/api/parts-requests", headers=h)
 assert r.status_code == 200, r.text
@@ -159,7 +159,7 @@ def test_adopted_create_all_database():
         "INSERT INTO parts_request (part_number, description, qty, "
         "unit_cost, vendor, source, source_ref, requested_by, status, "
         "created_at, org_id) VALUES ('BRK-22', 'Brake chamber', 1, 0, "
-        "'Llano Parts Supply', 'manual', '', '', 'pending', "
+        "'Acme Parts', 'manual', '', '', 'pending', "
         "'2026-12-02 08:00:00', ?)", (org,))
     con.commit()
     con.close()
