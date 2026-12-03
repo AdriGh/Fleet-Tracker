@@ -1,7 +1,7 @@
 """org plan: organization.plan (basic | fleet | premium)
 
 Revision ID: c9d0e1f2a3b4
-Revises: b8c9d0e1f2a3
+Revises: a9b8c7d6e5f4
 Create Date: 2026-12-01 12:00:00.000000
 
 v2.20: el sitio vende tres planes y la app tiene que respetarlos (ver
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 
 revision: str = 'c9d0e1f2a3b4'
-down_revision: Union[str, Sequence[str], None] = 'b8c9d0e1f2a3'
+down_revision: Union[str, Sequence[str], None] = 'a9b8c7d6e5f4'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

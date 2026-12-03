@@ -45,13 +45,29 @@ facturación: solo el plan por organización y su enforcement.
   SQLite de dev vieja y la migración).
 
 ### Nota
-- Migración Alembic `c9d0e1f2a3b4`: las orgs existentes quedan en **Fleet**
-  (lo que la app traía hasta hoy). En SQLite de dev, `_migrate` agrega la
-  columna; `ensure_default_org` ya no lee la entidad completa para no
-  tropezar con la columna faltante antes de esa migración.
+- Migración Alembic `c9d0e1f2a3b4`, encima de `a9b8c7d6e5f4` (2.19.1): las
+  orgs existentes quedan en **Fleet** (lo que la app traía hasta hoy). En
+  SQLite de dev, `_migrate` agrega la columna; `ensure_default_org` ya no
+  lee la entidad completa para no tropezar con la columna faltante antes de
+  esa migración.
 - Pendiente del dueño: el número del tope de Fleet, el plan por defecto de
   las orgs existentes y nuevas, y si Premium queda exento del límite
   anti-abuso SEC-3 (150 escaneos por usuario por día).
+
+## [2.19.1] - 2026-12-02
+
+### Corregido
+- **La cola de pedidos de partes de Purchasing faltaba en las bases armadas
+  con Alembic.** La tabla `parts_request` (v1.46.0) y el índice
+  `ix_purchase_order_backorder_of_po_id` (v2.3.0) estaban en los modelos,
+  pero ninguna migración los creaba. Desde OPS-2 (v1.31.0) el contenedor
+  arma el esquema solo con Alembic, así que en una base así
+  `/api/parts-requests` fallaba con "no such table". En dev no se notaba,
+  porque `create_all` crea la tabla.
+- Migración Alembic `a9b8c7d6e5f4`, encima de `b8c9d0e1f2a3`. Crea la tabla
+  y los índices solo si faltan, así que una base creada con `create_all` y
+  adoptada con `stamp` sube sin cambios.
+- Test `test_parts_request_migration.py` (3 casos).
 
 ## [2.19.0] - 2026-08-28
 
