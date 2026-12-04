@@ -747,7 +747,8 @@ export interface OrgBranding {
 // Basic · Fleet · Premium. El backend corta con 403 lo que el plan no trae
 // (core/plans.py); acá solo se usa para ocultar o avisar.
 export type PlanId = 'basic' | 'fleet' | 'premium'
-export type PlanFeature = 'cold_chain' | 'ai_scan' | 'live_map' | 'driver_notices'
+export type PlanFeature =
+  | 'cold_chain' | 'ai_scan' | 'live_map' | 'driver_notices' | 'driver_app'
 
 export interface PlanInfo {
   id: PlanId
@@ -3178,4 +3179,111 @@ export async function getPmCompliance(): Promise<{
   const res = await fetch('/api/reports/pm-compliance')
   if (!res.ok) throw new Error(await readError(res))
   return res.json()
+}
+
+// ----- App de choferes (v2.23, docs/APP-MOVIL.md §3) ----------------------
+// A: el taller genera un código de un solo uso para un chofer del roster y
+// lo comparte (o lo manda por SMS con Twilio). B: el chofer pide unirse con
+// el código del taller y el taller lo aprueba. El chofer tiene una cuenta y
+// puede estar en varios talleres; solo usa la app móvil (/api/me/*).
+// Viene en Fleet y Premium.
+export interface DriverInvite {
+  id: number
+  kind: 'invite' | 'request'
+  status: 'pending' | 'waiting' | 'accepted' | 'revoked' | 'rejected'
+  roster_name: string
+  name: string
+  phone: string
+  created_at: string
+  expires_at: string | null
+  expired: boolean
+  phone_verified?: boolean      // pedidos: número confirmado por SMS
+}
+
+export interface DriverAppDriver {
+  id: number
+  name: string
+  roster_name: string
+  phone: string
+  phone_verified: boolean
+  since: string
+}
+
+export interface DriverAppOverview {
+  join: { code: string; enabled: boolean; link: string; message: string }
+  invites: DriverInvite[]
+  requests: DriverInvite[]
+  drivers: DriverAppDriver[]
+  /** live = Twilio enviando · test = dry run · off = sin Twilio. */
+  sms: { mode: 'live' | 'test' | 'off'; on: boolean }
+  invite_days: number
+  pii_masked: boolean
+}
+
+/** Error de /api/driver-app: el mensaje de siempre y, cuando la tarjeta
+ *  tiene que reaccionar, el `code` del server (roster_connected…). */
+export class DriverAppError extends Error {
+  code: string
+  constructor(message: string, code = '') {
+    super(message)
+    this.code = code
+  }
+}
+
+async function postDriverApp<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api/driver-app${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  })
+  if (!res.ok) {
+    const data = await res.clone().json().catch(() => null)
+    throw new DriverAppError(await readError(res),
+      typeof data?.code === 'string' ? data.code : '')
+  }
+  return res.json()
+}
+
+export async function getDriverApp(): Promise<DriverAppOverview> {
+  const res = await fetch('/api/driver-app')
+  if (!res.ok) throw new Error(await readError(res))
+  return res.json()
+}
+
+/** Código de un solo uso para un chofer del roster, con el mensaje para
+ *  compartir. Con `sendSms` (solo con Twilio) además sale por SMS; sin
+ *  `phone`, al del roster. */
+export function inviteDriver(roster_name: string, phone: string,
+  sendSms = false) {
+  return postDriverApp<{
+    invite: DriverInvite
+    code: string
+    link: string
+    message: string
+    sms: { ok: boolean; simulated: boolean; error: string } | null
+    replaces: boolean
+  }>('/invites', { roster_name, phone, send_sms: sendSms })
+}
+
+/** Aprueba un pedido como un chofer del roster. Si otro teléfono ya está
+ *  conectado como ese chofer, el server responde `roster_connected` y no
+ *  cambia nada: con `replace` (después de preguntar) lo desconecta. */
+export function approveDriverRequest(id: number, roster_name: string,
+  replace = false) {
+  return postDriverApp<{ invite: DriverInvite }>(
+    `/invites/${id}/approve`, { roster_name, replace })
+}
+
+export function declineDriverInvite(id: number) {
+  return postDriverApp<{ invite: DriverInvite }>(`/invites/${id}/decline`)
+}
+
+export function disconnectDriver(userId: number) {
+  return postDriverApp<{ ok: boolean }>(`/drivers/${userId}/disconnect`)
+}
+
+export function updateDriverJoinCode(
+  body: { enabled?: boolean; rotate?: boolean },
+) {
+  return postDriverApp<DriverAppOverview['join']>('/join-code', body)
 }

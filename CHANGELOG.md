@@ -7,6 +7,96 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.23.0] - 2026-12-01
+
+Los choferes entran a la app móvil con un código que les manda su taller
+(propuestas A + B de `docs/APP-MOVIL.md`), con las decisiones del dueño: el
+taller genera los códigos y los comparte (Twilio es opcional), una cuenta
+por chofer con varios talleres y la app de chofer en Fleet y Premium. El
+taller paga; el chofer solo necesita su teléfono, sin contraseña.
+
+### Agregado
+- **A — código de invitación para un chofer del roster.** *Settings →
+  Driver app* (quien tiene `tms.edit`) genera un código de un solo uso (7
+  días) con el mensaje listo para mandar: botón de compartir del sistema,
+  WhatsApp, email o copiar; con Twilio, también por SMS. El chofer lo
+  escribe en la app (o abre el link) y ve su unidad enseguida. Sirve también
+  para un teléfono nuevo (*New phone code*).
+- **B — código del taller (o su QR) con aprobación.** Cada taller tiene un
+  código (`BRAZ-7K4QM`) que se puede compartir, apagar o cambiar. El chofer
+  lo escribe con su nombre y queda esperando; el taller lo aprueba
+  emparejándolo con un chofer del roster, o lo rechaza.
+- **Una cuenta por chofer, varios talleres.** El chofer suma otro taller con
+  su código (*Add a shop*), elige el taller arriba de *My unit* y puede
+  dejar uno. Cada taller ve y desconecta solo a sus choferes.
+- **Con SMS (Twilio):** entrar con un código además confirma el número, y se
+  puede volver a entrar solo con el número.
+- **API del chofer** (`/api/me/*`, taller elegido con `X-Rigsmith-Shop`):
+  sus unidades (camión y tráiler del roster), diagrama con la última
+  calificación de cada llanta, próximo PM, inspección DOT, órdenes abiertas
+  en el taller (solo para ver; sin costos) y problemas ya reportados;
+  walkaround solo sobre sus unidades y solo de sus corridas
+  (`walkaround.user_id`).
+- **App móvil:** entrar con código (o con el número si hay SMS), espera de
+  aprobación, *My unit* con selector de talleres, *Add a shop*, cuenta con
+  sus talleres, e inspección de sus unidades. El personal del taller genera
+  y comparte códigos desde el teléfono (*Account → Invite drivers*) y
+  aprueba pedidos.
+- **Plan:** la app de chofer es la función `driver_app` de Fleet y Premium.
+  En Basic, la tarjeta muestra el aviso del plan y el backend corta con 403.
+- **Retención:** las invitaciones y pedidos cerrados se borran a los 90 días
+  (`FLEET_DRIVER_INVITE_RETENTION_DAYS`; 0 = nunca).
+- Migración Alembic `e1f2a3b4c5d6` (`driver_account`, `user.driver_key` y
+  `user.driver_account_id`, `driver_invite`, `driver_otp`,
+  `walkaround.user_id`) y paridad en la SQLite de dev.
+- `FLEET_DRIVER_APP_LINK`: base del link que abre la app con el código (por
+  defecto el deep link `rigsmith://join`).
+- Test `test_driver_invites.py` (20 casos).
+
+### Seguridad
+- La sesión del chofer es de su cuenta y solo sirve en `/api/me/*`: el resto
+  de la API le responde 403 (`driver_only`), lectura incluida. Las filas de
+  membresía no inician sesión.
+- Códigos de invitación y SMS guardados como HMAC. Un código de un taller
+  da acceso a los datos de ese taller y nada más: sin SMS, el código público
+  del taller no abre una cuenta que ya está en algún taller, y una
+  invitación la abre solo con ese taller (los demás se vuelven a sumar con
+  su código).
+- Un teléfono a la vez: cada inicio de sesión nuevo cierra los demás.
+  Código SMS de 6 dígitos, 10 minutos y 5 intentos; límites por teléfono, IP
+  y cuenta (`SEC3_DRIVER_*`); los SMS solo van a números de EE. UU. y Canadá.
+  Entrar solo con el número no revela si es chofer de algún taller.
+- Teléfonos enmascarados en la tarjeta para quien no tiene `pii.view`. Los
+  choferes no aparecen en *Settings → Users* ni se les puede poner
+  contraseña o cambiar el rol desde ahí.
+
+### Corregido
+- **El nombre del roster escrito a mano conecta al chofer con sus
+  unidades.** Las unidades salen del perfil del roster con ese nombre: un
+  nombre escrito con otras mayúsculas o con espacios de más conectaba al
+  chofer sin camión y sin aviso, y contaba como otro chofer (dos teléfonos
+  podían quedar conectados como el mismo). Al invitar y al aprobar, el
+  server guarda ahora la escritura del perfil del roster. El mismo nombre
+  con otra escritura cuenta además como el mismo chofer (un solo teléfono,
+  una sola invitación abierta) y encuentra su perfil aunque el perfil se
+  haya escrito distinto o se haya creado después. Si dos perfiles solo
+  difieren en mayúsculas, no se adivina cuál es, y entre los dos sigue
+  habiendo un solo teléfono. Un nombre que el roster no tiene se sigue
+  aceptando; en la web, *Make code* y *Approve* preguntan antes de seguir
+  con uno que no está en la lista. El SMS de la invitación encuentra el
+  teléfono del roster aunque el nombre venga escrito distinto; si el roster
+  no da un solo teléfono para ese nombre (no trae ninguno, trae dos
+  distintos, o una fila lo trae y otra no), pide escribirlo.
+- **Aprobar un pedido ya no desconecta otro teléfono sin avisar.** Si el
+  chofer del roster elegido ya está conectado en otro teléfono,
+  `POST /api/driver-app/invites/{id}/approve` responde 409
+  (`roster_connected`) sin cambiar nada; la web y la app preguntan y
+  reintentan con `replace: true`.
+- **La tarjeta *Driver app* se actualiza sola:** cada 30 segundos y al
+  volver a la ventana, así un pedido nuevo (y el aviso *N waiting*) aparece
+  sin recargar. En la app, *Invite drivers* también vuelve a pedir cada 30
+  segundos, sin parpadeo.
+
 ## [2.22.0] - 2026-12-01
 
 Arranca la app móvil (iOS / Android) para talleres y choferes, con la

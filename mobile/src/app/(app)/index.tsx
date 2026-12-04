@@ -1,11 +1,13 @@
-// "My unit": la unidad del chofer con su diagrama (última calificación de
-// cada llanta del walkaround), el próximo PM y el botón para inspeccionarla.
-// Con login de taller se elige cualquier unidad de la flota; cuando existan
-// los choferes invitados (docs/APP-MOVIL.md), verán solo las asignadas.
+// "My unit": la unidad con su diagrama (última calificación de cada llanta
+// del walkaround), el próximo PM y el botón para inspeccionarla.
+// v2.23: el CHOFER invitado por su taller ve solo sus unidades asignadas
+// (components/DriverHome.tsx, /api/me/*); el personal del taller elige
+// cualquier unidad de la flota (abajo).
 import { router } from 'expo-router'
 import { useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 
+import { DriverHome } from '@/components/DriverHome'
 import { UnitDiagram } from '@/components/UnitDiagram'
 import { Body, Button, Card, ErrorText, Eyebrow, Screen, Title } from '@/components/ui'
 import { hintsOf, type FleetUnit } from '@/lib/api'
@@ -41,6 +43,11 @@ function UnitPicker({ units, onPick }: {
 }
 
 export default function MyUnit() {
+  const { isDriver } = useSession()
+  return isDriver ? <DriverHome /> : <StaffHome />
+}
+
+function StaffHome() {
   const { api, unit, setUnit } = useSession()
   const fleet = useAsync(() => api.fleet(), [api])
   const info = useMemo(

@@ -2,6 +2,8 @@
 // activo del taller (Driver Workflows en la web) y la misma API que la
 // versión web — mapa de llantas, checks con foto, odómetro y firma. Al
 // enviar, el server crea los defectos reales (una llanta Bad = un defecto).
+// v2.23: el chofer inspecciona solo SUS unidades (/api/me/walkarounds); su
+// nombre y su empresa los pone el server desde el roster.
 import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
 import {
@@ -16,7 +18,7 @@ import {
   Body, Button, Card, ErrorText, Eyebrow, Field, Screen, Title,
 } from '@/components/ui'
 import {
-  hintsOf, type StepResult, type WalkStep, type WalkaroundRun,
+  hintsOf, type StepResult, type UnitHints, type WalkStep, type WalkaroundRun,
 } from '@/lib/api'
 import type { TireRating } from '@/lib/geometry'
 import { takePhoto } from '@/lib/photos'
@@ -35,11 +37,23 @@ const HINT: Record<WalkStep['type'], string> = {
   tires: 'Walk the unit tire by tire: tap one on the diagram or use Next.',
 }
 
+interface UnitInfo { company: string; label: string; hints: UnitHints }
+
 export default function Inspect() {
-  const { api, unit, session } = useSession()
-  const fleet = useAsync(() => api.fleet(), [api])
-  const info = useMemo(
-    () => (fleet.data ?? []).find((u) => u.unit === unit), [fleet.data, unit])
+  const { api, unit, session, isDriver } = useSession()
+  // El chofer no ve la flota (403): sus unidades salen de /api/me.
+  const fleet = useAsync(isDriver ? null : () => api.fleet(), [api, isDriver])
+  const me = useAsync(isDriver ? () => api.me() : null, [api, isDriver])
+  const info = useMemo((): UnitInfo | undefined => {
+    if (isDriver) {
+      const u = me.data?.shop?.units.find((x) => x.unit === unit)
+      return u && { company: me.data?.shop?.company ?? '', label: u.title,
+        hints: { kind: u.kind, unit_type: u.unit_type, subtype: u.subtype } }
+    }
+    const f = (fleet.data ?? []).find((x) => x.unit === unit)
+    return f && { company: f.company,
+      label: [f.make, f.model].filter(Boolean).join(' '), hints: hintsOf(f) }
+  }, [isDriver, me.data, fleet.data, unit])
 
   const [phase, setPhase] = useState<'start' | number | 'review' | 'done'>('start')
   const [run, setRun] = useState<WalkaroundRun | null>(null)
@@ -84,7 +98,7 @@ export default function Inspect() {
   const begin = () => guard(async () => {
     if (!unit) return
     const r = await api.startWalkaround(unit, driver.trim(), info?.company ?? '',
-      hintsOf(info))
+      info?.hints ?? {})
     setRun(r)
     setStates({})
     setDrafts({})
@@ -159,12 +173,14 @@ export default function Inspect() {
         ) : (
           <Card>
             <Body>Unit <Text style={{ fontWeight: '800' }}>{unit}</Text>
-              {info ? ` · ${[info.make, info.model].filter(Boolean).join(' ')}` : ''}</Body>
-            <Field label="Driver" value={driver} onChangeText={setDriver}
-              textContentType="name" />
+              {info?.label ? ` · ${info.label}` : ''}</Body>
+            {!isDriver && (
+              <Field label="Driver" value={driver} onChangeText={setDriver}
+                textContentType="name" />
+            )}
             {error ? <ErrorText>{error}</ErrorText> : null}
             <Button title="Start walkaround" onPress={begin} loading={busy}
-              disabled={!driver.trim()} />
+              disabled={!isDriver && !driver.trim()} />
           </Card>
         )}
       </Screen>

@@ -29,6 +29,7 @@ import Skeleton from '../components/Skeleton'
 import Modal from '../components/Modal'
 import RosterPage from './RosterPage'
 import PermissionsMatrix from '../components/PermissionsMatrix'
+import DriverAppCard from '../components/DriverAppCard'
 
 const PAGE_SIZE = 50
 
@@ -283,6 +284,9 @@ export default function SettingsPage(
 
       {/* ----- Alertas de flota (G3) ----- */}
       <AlertsCard />
+
+      {/* ----- App de choferes (v2.23): invitaciones + código del taller ----- */}
+      <DriverAppCard />
 
       {/* ----- Roster + privacidad (datos sensibles, solo en Admin) ----- */}
       <section className="card settings-card">
@@ -540,6 +544,8 @@ const PLAN_ROWS: { feature: PlanFeature; label: string; desc: string }[] = [
   { feature: 'ai_scan', label: 'AI scanning', desc: '' },
   { feature: 'live_map', label: 'Live Map',
     desc: 'Live positions and map services' },
+  { feature: 'driver_app', label: 'Driver app',
+    desc: 'Drivers report problems and see their PM on their phone' },
 ]
 
 function aiScanText(p: PlanStatus): string {

@@ -25,12 +25,21 @@ from datetime import datetime
 
 from sqlalchemy import func, select
 
-from ..db import SessionLocal, User, default_org_id
+from ..db import DriverAccount, SessionLocal, User, default_org_id
 from . import secretstore, tenant
 
 # H4: 'safety' (cumplimiento: DVIR/PM/DOT, avisos, PII) sumado al set.
-ROLES = ("admin", "dispatcher", "safety", "mechanic", "viewer")
+# v2.23: 'driver' = membresía de un chofer de la app móvil en un taller
+# (core/driver_invites.py). No inicia sesión: el chofer entra con SU cuenta
+# (DriverAccount, token propio) y solo usa /api/me/* (lo corta el middleware).
+ROLES = ("admin", "dispatcher", "safety", "mechanic", "viewer", "driver")
+DRIVER_ROLE = "driver"
 TOKEN_TTL_S = 30 * 24 * 3600          # 30 días
+# Chofer: 180 días, y la app lo renueva cada vez que abre (GET /api/me).
+# Sin SMS, volver a entrar pide un código nuevo al taller: no conviene que
+# venza seguido.
+DRIVER_TOKEN_TTL_S = 180 * 24 * 3600
+_DRIVER_TOKEN_TAG = "drv"
 COOKIE_NAME = "fleet_session"         # SEC-4: cookie HttpOnly de sesión
 _PBKDF2_ITERS = 200_000
 
@@ -49,6 +58,14 @@ def _secret() -> bytes:
     raw = secrets.token_bytes(32)
     secretstore.store().set_blob("secret", {"auth_secret": raw.hex()})
     return raw
+
+
+def keyed_hash(purpose: str, value: str) -> str:
+    """HMAC-SHA256 (hex) de `value` con el secreto de firma, separado por
+    `purpose`. v2.23: el token del link de invitación y el código SMS de los
+    choferes se guardan así, nunca en claro (core/driver_invites.py)."""
+    return hmac.new(_secret(), f"{purpose}:{value}".encode("utf-8"),
+                    hashlib.sha256).hexdigest()
 
 
 # ----- Contraseñas -------------------------------------------------------
@@ -106,7 +123,9 @@ def verify_token(token: str) -> dict | None:
         return None
     with SessionLocal() as session:
         u = session.get(User, user_id)
-        if u is None or not u.active:
+        # v2.23: una membresía de chofer nunca es una sesión (el chofer
+        # entra con su cuenta: verify_driver_token).
+        if u is None or not u.active or u.role == DRIVER_ROLE:
             return None
         # SEC-4: revocación — la versión del token debe coincidir con la actual
         # del usuario (cambiar password la incrementa → invalida lo viejo).
@@ -114,6 +133,58 @@ def verify_token(token: str) -> dict | None:
             return None
         return {"id": u.id, "username": u.username, "name": u.name,
                 "role": u.role, "org_id": u.org_id}
+
+
+# ----- Sesión del chofer (v2.23) -------------------------------------------
+# Mismo esquema firmado que el personal, con otra etiqueta en el payload
+# ("drv.<cuenta>.<versión>.<vence>"): verify_token no lo acepta (el id no es
+# un número) y verify_driver_token no acepta el del personal.
+
+def issue_driver_token(account_id: int, token_version: int = 0) -> str:
+    payload = (f"{_DRIVER_TOKEN_TAG}.{account_id}.{token_version}."
+               f"{int(time.time()) + DRIVER_TOKEN_TTL_S}")
+    sig = hmac.new(_secret(), payload.encode("ascii"),
+                   hashlib.sha256).hexdigest()
+    b64 = base64.urlsafe_b64encode(payload.encode("ascii")).decode("ascii")
+    return f"{b64}.{sig}"
+
+
+def verify_driver_token(token: str) -> dict | None:
+    """La cuenta de chofer del token ({id, name, phone}) o None."""
+    try:
+        b64, sig = token.split(".", 1)
+        payload = base64.urlsafe_b64decode(b64.encode("ascii")) \
+            .decode("ascii")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    want = hmac.new(_secret(), payload.encode("ascii"),
+                    hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, want):
+        return None
+    parts = payload.split(".")
+    if len(parts) != 4 or parts[0] != _DRIVER_TOKEN_TAG:
+        return None
+    try:
+        account_id, tok_ver, expiry = (int(x) for x in parts[1:])
+    except ValueError:
+        return None
+    if expiry < time.time():
+        return None
+    with SessionLocal() as session:
+        acc = session.get(DriverAccount, account_id)
+        if acc is None or not acc.active \
+                or (acc.token_version or 0) != tok_ver:
+            return None
+        return {"id": acc.id, "name": acc.name, "phone": acc.phone}
+
+
+def driver_from_request(request) -> dict | None:
+    """Cuenta de chofer de la request: solo Bearer (la app móvil no usa la
+    cookie de la web)."""
+    header = request.headers.get("authorization") or ""
+    if not header.startswith("Bearer "):
+        return None
+    return verify_driver_token(header[7:].strip())
 
 
 def user_from_header(authorization: str | None) -> dict | None:
@@ -150,6 +221,9 @@ def create_user(name: str, username: str, password: str,
         raise ValueError("username and password are required")
     if len(password) < 8:
         raise ValueError("password needs at least 8 characters")
+    if role == DRIVER_ROLE:
+        raise ValueError("Driver accounts are created by invitation "
+                         "(Settings → Driver app).")
     if role not in ROLES:
         role = "viewer"
     # H6 fase 3: el usuario pertenece a una organizacion (tenant). En el modo
@@ -182,7 +256,7 @@ def login(username: str, password: str) -> dict | None:
     with SessionLocal() as session:
         u = session.scalar(select(User).where(
             User.username == username))
-        if u is None or not u.active \
+        if u is None or not u.active or u.role == DRIVER_ROLE \
                 or not verify_password(password, u.pw_hash):
             # Coste fijo ante usuario inexistente (timing uniforme).
             if u is None:
@@ -200,7 +274,9 @@ def list_users() -> list[dict]:
     # organización. (Single-tenant: no-op; multi-tenant: aislamiento correcto.)
     org = tenant.get_current_org()
     with SessionLocal() as session:
-        q = select(User).order_by(User.id)
+        # v2.23: los choferes de la app móvil no son personal del taller:
+        # se ven y se desconectan en Settings → Driver app.
+        q = select(User).where(User.role != DRIVER_ROLE).order_by(User.id)
         if org is not None:
             q = q.where(User.org_id == org)
         return [{
@@ -221,7 +297,13 @@ def update_user(user_id: int, fields: dict,
         org = tenant.get_current_org()
         if org is not None and u.org_id != org:
             return None
-        if "role" in fields and fields["role"] in ROLES:
+        # Un chofer entra por SMS, sin contraseña: darle una, cambiarle el
+        # rol o reactivarlo desde acá saltearía la invitación.
+        if u.role == DRIVER_ROLE or fields.get("role") == DRIVER_ROLE:
+            raise ValueError("Driver accounts are managed from "
+                             "Settings → Driver app.")
+        if "role" in fields and fields["role"] in ROLES \
+                and fields["role"] != u.role:
             u.role = fields["role"]
         if "active" in fields:
             # Un admin no puede desactivarse a sí mismo (lockout).

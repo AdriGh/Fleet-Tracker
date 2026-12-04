@@ -65,6 +65,15 @@ SCAN_RATE = _env_int("SEC3_SCAN_RATE", 15)
 SCAN_RATE_WINDOW_S = _env_int("SEC3_SCAN_RATE_WINDOW_S", 60)
 SCAN_DAILY = _env_int("SEC3_SCAN_DAILY", 150)
 SCAN_DAILY_WINDOW_S = _env_int("SEC3_SCAN_DAILY_WINDOW_S", 86400)
+# v2.23 — app de choferes (rutas públicas /api/driver/*). Pedir un código
+# manda un SMS: cuesta plata y le llega a un teléfono real, así que va
+# limitado por teléfono Y por IP. Probar códigos de 6 dígitos se limita igual
+# (además de los 5 intentos por código de core/driver_invites.py).
+DRIVER_SMS_PER_PHONE = _env_int("SEC3_DRIVER_SMS_PER_PHONE", 3)
+DRIVER_SMS_PER_IP = _env_int("SEC3_DRIVER_SMS_PER_IP", 10)
+DRIVER_VERIFY_PER_PHONE = _env_int("SEC3_DRIVER_VERIFY_PER_PHONE", 10)
+DRIVER_VERIFY_PER_IP = _env_int("SEC3_DRIVER_VERIFY_PER_IP", 20)
+DRIVER_WINDOW_S = _env_int("SEC3_DRIVER_WINDOW_S", 600)
 
 IP_FAIL_MAX = _env_int("SEC3_IP_FAIL_MAX", 15)
 IP_FAIL_WINDOW_S = _env_int("SEC3_IP_FAIL_WINDOW_S", 600)

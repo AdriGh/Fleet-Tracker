@@ -4,15 +4,24 @@
 // HttpOnly; el teléfono usa `Authorization: Bearer <token>`, que el backend
 // ya acepta (auth.user_from_request: cookie primero, Bearer como fallback).
 // El token lo guarda session.tsx en el llavero del teléfono.
+//
+// v2.23: dos tipos de cuenta. El personal del taller usa la API de siempre
+// (flota, PM, walkarounds) y además invita choferes desde el teléfono. El
+// CHOFER tiene su propia cuenta, puede estar en varios talleres y solo usa
+// /api/me/* (el backend le corta el resto); cada request lleva el taller
+// elegido en el header X-Rigsmith-Shop.
 import { Platform } from 'react-native'
 
 import type { TireRating, TireState, UnitLayout } from './geometry'
 
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  /** Motivo para reaccionar (account_exists, name_required, sms_off…). */
+  code: string
+  constructor(message: string, status: number, code = '') {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -128,33 +137,180 @@ export interface UploadFile {
   file?: Blob
 }
 
+// ----- Chofer (v2.23, /api/me/*) -----------------------------------------
+
+export interface DriverUnit {
+  unit: string
+  kind: string
+  unit_type: string
+  subtype: string
+  title: string           // "2021 Freightliner Cascadia" (vacío si no se sabe)
+}
+
+/** Un taller de la cuenta del chofer. */
+export interface DriverShop {
+  id: number
+  name: string
+  status: 'active' | 'pending_approval'
+  roster_name: string
+  /** false = el plan del taller no trae la app (Basic). */
+  available: boolean
+}
+
+export interface DriverAccount {
+  id: number
+  name: string
+  phone: string           // enmascarado: •••-0142
+  phone_verified: boolean
+}
+
+export interface DriverMe {
+  account: DriverAccount
+  shops: DriverShop[]
+  /** El taller elegido (header X-Rigsmith-Shop) con sus unidades; null si
+   * tiene varios y no eligió, o ninguno. */
+  shop: (DriverShop & { company: string; units: DriverUnit[] }) | null
+  /** Token renovado (sesión deslizante). */
+  token: string | null
+}
+
+/** Fila del tablero de PM o DOT para una unidad. */
+export interface DueStatus {
+  status: string          // on_track | upcoming | overdue | never | no_meter | …
+  last_date: string | null
+  last_miles: number | null
+  current_miles: number | null
+  next_due_miles: number | null
+  next_due_date: string | null
+  to_due: number | null   // PM: millas · DOT: días
+}
+
+export interface DriverUnitView extends DriverUnit {
+  layout: UnitLayout
+  tires: Record<string, TireState>
+  pm: DueStatus | null
+  dot: DueStatus | null
+  pm_interval_miles: number | null
+  open_defects: number
+  defects: { id: number; detail: string; date: string; source: string }[]
+  work_orders: {
+    id: number
+    title: string
+    status: string
+    is_pm: boolean
+    service_date: string | null
+    waiting_parts: boolean
+  }[]
+}
+
+export interface DriverSession {
+  token: string
+  account: DriverAccount
+  shops: DriverShop[]
+  shop_id: number | null
+  /** Sin SMS, entrar con la invitación de un taller en un teléfono nuevo
+   * deja afuera los demás talleres (se vuelven a sumar con su código). */
+  dropped?: string[]
+}
+
+/** Entrar con un código: la sesión, o (con SMS) que llegó un código de 6
+ * dígitos para verificar el número. */
+export type JoinResult = DriverSession | { otp: true; phone: string; shop: string }
+
+export function isSession(r: JoinResult): r is DriverSession {
+  return 'token' in r
+}
+
+/** El "usuario" de la sesión de un chofer (la app distingue por el rol). */
+export function driverUser(account: DriverAccount): SessionUser {
+  return { id: account.id, username: '', name: account.name || 'Driver',
+    role: 'driver' }
+}
+
+// ----- Personal: invitar choferes desde el teléfono (v2.23) -------------
+
+export interface DriverInviteRow {
+  id: number
+  kind: 'invite' | 'request'
+  status: string
+  roster_name: string
+  name: string
+  phone: string
+  created_at: string
+  expires_at: string | null
+  expired: boolean
+  phone_verified?: boolean
+}
+
+export interface DriverAppOverview {
+  join: { code: string; enabled: boolean; link: string; message: string }
+  invites: DriverInviteRow[]
+  requests: DriverInviteRow[]
+  drivers: { id: number; name: string; roster_name: string; phone: string;
+    phone_verified: boolean; since: string }[]
+  sms: { mode: 'live' | 'test' | 'off'; on: boolean }
+  invite_days: number
+  pii_masked: boolean
+}
+
+export interface InviteOut {
+  /** La invitación como quedó guardada (el nombre, con la escritura del
+   *  roster). */
+  invite: DriverInviteRow
+  code: string
+  message: string
+  link: string
+  replaces: boolean
+}
+
 // ----- Cliente ------------------------------------------------------------
 
-async function readError(res: Response): Promise<string> {
+async function readError(res: Response): Promise<{ msg: string; code: string }> {
   try {
     const data = await res.json()
-    if (typeof data?.detail === 'string') return data.detail
+    const code = typeof data?.code === 'string' ? data.code : ''
+    if (typeof data?.detail === 'string') return { msg: data.detail, code }
     if (Array.isArray(data?.detail)) {
-      return data.detail.map((d: { msg?: string }) => d.msg).join('; ')
+      return {
+        msg: data.detail.map((d: { msg?: string }) => d.msg).join('; '), code,
+      }
     }
   } catch {
     /* respuesta no-JSON */
   }
-  return `Error ${res.status}`
+  return { msg: `Error ${res.status}`, code: '' }
 }
 
 export function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '')
 }
 
-export function createApi(baseUrl: string, token?: string | null) {
+export interface ApiOptions {
+  /** Cuenta de chofer: el walkaround va por /api/me/*. */
+  driver?: boolean
+  /** Taller elegido por el chofer (header X-Rigsmith-Shop). */
+  shopId?: number | null
+  /** Sesión guardada que el server ya no acepta (otro teléfono entró con
+   * la cuenta, o venció): session.tsx cierra la sesión. */
+  onUnauthorized?: () => void
+}
+
+/** `token` puede ser una función: la sesión renueva el token sin rehacer
+ * el cliente (las pantallas no vuelven a pedir todo). */
+export function createApi(baseUrl: string,
+  token?: string | null | (() => string | null | undefined),
+  opts: ApiOptions = {}) {
   const base = normalizeBaseUrl(baseUrl)
+  const walk = opts.driver ? '/api/me' : '/api'
+  const tokenNow = () => (typeof token === 'function' ? token() : token)
 
   async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers: Record<string, string> = {
       ...(init.headers as Record<string, string> | undefined),
     }
-    if (token) headers.Authorization = `Bearer ${token}`
+    const tok = tokenNow()
+    if (tok) headers.Authorization = `Bearer ${tok}`
+    if (opts.driver && opts.shopId) headers['X-Rigsmith-Shop'] = String(opts.shopId)
     let res: Response
     try {
       res = await fetch(`${base}${path}`, { ...init, headers })
@@ -162,7 +318,11 @@ export function createApi(baseUrl: string, token?: string | null) {
       throw new ApiError(
         `Can't reach the server at ${base}. Check the address and your connection.`, 0)
     }
-    if (!res.ok) throw new ApiError(await readError(res), res.status)
+    if (!res.ok) {
+      if (res.status === 401 && tok) opts.onUnauthorized?.()
+      const err = await readError(res)
+      throw new ApiError(err.msg, res.status, err.code)
+    }
     return res.json() as Promise<T>
   }
 
@@ -187,10 +347,14 @@ export function createApi(baseUrl: string, token?: string | null) {
         `/api/units/${encodeURIComponent(unit)}/tires?${qs.toString()}`)
     },
     pm: () => req<PMResult>('/api/pm'),
+    // El chofer solo manda la unidad: el server pone su nombre del roster,
+    // su empresa y el tipo de unidad (y verifica que sea suya).
     startWalkaround: (unit: string, driver: string, company: string,
       hints: UnitHints = {}) =>
-      req<WalkaroundRun>('/api/walkarounds',
-        json({ unit, driver, company, ...hints })),
+      opts.driver
+        ? req<WalkaroundRun>('/api/me/walkarounds', json({ unit }))
+        : req<WalkaroundRun>('/api/walkarounds',
+          json({ unit, driver, company, ...hints })),
     uploadStepPhoto: (stepId: number, f: UploadFile) => {
       const fd = new FormData()
       if (Platform.OS === 'web' && f.file) {
@@ -199,20 +363,53 @@ export function createApi(baseUrl: string, token?: string | null) {
         // React Native: el archivo viaja por URI ({ uri, name, type }).
         fd.append('files', { uri: f.uri, name: f.name, type: f.type } as unknown as Blob)
       }
-      return req<unknown>(`/api/walksteps/${stepId}/photos`,
+      return req<unknown>(`${walk}/walksteps/${stepId}/photos`,
         { method: 'POST', body: fd })
     },
     submitWalkaround: (runId: number, results: StepResult[]) =>
-      req<WalkaroundRun>(`/api/walkarounds/${runId}/submit`,
+      req<WalkaroundRun>(`${walk}/walkarounds/${runId}/submit`,
         json({ results })),
-    // Invitaciones de choferes (docs/APP-MOVIL.md §3): el backend todavía
-    // no existe. La pantalla Join los llama y explica si el server no los
-    // tiene (404).
-    joinShop: (code: string, phone: string, name: string) =>
-      req<{ sent: boolean }>('/api/driver/join', json({ code, phone, name })),
+
+    // ----- Chofer: entrar (docs/APP-MOVIL.md §3) ------------------------
+    /** Si el server tiene SMS (verificar el número, entrar por texto). */
+    driverConfig: () =>
+      req<{ sms: boolean; invite_days: number }>('/api/driver/config'),
+    /** Con el código del taller o de la invitación. Sin SMS da la sesión;
+     * con SMS, manda el código de 6 dígitos (después, verifyPhone). */
+    joinWithCode: (code: string, phone: string, name = '') =>
+      req<JoinResult>('/api/driver/join', json({ code, phone, name })),
+    /** Entrar solo con el número (necesita SMS). */
+    requestSignIn: (phone: string) =>
+      req<{ sent: boolean; phone: string }>('/api/driver/login', json({ phone })),
     verifyPhone: (phone: string, otp: string) =>
-      req<{ token: string; user: SessionUser }>(
-        '/api/driver/verify', json({ phone, code: otp })),
+      req<DriverSession>('/api/driver/verify', json({ phone, code: otp })),
+
+    // ----- Chofer: con sesión -------------------------------------------
+    me: () => req<DriverMe>('/api/me'),
+    myUnit: (unit: string) =>
+      req<DriverUnitView>(`/api/me/units/${encodeURIComponent(unit)}`),
+    addShop: (code: string, name = '') =>
+      req<{ shop_id: number; shops: DriverShop[] }>(
+        '/api/me/shops', json({ code, name })),
+    leaveShop: (orgId: number) =>
+      req<{ shops: DriverShop[] }>(`/api/me/shops/${orgId}/leave`, json({})),
+
+    // ----- Personal: invitar choferes (Settings → Driver app en la web) -
+    driverApp: () => req<DriverAppOverview>('/api/driver-app'),
+    rosterNames: async () =>
+      ((await req<{ drivers?: { name: string }[] }>('/api/tms/drivers'))
+        .drivers ?? []).map((d) => d.name),
+    inviteDriver: (rosterName: string) =>
+      req<InviteOut>('/api/driver-app/invites',
+        json({ roster_name: rosterName, phone: '' })),
+    // Si otro teléfono ya está conectado como ese chofer, el server no lo
+    // desconecta sin `replace`: responde 409 con code `roster_connected`.
+    approveRequest: (id: number, rosterName: string, replace = false) =>
+      req<{ invite: DriverInviteRow }>(
+        `/api/driver-app/invites/${id}/approve`,
+        json({ roster_name: rosterName, replace })),
+    declineInvite: (id: number) =>
+      req<unknown>(`/api/driver-app/invites/${id}/decline`, json({})),
   }
 }
 

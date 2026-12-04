@@ -11,7 +11,9 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, config
 from .api.routes import router
-from .core import alerts, auth, odometer, permissions, plans, tenant, tms
+from .core import (
+    alerts, auth, driver_invites, odometer, permissions, plans, tenant, tms,
+)
 from .db import default_org_id
 
 
@@ -39,10 +41,14 @@ async def _lifespan(app: FastAPI):
     # Motor de alertas (G3): corre cada 60 s; no hace nada si no hay
     # reglas habilitadas. Se cancela limpio al apagar el server.
     task = asyncio.create_task(alerts.run_loop())
+    # v2.23: invitaciones de choferes cerradas hace más de N días (decisión
+    # del dueño) y códigos SMS vencidos. Cada 6 horas; nunca tumba el server.
+    purge_task = asyncio.create_task(driver_invites.purge_loop())
     try:
         yield
     finally:
         task.cancel()
+        purge_task.cancel()
 
 
 app = FastAPI(title="DVIR Report Generator", version=__version__,
@@ -62,7 +68,63 @@ _AUTH_ALLOWLIST = {
     "/api/auth/logout",
     "/api/auth/setup",
     "/api/org/branding",
+    # v2.23 — app de choferes: entrar con un código del taller o con el
+    # número (el chofer todavía no tiene sesión). Con límite por IP y por
+    # teléfono en la ruta.
+    "/api/driver/config",
+    "/api/driver/join",
+    "/api/driver/login",
+    "/api/driver/verify",
 }
+# v2.23: lo ÚNICO que puede usar una cuenta de chofer.
+_DRIVER_PREFIX = "/api/me"
+# Rutas de la CUENTA (perfil, sumar o dejar talleres): no necesitan un
+# taller elegido. Todo lo demás de /api/me es de un taller (header
+# X-Rigsmith-Shop) y exige que ese taller tenga la app en su plan.
+_DRIVER_ACCOUNT_PATHS = ("/api/me", "/api/me/shops")
+
+
+def _is_driver_path(path: str) -> bool:
+    return path == _DRIVER_PREFIX or path.startswith(_DRIVER_PREFIX + "/")
+
+
+def _driver_shop_path(path: str) -> bool:
+    return not (path in _DRIVER_ACCOUNT_PATHS
+                or path.startswith("/api/me/shops/"))
+
+
+async def _driver_request(request: Request, call_next, path: str,
+                          account: dict):
+    """v2.23: request de la app de choferes (token de DriverAccount). Solo
+    /api/me/*: el resto de la API le da 403, lectura incluida (ver la flota,
+    los costos o el roster no es suyo). El taller sale del header
+    X-Rigsmith-Shop; con un solo taller, ese. request.state.user queda con
+    la MEMBRESÍA (rol 'driver', org del taller) y el tenant es ese taller."""
+    if not _is_driver_path(path):
+        return JSONResponse(
+            {"detail": "Driver accounts can only use the Rigsmith driver "
+                       "app.", "code": "driver_only"}, status_code=403)
+    shop = (request.headers.get("x-rigsmith-shop") or "").strip()
+    member = driver_invites.member_for(account["id"], shop)
+    request.state.driver_account = account
+    request.state.user = member
+    request.state.org_id = member["org_id"] if member else None
+    if _driver_shop_path(path):
+        if member is None:
+            if shop:
+                return JSONResponse(
+                    {"detail": "You're not connected to this shop anymore.",
+                     "code": "not_member"}, status_code=403)
+            return JSONResponse(
+                {"detail": "Pick one of your shops first.",
+                 "code": "shop_required"}, status_code=400)
+        denied = plans.denial_for(member["org_id"], driver_invites.FEATURE)
+        if denied:
+            return JSONResponse(
+                {**denied, "detail": "This shop's plan doesn't include the "
+                                     "Rigsmith driver app."},
+                status_code=403)
+    return await call_next(request)
 # SEC-1: escrituras (no-GET) que cualquier AUTENTICADO puede hacer (generar
 # reportes DVIR). Se listan EXPLICITAMENTE para que el fallthrough de
 # _scope_for sea fail-closed (admin-only) en vez de default-allow.
@@ -108,6 +170,14 @@ def _scope_for(method: str, path: str) -> str | None:
     # Dispatch / TMS.
     if path.startswith("/api/tms/"):
         return "tms.edit"
+    # App de choferes (v2.23): invitar desde el roster, aprobar pedidos,
+    # desconectar choferes y el código del taller = gestión del roster.
+    if path.startswith("/api/driver-app"):
+        return "tms.edit"
+    # Rutas del chofer: la propia ruta exige la cuenta de chofer (un usuario
+    # del taller recibe 403 ahí); el middleware ya cortó al chofer fuera.
+    if _is_driver_path(path):
+        return None
     # Flota: archivar, app settings.
     if path.startswith(("/api/fleet", "/api/settings")):
         return "fleet.edit"
@@ -154,6 +224,12 @@ async def _require_auth(request: Request, call_next):
     path = request.url.path
     if path.startswith("/api/") and path not in _AUTH_ALLOWLIST:
         user = auth.user_from_request(request)
+        if user is None:
+            # v2.23: la app de choferes entra con la cuenta del chofer.
+            account = auth.driver_from_request(request)
+            if account is not None:
+                return await _driver_request(request, call_next, path,
+                                             account)
         # H6 fase 3: el tenant del request viaja en request.state; la
         # dependencia tenant.bind_tenant lo lleva al ContextVar dentro del
         # endpoint. Se setea aca (mismo scope) para que llegue al endpoint.
@@ -167,6 +243,13 @@ async def _require_auth(request: Request, call_next):
             # token, así que el wizard de onboarding sigue funcionando.
             return JSONResponse(
                 {"detail": "Not authenticated"}, status_code=401)
+        if user["role"] == auth.DRIVER_ROLE:
+            # Defensa: una membresía de chofer no es una sesión
+            # (auth.verify_token ya la rechaza).
+            return JSONResponse(
+                {"detail": "Driver accounts can only use the Rigsmith "
+                           "driver app.", "code": "driver_only"},
+                status_code=403)
         scope = _scope_for(request.method, path)
         if scope and not permissions.has_scope(
                 user.get("org_id"), user["role"], scope):
