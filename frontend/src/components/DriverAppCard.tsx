@@ -43,7 +43,8 @@ const tidyName = (name: string) => name.trim().replace(/\s+/g, ' ')
 /** Para comparar nombres casi como el server (roster_key): sin mirar
  *  mayúsculas, espacios de más ni la forma Unicode en que vino escrito un
  *  acento. El paso por mayúsculas junta ß con SS y las dos sigmas griegas,
- *  como el casefold del server. */
+ *  como el casefold del server; también junta la ı turca con la i, que el
+ *  server separa (sin daño: lo que se manda es la escritura del roster). */
 const nameKey = (name: string) =>
   tidyName(name.normalize('NFKC')).toUpperCase().toLowerCase()
 

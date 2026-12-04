@@ -1020,6 +1020,15 @@ def test_same_driver_under_any_spelling():
             db.User.driver_key == "hank mercer").one()
         s.expunge(b_user)
     assert driver_portal._assignment(b_user) == ([], "")
+    # Cuando el taller B le arma su perfil, escrito de otra forma, ve su
+    # camión: el perfil de A ("HANK MERCER") no cuenta como un segundo
+    # perfil que coincide, aunque tampoco haya un taller en el contexto.
+    with _as_org(_org_b()):
+        tms.save_driver("Hank Mercer", {"company": "Acme", "truck": "B-17"})
+    assert tenant.get_current_org() is None
+    assert driver_portal._assignment(b_user) == (
+        [{"unit": "B-17", "kind": "truck"}], "Acme")
+    assert _units(_me(sb["token"])) == ["B-17"]
     assert _units(_me(tok)) == ["950"]
     assert mine["invite"]["id"] in [
         i["id"] for i in client.get("/api/driver-app", headers=staff)
