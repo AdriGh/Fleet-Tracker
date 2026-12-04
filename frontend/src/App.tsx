@@ -5,9 +5,11 @@ import { Toaster } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   authStatus, getHealth, listAlertEvents, listPartsRequests, logout,
-  type AuthUser, type OrgBranding,
+  type AuthUser, type OrgBranding, type PlanFeature,
 } from './api'
 import { PermsContext, type Perms } from './perms'
+import { PLAN_FALLBACK, PlanContext, REQUIRED_PLAN, type Plan } from './plan'
+import PlanGate, { PlanBadge } from './components/PlanGate'
 import { notifyWarn } from './toast'
 import OnboardingWizard from './views/OnboardingWizard'
 import Logo from './components/Logo'
@@ -34,7 +36,9 @@ const MapPage = lazy(() => import('./views/MapPage'))
 
 type Theme = 'light' | 'dark'
 
-type NavItem = { id: string; label: string; soon?: boolean }
+// `feature`: la sección depende del plan (v2.20). Sin la función, el ítem
+// sigue en el menú con el chip del plan que la trae y abre el aviso.
+type NavItem = { id: string; label: string; soon?: boolean; feature?: PlanFeature }
 type NavSection = { title: string; items: NavItem[] }
 
 const NAV_SECTIONS: NavSection[] = [
@@ -42,7 +46,7 @@ const NAV_SECTIONS: NavSection[] = [
     title: 'Overview',
     items: [
       { id: 'dashboard', label: 'Dashboard' },
-      { id: 'map', label: 'Live Map' },
+      { id: 'map', label: 'Live Map', feature: 'live_map' },
       { id: 'reports', label: 'Reports & Analytics' },
     ],
   },
@@ -52,7 +56,7 @@ const NAV_SECTIONS: NavSection[] = [
       { id: 'dvir', label: 'DVIR' },
       { id: 'walkaround', label: 'Walkaround' },
       { id: 'defectos', label: 'Defects' },
-      { id: 'coldchain', label: 'Cold Chain' },
+      { id: 'coldchain', label: 'Cold Chain', feature: 'cold_chain' },
       { id: 'workflows', label: 'Driver Workflows' },
     ],
   },
@@ -281,6 +285,15 @@ export default function App() {
     scopes,
     can: (s: string) => sessionUser?.role === 'admin' || scopes.includes(s),
   }), [sessionUser?.role, scopes])
+  // v2.20: plan de la org (Basic/Fleet/Premium) para ocultar o avisar. Sin
+  // plan en la respuesta no se oculta nada (el backend corta igual).
+  const planInfo = statusQuery.data?.plan ?? null
+  const plan: Plan = useMemo(() => (planInfo ? {
+    id: planInfo.id,
+    label: planInfo.label,
+    has: (f: PlanFeature) => planInfo.features.includes(f),
+  } : PLAN_FALLBACK), [planInfo])
+  const locked = (item: NavItem) => !!item.feature && !plan.has(item.feature)
   const [navCollapsed, setNavCollapsed] = useState(
     () => localStorage.getItem('ft-sidebar-collapsed') === '1',
   )
@@ -408,6 +421,7 @@ export default function App() {
 
   return (
     <PermsContext.Provider value={perms}>
+    <PlanContext.Provider value={plan}>
     <div className={`app ${drawerOpen ? 'drawer-open' : ''}`}>
       <Toaster
         theme={theme}
@@ -511,7 +525,9 @@ export default function App() {
                       onMouseEnter={(e) => {
                         const r = e.currentTarget.getBoundingClientRect()
                         setRailTip({
-                          label: item.label,
+                          label: item.feature && locked(item)
+                            ? `${item.label} · ${REQUIRED_PLAN[item.feature]} plan`
+                            : item.label,
                           badge: navBadges[item.id] || undefined,
                           y: r.top + r.height / 2,
                         })
@@ -562,6 +578,9 @@ export default function App() {
                         ? <span className="nav-badge">{navBadges[item.id]}</span>
                         : null}
                       {item.soon && <span className="soon">soon</span>}
+                      {item.feature && locked(item) && (
+                        <PlanBadge feature={item.feature} />
+                      )}
                     </button>
                   ))}
                 </nav>
@@ -662,17 +681,23 @@ export default function App() {
           )}
           {!profileUnit && <>
           {section === 'dashboard' && <Dashboard onNavigate={navigate} />}
-          {section === 'map' && (
+          {section === 'map' && (plan.has('live_map') ? (
             <Suspense fallback={<div className="loadbar" aria-hidden="true" />}>
               <MapPage theme={theme} />
             </Suspense>
-          )}
+          ) : (
+            <PlanGate feature="live_map" title="Live Map"
+              sub="Real-time fleet positions from your ELD." />
+          ))}
           {section === 'dvir' && <DvirPage />}
           {section === 'defectos' && <DefectsPage />}
           {section === 'flota' && <FleetPage onOpenUnit={setProfileUnit} />}
           {section === 'pm' && <MaintBoardPage kind="pm" />}
           {section === 'dot' && <MaintBoardPage kind="dot" />}
-          {section === 'coldchain' && <ReeferPage />}
+          {section === 'coldchain' && (plan.has('cold_chain') ? <ReeferPage /> : (
+            <PlanGate feature="cold_chain" title="Cold Chain"
+              sub="Reefer temperatures, alarms and history." />
+          ))}
           {section === 'walkaround' && <WalkaroundPage onNavigate={navigate} />}
           {section === 'workflows' && <WorkflowsPage />}
           {section === 'workorders' && <WorkOrdersPage />}
@@ -694,6 +719,7 @@ export default function App() {
           pantalla (por eso vive acá y no dentro de una vista). */}
       <DriverDrawer name={driverName} onClose={() => setDriverName(null)} />
     </div>
+    </PlanContext.Provider>
     </PermsContext.Provider>
   )
 }

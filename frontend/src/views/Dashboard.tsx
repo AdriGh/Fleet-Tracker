@@ -21,6 +21,7 @@ import {
   type WorkOrder,
 } from '../api'
 import { notifyOk, notifyErr } from '../toast'
+import { usePlan } from '../plan'
 import SafeDonut from '../components/SafeDonut'
 import Skeleton from '../components/Skeleton'
 import CountUp from '../components/CountUp'
@@ -107,6 +108,7 @@ function alertAgo(iso: string): string {
 
 export default function Dashboard({ onNavigate }: Props) {
   const qc = useQueryClient()
+  const plan = usePlan()
   const summaryQ = useQuery({ queryKey: ['month-summary'], queryFn: monthSummary })
   const openQ = useQuery({ queryKey: ['open-defects'], queryFn: listOpenDefects })
   const pmQ = useQuery({ queryKey: ['pm'], queryFn: listPM })
@@ -128,7 +130,12 @@ export default function Dashboard({ onNavigate }: Props) {
     queryKey: ['workorders', 'open'],
     queryFn: () => listWorkOrders('open'),
   })
-  const reeferQ = useQuery({ queryKey: ['reefer'], queryFn: getReefer })
+  // v2.20: sin cadena de frío en el plan (Basic) no se pide: el backend daría
+  // 403 y el panel de reefers ya se omite cuando no hay datos.
+  const reeferQ = useQuery({
+    queryKey: ['reefer'], queryFn: getReefer,
+    enabled: plan.has('cold_chain'),
+  })
 
   // --- Cockpit de taller (Shop operations) ---
   // Todas las WOs (no solo 'open'): "Needs parts" incluye assigned/in_progress
@@ -304,7 +311,9 @@ export default function Dashboard({ onNavigate }: Props) {
             onClick={() => {
               summaryQ.refetch(); openQ.refetch(); pmQ.refetch()
               fleetQ.refetch(); trendsQ.refetch(); missingQ.refetch()
-              woQ.refetch(); reeferQ.refetch()
+              woQ.refetch()
+              // refetch() ignora `enabled`: en Basic no se pide (403).
+              if (plan.has('cold_chain')) reeferQ.refetch()
               woAllQ.refetch(); lowStockQ.refetch(); poQ.refetch()
             }}
             loading={fetching}

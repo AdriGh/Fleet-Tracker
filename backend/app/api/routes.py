@@ -24,7 +24,7 @@ from ..core import (
     excel, integrations_admin, inventory, local_config, lynx, mailer, maint,
     manual_units, media_host, notify_service, odometer, open_defects,
     org_config,
-    parts, parts_marketplace, permissions, pm, pois, pretrip, providers,
+    parts, parts_marketplace, permissions, plans, pm, pois, pretrip, providers,
     purchasing, ratelimit, reefer,
     reports,
     samsara,
@@ -677,6 +677,17 @@ def wo_create(body: WorkOrderIn):
 async def wo_scan(request: Request, file: UploadFile = File(...)):
     """Escanea un invoice/estimate (PDF o foto) y devuelve los campos
     extraídos para autollenar la work order (fase H2.5)."""
+    # Planes (v2.20): el middleware ya cortó a las orgs sin escaneo con IA
+    # (Basic). Acá va el tope MENSUAL por org ("uso razonable" de Fleet;
+    # Premium sin tope). Va primero: una org en el tope recibe el motivo real
+    # sin gastar cupo del rate limit.
+    org_id = getattr(request.state, "org_id", None)
+    try:
+        plans.check_ai_scan(org_id)
+    except plans.PlanLimitError as exc:
+        raise HTTPException(
+            status_code=429, detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_s)})
     # SEC-3 (extensión): el escaneo consume la API de Groq con un key COMPARTIDO
     # (free tier ~125/día). Sin límite, un usuario podría agotar la cuota → 429
     # para TODOS los clientes (o inflar el costo). Se limita POR USUARIO: 15/min
@@ -701,9 +712,17 @@ async def wo_scan(request: Request, file: UploadFile = File(...)):
         raise HTTPException(status_code=400,
                             detail="File too large (max 20 MB)")
     try:
-        return await docscan.scan(raw, file.content_type or "")
+        result = await docscan.scan(raw, file.content_type or "")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    # Solo el escaneo exitoso Y resuelto con IA cuenta para el tope del mes:
+    # uno que falla no gasta cupo, y tampoco el que cayó al parser de texto
+    # (docscan lo marca con "ai": False). Un resultado sin ese dato cuenta
+    # como IA: nunca se cuenta de menos. Se cuenta en todos los planes: el
+    # uso real es el dato con el que se decide el número de Fleet.
+    if result.get("ai", True):
+        plans.record_ai_scan(org_id)
+    return result
 
 
 @router.get("/workorders/{wo_id}")
@@ -1400,8 +1419,19 @@ def auth_status(request: Request):
         "user": user,
         "scopes": (permissions.scopes_for(user.get("org_id"), user["role"])
                    if user else []),
+        # v2.20: plan de la org + funciones que trae, para que el frontend
+        # oculte o avise (el enforcement real es el middleware).
+        "plan": plans.summary(user.get("org_id")) if user else None,
         "branding": org_config.branding(),
     }
+
+
+@router.get("/plan")
+def plan_status(request: Request):
+    """Plan de la org del usuario, con el uso de escaneos con IA del mes
+    (Settings → Plan). Solo lectura: el plan no se cambia desde la app (lo
+    fija el operador con scripts/set_plan.py)."""
+    return plans.summary(getattr(request.state, "org_id", None), usage=True)
 
 
 def _too_many(retry_after_s: int) -> HTTPException:

@@ -34,7 +34,8 @@ from ..db import (
 )
 from . import tenant
 from . import (
-    mailer, odometer, reefer, reefer_wo, sms_service, tracking, unit_settings,
+    mailer, odometer, plans, reefer, reefer_wo, sms_service, tracking,
+    unit_settings,
 )
 
 SETTING_KEY = "alerts"
@@ -395,6 +396,42 @@ def ack_events(ids: list[int] | None = None) -> int:
 
 # ----- Loop de background ----------------------------------------------
 
+async def run_cycle() -> list[dict]:
+    """UN ciclo del motor: lo que run_loop corre cada LOOP_SECONDS, separado
+    para poder testearlo. Asume el tenant ya fijado en el contexto. Devuelve
+    los eventos creados (ya despachados a los canales externos)."""
+    # Ingesta diaria de odómetro (v2.8, habilitador del CPM): corre
+    # independiente de las reglas de alerta, a lo sumo una vez por día.
+    await odometer.maybe_snapshot()
+    cfg = get_settings()
+    if not any_rule_enabled(cfg):
+        return []
+    created: list[dict] = []
+    vehicle_rules = [k for k, r in cfg["rules"].items()
+                     if r.get("enabled") and k != "reefer_temp"]
+    if vehicle_rules:
+        track = await tracking.load_live()
+        created += evaluate(track, cfg)
+    # Planes (v2.20): la cadena de frío (desvío de temperatura y el puente
+    # reefer -> work order) es de Fleet/Premium. En Basic las reglas quedan
+    # guardadas pero inertes: si la org sube de plan, vuelven como estaban.
+    if plans.has_feature(tenant.get_current_org(), "cold_chain"):
+        reefer_temp_on = cfg["rules"]["reefer_temp"].get("enabled")
+        fault_cfg = cfg["rules"].get("reefer_fault_wo") or {}
+        if reefer_temp_on or fault_cfg.get("enabled"):
+            snapshot = await reefer.load_live()
+            if reefer_temp_on:
+                created += evaluate_reefer(snapshot, cfg)
+            if fault_cfg.get("enabled"):
+                wos = reefer_wo.sync(
+                    snapshot,
+                    int(fault_cfg.get("min_severity") or 2))
+                created += record_wo_events(wos)
+    if created:
+        _dispatch(created, cfg)
+    return created
+
+
 async def run_loop() -> None:
     """Evalúa cada LOOP_SECONDS mientras haya reglas habilitadas.
 
@@ -408,30 +445,7 @@ async def run_loop() -> None:
         # deberia iterar las organizaciones evaluando cada una con su contexto.
         org_token = tenant.set_current_org(default_org_id())
         try:
-            # Ingesta diaria de odómetro (v2.8, habilitador del CPM): corre
-            # independiente de las reglas de alerta, a lo sumo una vez por día.
-            await odometer.maybe_snapshot()
-            cfg = get_settings()
-            if any_rule_enabled(cfg):
-                created: list[dict] = []
-                vehicle_rules = [k for k, r in cfg["rules"].items()
-                                 if r.get("enabled") and k != "reefer_temp"]
-                if vehicle_rules:
-                    track = await tracking.load_live()
-                    created += evaluate(track, cfg)
-                reefer_temp_on = cfg["rules"]["reefer_temp"].get("enabled")
-                fault_cfg = cfg["rules"].get("reefer_fault_wo") or {}
-                if reefer_temp_on or fault_cfg.get("enabled"):
-                    snapshot = await reefer.load_live()
-                    if reefer_temp_on:
-                        created += evaluate_reefer(snapshot, cfg)
-                    if fault_cfg.get("enabled"):
-                        wos = reefer_wo.sync(
-                            snapshot,
-                            int(fault_cfg.get("min_severity") or 2))
-                        created += record_wo_events(wos)
-                if created:
-                    _dispatch(created, cfg)
+            await run_cycle()
         except Exception:
             pass
         finally:

@@ -21,6 +21,8 @@ import EvidenceGallery, {
 import { notifyOk, notifyErr } from '../toast'
 import { useTerminals } from '../terminal'
 import { usePerms } from '../perms'
+import { usePlan } from '../plan'
+import { PlanBadge } from '../components/PlanGate'
 import { Button, Tabs } from '../components/ds'
 import Modal from '../components/Modal'
 import Skeleton from '../components/Skeleton'
@@ -671,6 +673,9 @@ function CreateWoModal({ mechanics, onClose, onCreated }: {
   onClose: () => void
   onCreated: (id: number) => void
 }) {
+  // v2.20: el escáner con IA es de Fleet/Premium; en Basic el form se llena a
+  // mano (el backend corta /workorders/scan con 403 igual).
+  const canScan = usePlan().has('ai_scan')
   const fleetQ = useQuery({ queryKey: ['fleet'], queryFn: listFleet })
   const partsQ = useQuery({ queryKey: ['parts'], queryFn: listParts })
   const orgQ = useQuery({ queryKey: ['org'], queryFn: getOrg })
@@ -969,6 +974,25 @@ function CreateWoModal({ mechanics, onClose, onCreated }: {
       <div className="wo-modal-grid">
       {/* Columna izquierda: escáner + preview del documento (H3b) */}
       <div className="wo-preview-pane">
+        {!canScan ? (
+          <div className="wo-scan is-locked">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+              className="wo-scan-ico">
+              <rect x="5" y="11" width="14" height="9" rx="2.2" />
+              <path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3" />
+            </svg>
+            <span className="wo-scan-text">
+              <strong>
+                AI invoice scanning <PlanBadge feature="ai_scan" />
+              </strong>
+              <span>
+                Not in your plan. Fill the form by hand; you can attach the
+                invoice file to the work order once it’s created.
+              </span>
+            </span>
+          </div>
+        ) : (
         <div
           className={`wo-scan ${dragOver ? 'is-over' : ''} ${scanning ? 'is-busy' : ''}`}
           role="button"
@@ -1011,6 +1035,7 @@ function CreateWoModal({ mechanics, onClose, onCreated }: {
             onChange={(e) => handleFile(e.target.files?.[0])}
           />
         </div>
+        )}
         {preview ? (
           preview.pdf ? (
             <iframe className="wo-preview" src={preview.url}

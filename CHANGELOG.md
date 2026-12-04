@@ -7,6 +7,92 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.20.0] - 2026-12-01
+
+La app respeta los tres planes que vende el sitio (Basic · Fleet · Premium,
+decisión del dueño del 2026-12-01): la "regla de verdad" del sitio (spec
+§19, punto 3b) pide que el producto no prometa lo que no hace. Sin pagos ni
+facturación: solo el plan por organización y su enforcement.
+
+### Agregado
+- **Plan por organización** (`organization.plan`: `basic` | `fleet` |
+  `premium`). `core/plans.py` es la única fuente de qué trae cada plan:
+  Basic = el taller (órdenes, partes y compras, PM/DOT, DVIR, perfiles,
+  ELD, reportes, usuarios ilimitados); Fleet = Basic + cadena de frío con
+  reefer → orden + escaneo de facturas con IA (uso razonable) + Live Map +
+  avisos a choferes; Premium = Fleet + escaneo con IA sin tope.
+- **Manda el backend**: el middleware corta con **403** (`code:
+  plan_required`, lectura incluida) `/api/reefer*`, `/api/track`,
+  `/api/pois*`, `/api/notify/*` y `/api/workorders/scan` si el plan de la
+  org no trae la función. El loop de alertas no evalúa `reefer_temp` ni el
+  puente reefer → orden en Basic (las reglas quedan guardadas, inertes).
+- **Tope mensual de escaneos con IA en Fleet** ("uso razonable"): contador
+  por org y mes en `org_setting`; solo cuenta el escaneo exitoso y resuelto
+  con IA; al llegar al tope, **429** con el motivo. El número lo decide el
+  dueño: env `FLEET_AI_SCAN_CAP` (sin ella no hay tope, pero se cuenta
+  igual para decidir con el uso real). Premium nunca topea.
+- `GET /api/plan` (plan + uso de IA del mes) y `plan` en `/api/auth/status`.
+- **Frontend**: Live Map y Cold Chain muestran un aviso "on the Fleet plan"
+  en vez de la pantalla (chip FLEET en el menú); el escáner de la nueva
+  orden queda bloqueado en Basic; Dashboard y perfil de unidad no piden
+  reefers; Settings suma la tarjeta **Plan** (solo lectura, con el uso de
+  IA del mes) y bloquea las reglas de cadena de frío y marca las
+  integraciones de reefer, escaneo y Google Places.
+- `scripts/set_plan.py`: el operador lista y cambia el plan de una org (no
+  hay ruta de API a propósito: un admin del cliente no se sube de plan solo).
+- Tests: `backend/tests/test_plans.py` (matriz, 403 vía HTTP real, lo que
+  Basic conserva, RBAC aparte, tope y reinicio mensual, loop de alertas,
+  SQLite de dev vieja y la migración).
+
+### Nota
+- Migración Alembic `c9d0e1f2a3b4`, encima de `a9b8c7d6e5f4` (2.19.1): las
+  orgs existentes quedan en **Fleet** (lo que la app traía hasta hoy). En
+  SQLite de dev, `_migrate` agrega la columna; `ensure_default_org` ya no
+  lee la entidad completa para no tropezar con la columna faltante antes de
+  esa migración.
+- Pendiente del dueño: el número del tope de Fleet, el plan por defecto de
+  las orgs existentes y nuevas, y si Premium queda exento del límite
+  anti-abuso SEC-3 (150 escaneos por usuario por día).
+
+### Corregido
+- **Un escaneo resuelto sin IA contaba igual como escaneo con IA.** Cuando
+  el proveedor de IA falla y el PDF trae capa de texto, lo resuelve el
+  parser de texto; ese escaneo sumaba al contador del mes (el tope de Fleet
+  y el uso de Settings → Plan). Ahora el resultado de `docscan` dice si usó
+  IA (`ai`) y la ruta cuenta solo esos. Un resultado sin el dato cuenta como
+  IA: nunca se cuenta de menos.
+- **El contador de escaneos de la tarjeta Plan podía quedar atrasado hasta
+  un minuto**: volver a Settings justo después de escanear mostraba el
+  número viejo. La tarjeta pide el dato fresco cada vez que se abre.
+- **`scripts/set_plan.py` no decía qué base había tocado.** Sin
+  `DATABASE_URL` trabaja sobre la SQLite local (y la crea si no existe), y
+  un "Listo" a secas hacía creer que se había cambiado producción. Ahora la
+  primera línea nombra la base, sin la contraseña (tampoco la que viene en
+  el query de la URL) y con la ruta completa si es una SQLite relativa; si
+  es una SQLite que no existe, avisa antes de crearla que nace nueva, solo
+  con la organización `default`. Si en la URL no se sabe dónde termina la
+  contraseña (una `@` sin codificar en ella o después, o una `/` en el
+  usuario), no se muestra y el script corta ahí con un error, sin conectar
+  ni tocar nada; lo mismo si no se lee como URL de base. La ayuda ya no
+  corta el script con la salida redirigida en Windows.
+- Tests: dos casos nuevos en `test_plans.py` (el escaneo sin IA no gasta
+  cupo; el script nombra la base y oculta la contraseña).
+
+## [2.19.1] - 2026-12-02
+
+### Corregido
+- **La cola de pedidos de partes de Purchasing faltaba en las bases armadas
+  con Alembic.** La tabla `parts_request` (v1.46.0) y el índice
+  `ix_purchase_order_backorder_of_po_id` (v2.3.0) estaban en los modelos,
+  pero ninguna migración los creaba. Desde OPS-2 (v1.31.0) el contenedor
+  arma el esquema solo con Alembic, así que en una base así
+  `/api/parts-requests` fallaba con "no such table". En dev no se notaba,
+  porque `create_all` crea la tabla.
+- Migración Alembic `a9b8c7d6e5f4`, encima de `b8c9d0e1f2a3`. Crea la tabla
+  y los índices solo si faltan, así que una base creada con `create_all` y
+  adoptada con `stamp` sube sin cambios.
+- Test `test_parts_request_migration.py` (3 casos).
+
 ## [2.19.0] - 2026-08-28
 
 Rework del reporte PM compliance por feedback del founder: menos redundancia

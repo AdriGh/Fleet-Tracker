@@ -895,6 +895,37 @@ body::after {
   border-radius: 6px;
 }
 
+/* ----- Planes (v2.20): chip del plan que trae una función ----- */
+/* Neutro a propósito: el rojo es para acción/peligro, no para vender. */
+.plan-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-left: 8px;
+  vertical-align: middle;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  padding: 1px 5px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.nav-item .plan-badge { margin-left: auto; }
+.sidebar.collapsed .plan-badge { display: none; }
+.plan-gate-foot { font-size: 0.8rem; }
+.wo-scan.is-locked { cursor: default; border-style: solid; }
+.wo-scan.is-locked:hover {
+  border-color: var(--border-strong, var(--border));
+  background: var(--surface-2);
+}
+.wo-scan.is-locked .wo-scan-ico { color: var(--text-muted); }
+.alert-rule.is-locked { opacity: 0.7; }
+
 /* ----- Sidebar colapsable (riel de iconos, estilo Samsara) ----- */
 .sidebar { transition: width 0.24s var(--ease-out-soft, ease); }
 

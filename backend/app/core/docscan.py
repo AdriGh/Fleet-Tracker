@@ -477,8 +477,14 @@ def _pdf_vision_pngs(raw: bytes, pages: int = _VISION_PAGES,
         "PyMuPDF (pip install pymupdf) or upload a photo instead.")
 
 
+# Texto de "modelo" del parser heurístico: el único camino que NO usa IA.
+NO_AI_MODEL = "basic text parser (no AI)"
+
+
 def _normalize(extract: WoExtract, model: str,
-               tokens: dict | None = None) -> dict:
+               tokens: dict | None = None, ai: bool = True) -> dict:
+    """Arma el resultado del escaneo. `ai` dice si lo resolvió un proveedor de
+    IA: es lo que cuenta para el uso mensual del plan (core/plans.py)."""
     out = extract.model_dump()
     for ln in out["lines"]:
         ln["kind"] = ("labor"
@@ -494,7 +500,8 @@ def _normalize(extract: WoExtract, model: str,
             derived = total / unit_cost
             if 0 < derived < 10000:
                 ln["qty"] = round(derived, 2)
-    return {"extract": out, "model": model, "tokens": tokens or {}}
+    return {"extract": out, "model": model, "tokens": tokens or {},
+            "ai": ai}
 
 
 # ----- Scan ----------------------------------------------------------------
@@ -931,7 +938,7 @@ def _scan_heuristic(text: str) -> dict:
     x.lines = lines
     # Total impreso del invoice (amount due) para la reconciliación del modal.
     x.grand_total = _grand_total(text)
-    return _normalize(x, "basic text parser (no AI)")
+    return _normalize(x, NO_AI_MODEL, ai=False)
 
 
 async def _scan_ollama(s: dict, raw: bytes, media_type: str,
