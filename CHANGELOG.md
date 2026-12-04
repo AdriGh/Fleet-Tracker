@@ -7,6 +7,23 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.23.1] - 2026-12-02
+
+### Corregido
+- **El roster de choferes es de cada taller.** La clave de `tms_driver` era
+  solo el nombre, único en toda la base: si dos talleres tenían un chofer
+  con el mismo nombre, el segundo no se podía guardar (error de la base).
+  Con la app de choferes, el mismo chofer está en el roster de varios
+  talleres. Ahora la clave es (taller, nombre): cada taller guarda, ve y
+  edita solo su fila, y el board de PM/DOT y la app de chofer toman el
+  camión del roster de su taller.
+- Migración Alembic `f2a3b4c5d6e7`, encima de `e1f2a3b4c5d6`. En Postgres
+  cambia la clave sin recrear la tabla, y las filas sin taller pasan a la org
+  `default`. La bajada se niega si dos talleres ya comparten un nombre. La
+  SQLite de desarrollo se pone al día sola al arrancar.
+- Test `test_tms_roster.py` (5 casos). `test_driver_invites.py` ahora usa
+  el mismo nombre de chofer en los dos talleres.
+
 ## [2.23.0] - 2026-12-01
 
 Los choferes entran a la app móvil con un código que les manda su taller

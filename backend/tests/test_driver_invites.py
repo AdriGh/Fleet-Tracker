@@ -182,13 +182,13 @@ def _units(me: dict) -> list[str]:
     return [u["unit"] for u in me["shop"]["units"]]
 
 
-D_B, W_B = "Dale R. Ortiz", "Wesley Calloway"   # cómo los tiene el taller B
+D_B, W_B = "Dale Ortiz", "Wesley Calloway"   # cómo los tiene el taller B
 
 
 def _org_b() -> int:
     """Segundo taller (Fleet) con su propio roster: Dale también maneja
-    para ellos, con otro camión. (Los nombres del roster no pueden repetirse
-    entre talleres: tms_driver.name es clave única en toda la base.)"""
+    para ellos, con el mismo nombre y otro camión (la clave del roster es
+    taller + nombre, v2.23.1); a Wes lo tienen con otro nombre."""
     if "org_b" in STATE:
         return STATE["org_b"]
     with db.SessionLocal() as s:
