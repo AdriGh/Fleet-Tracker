@@ -854,6 +854,18 @@ def test_roster_name_as_typed():
         assert _invite("James Carter", send_sms=True).status_code == 400
         assert len(OUTBOX) == sent
 
+        # ...o una fila con teléfono y otra sin: no se sabe si es el mismo
+        # chofer, así que tampoco se elige.
+        async def _one_blank() -> list[dict]:
+            return [{"name": "James Carter", "phone": P_JAMES3},
+                    {"name": "JAMES CARTER", "phone": ""}]
+
+        tms.list_drivers = _one_blank
+        blank = _invite("James Carter", send_sms=True)
+        assert blank.status_code == 400, blank.text
+        assert "more than one driver" in blank.json()["detail"], blank.text
+        assert len(OUTBOX) == sent
+
         # ...pero el mismo número con otro formato es un solo teléfono.
         async def _same_phone() -> list[dict]:
             return [{"name": "James Carter", "phone": P_JAMES3},

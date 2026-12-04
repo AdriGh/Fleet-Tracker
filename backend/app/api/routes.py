@@ -2954,9 +2954,10 @@ async def driver_app_invite(body: DriverInviteIn, request: Request):
         # Sin teléfono en el form: el del roster (quien no ve PII no lo
         # tiene en pantalla, pero el SMS puede salir igual). El nombre se
         # busca como lo compara la invitación (sin mirar mayúsculas ni
-        # espacios de más). Si así el roster trae más de un teléfono (dos
-        # choferes, o el mismo en dos empresas del ELD con datos distintos),
-        # no se elige uno: hay que escribirlo.
+        # espacios de más). Si así el roster no da un solo teléfono (dos
+        # choferes, el mismo en dos empresas del ELD con datos distintos, o
+        # una fila con teléfono y otra sin), no se elige uno: hay que
+        # escribirlo.
         want = driver_invites.roster_key(body.roster_name)
         found = [str(d.get("phone") or "").strip()
                  for d in await tms.list_drivers()

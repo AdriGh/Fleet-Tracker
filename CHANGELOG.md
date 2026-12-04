@@ -85,7 +85,8 @@ taller paga; el chofer solo necesita su teléfono, sin contraseña.
   aceptando; en la web, *Make code* y *Approve* preguntan antes de seguir
   con uno que no está en la lista. El SMS de la invitación encuentra el
   teléfono del roster aunque el nombre venga escrito distinto; si el roster
-  trae más de un teléfono para ese nombre, pide escribirlo.
+  no da un solo teléfono para ese nombre (no trae ninguno, trae dos
+  distintos, o una fila lo trae y otra no), pide escribirlo.
 - **Aprobar un pedido ya no desconecta otro teléfono sin avisar.** Si el
   chofer del roster elegido ya está conectado en otro teléfono,
   `POST /api/driver-app/invites/{id}/approve` responde 409
