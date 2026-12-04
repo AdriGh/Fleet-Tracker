@@ -17,7 +17,14 @@ SETTING_KEY = "unit_settings"
 SETTINGS_PATH = config.BACKEND_DIR / "units.local.json"   # legacy (migracion)
 
 _FIELDS = ("nickname", "group", "muted", "notes", "ops_status",
-           "campaigns")
+           "campaigns", "layout")
+
+
+def _empty(entry: dict) -> bool:
+    """La entrada no guarda nada → se borra (no acumular basura). Mira TODOS
+    los campos: antes cada setter miraba solo algunos, y limpiar el estado
+    operativo podía borrar las campañas (o, desde v2.21, el layout)."""
+    return not any(entry.get(f) for f in _FIELDS)
 
 
 def _load() -> dict:
@@ -35,7 +42,7 @@ def all_settings() -> dict[str, dict]:
 
 def get_unit(unit: str) -> dict:
     base = {"nickname": "", "group": "", "muted": False, "notes": "",
-            "ops_status": "", "campaigns": []}
+            "ops_status": "", "campaigns": [], "layout": ""}
     base.update(_load().get(unit, {}))
     return base
 
@@ -51,15 +58,15 @@ def set_unit(unit: str, nickname: str = "", group: str = "",
         "group": group.strip()[:40],
         "muted": bool(muted),
         "notes": notes.strip()[:500],
-        # ops_status y campaigns se editan por su propia vía (tableros
-        # PM/DOT y perfil H3): editar el perfil normal NO los pisa.
+        # ops_status, campaigns y layout se editan por su propia vía
+        # (tableros PM/DOT, perfil H3, diagrama v2.21): editar el perfil
+        # normal NO los pisa.
         "ops_status": data.get(unit, {}).get("ops_status", ""),
         "campaigns": data.get(unit, {}).get("campaigns", []),
+        "layout": data.get(unit, {}).get("layout", ""),
     }
     # Perfil 100% vacío -> se elimina la entrada (no acumular basura).
-    if not any(entry[f] for f in ("nickname", "group", "notes",
-                                  "ops_status", "campaigns")) \
-            and not entry["muted"]:
+    if _empty(entry):
         data.pop(unit, None)
     else:
         data[unit] = entry
@@ -88,9 +95,7 @@ def set_campaign(unit: str, key: str, enabled: bool) -> list[str]:
         entry["campaigns"] = sorted(cur)
     else:
         entry.pop("campaigns", None)
-        if not any(entry.get(f) for f in ("nickname", "group", "notes",
-                                          "ops_status")) \
-                and not entry.get("muted"):
+        if _empty(entry):
             data.pop(unit, None)
     _save(data)
     return sorted(cur)
@@ -108,10 +113,32 @@ def set_ops_status(unit: str, status: str) -> None:
         entry["ops_status"] = status
     else:
         entry.pop("ops_status", None)
-        if not any(entry.get(f) for f in ("nickname", "group", "notes")) \
-                and not entry.get("muted"):
+        if _empty(entry):
             data.pop(unit, None)
     _save(data)
+
+
+def set_layout(unit: str, layout_id: str) -> str:
+    """Layout de ejes fijado a mano para la unidad (v2.21); '' vuelve al
+    default por tipo. ValueError si el layout no existe."""
+    from . import unit_layouts  # import diferido (orden de carga)
+    unit = unit.strip()
+    layout_id = (layout_id or "").strip()
+    if not unit:
+        raise ValueError("unit is required")
+    if layout_id and layout_id not in unit_layouts.LAYOUTS:
+        raise ValueError(f"unknown layout '{layout_id}'")
+    data = _load()
+    entry = data.setdefault(unit, {
+        "nickname": "", "group": "", "muted": False, "notes": ""})
+    if layout_id:
+        entry["layout"] = layout_id
+    else:
+        entry.pop("layout", None)
+        if _empty(entry):
+            data.pop(unit, None)
+    _save(data)
+    return layout_id
 
 
 def ops_statuses() -> dict[str, str]:

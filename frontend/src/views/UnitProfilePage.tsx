@@ -16,7 +16,7 @@ import { notifyOk, notifyErr } from '../toast'
 import { usePlan } from '../plan'
 import { analyzeUnit } from '../defectGroups'
 import type { Kind } from '../truckZones'
-import TruckDiagram from '../components/TruckDiagram'
+import UnitMap from '../components/UnitMap'
 import { PIPELINE, STATUS_META, WoDrawer } from './WorkOrdersPage'
 
 type Tab = 'campaigns' | 'active' | 'history' | 'parts' | 'docs'
@@ -392,17 +392,22 @@ export default function UnitProfilePage({ unit, onClose }: {
         <div className="up-ov-left">
           <section className="card up-diagram-card">
             <div className="card-head">
-              <h2>Unit map — defect zones</h2>
+              <h2>Unit map — tires &amp; defects</h2>
               <span className="sub">
                 {kind === 'trailer' ? 'Trailer' : 'Truck'} · {unit}
               </span>
             </div>
             <div className="card-body up-diagram-body">
-              <TruckDiagram zones={zones} kind={kind} />
+              {/* v2.21: el layout de ejes REAL de la unidad; cada llanta con
+                  su última calificación del walkaround. */}
+              <UnitMap unit={unit} zones={zones} editable
+                hints={{ kind: info?.kind, unit_type: info?.unit_type,
+                  subtype: info?.subtype }} />
               <p className="up-diagram-cap">
-                Schematic of <b>this unit</b> ({unit})
+                Top view of <b>this unit</b> ({unit})
                 {info?.model ? <> · <b>{info.model}</b></> : null}
-                {' '}— red zones have an open defect, green are clear.
+                {' '}— tires show their last walkaround rating; red parts
+                have an open defect.
               </p>
               {defectGroups.length > 0 ? (
                 <div className="up-zone-note">

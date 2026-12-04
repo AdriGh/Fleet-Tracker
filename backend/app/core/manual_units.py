@@ -129,6 +129,8 @@ def _as_fleet_row(r: dict) -> dict:
         "unit": r["unit"],
         "kind": kind,
         "unit_type": r["unit_type"],
+        # Pista para el layout de ejes (reefer, flatbed, camión rígido…).
+        "subtype": r["subtype"],
         "asset_type": "trailer" if kind == "trailer" else "vehicle",
         "company": r["company"],
         "make": r["make"], "model": r["model"], "year": r["year"],

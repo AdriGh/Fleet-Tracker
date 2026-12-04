@@ -770,6 +770,27 @@ class WalkaroundStep(OrgScoped, Base):
     note: Mapped[str] = mapped_column(String(300), default="")
 
 
+class WalkaroundTire(OrgScoped, Base):
+    """Una llanta calificada en el paso "tires" de un walkaround (v2.21).
+
+    Una fila por posición (LF, 2LO, 1RI…, ver core/unit_layouts.py) con la
+    calificación del driver (good | fair | bad) y la profundidad de banda en
+    32avos de pulgada si la midió. Es el historial por llanta: el diagrama
+    de la unidad pinta la ÚLTIMA calificación de cada posición. Las 'bad'
+    además nacen como defecto real en `defect` al submit."""
+    __tablename__ = "walkaround_tire"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    walkaround_id: Mapped[int] = mapped_column(Integer, index=True)
+    step_id: Mapped[int] = mapped_column(Integer)
+    unit: Mapped[str] = mapped_column(String(64), index=True)
+    position: Mapped[str] = mapped_column(String(6))
+    rating: Mapped[str] = mapped_column(String(8))
+    tread_32nds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str] = mapped_column(String(200), default="")
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+
+
 # ---------------------------------------------------------------------------
 # Aislamiento por tenant (H6 fase 3c): enforcement a nivel ORM
 # ---------------------------------------------------------------------------

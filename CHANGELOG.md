@@ -7,6 +7,76 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.21.0] - 2026-12-01
+
+Diagramas por unidad y mapa de llantas en el walkaround. Los diagramas
+viejos eran un dibujo fijo por zonas (el mismo tractor para toda unidad) y
+la inspección de llantas era una foto genérica; ahora cada unidad se dibuja
+con SU configuración de ejes y el chofer califica llanta por llanta.
+
+### Agregado
+- **Layouts de ejes por unidad** (`core/unit_layouts.py`, catálogo único
+  servido por `GET /api/unit-layouts`): tractor 3 ejes (duales o anchas),
+  tractor 2 ejes, camión rígido, dry van, reefer, flatbed y chasis
+  portacontenedor. Posiciones con la convención de la industria (LF/RF,
+  2LO…3RO; tráileres 1LO…2RO) y orden de recorrido del chofer (baja por la
+  izquierda, vuelve por la derecha). Default por tipo/subtipo de la unidad;
+  el taller lo corrige por unidad (`POST /api/units/{unit}/layout`,
+  maint.edit).
+- **Paso "Tire map" en el walkaround** (tipo de paso `tires`): diagrama
+  interactivo de la unidad, chips de posiciones, calificación Good / Fair /
+  Bad, banda en 32avos (opcional) y "Mark the rest good". Una banda bajo el
+  mínimo DOT (4/32" dirección, 2/32" el resto) queda Bad sola, en la UI y en
+  el server. Cada llanta Bad nace como defecto real ("Tires - 2LI: bad,
+  5/32\" — nota") con las fotos del paso; todas quedan en `walkaround_tire`
+  (historial por posición). El layout se snapshotea al arrancar, como los
+  pasos. El pre-trip por defecto de una org nueva ya trae el mapa de llantas.
+- **Diagrama nuevo** (`UnitDiagram` + `unitGeometry.ts`, geometría pura y
+  reutilizable por la app móvil) en el perfil de unidad, en Defects y en el
+  reporte PDF: cada llanta con su última calificación y cada pieza
+  (motor, cabina, luces, frenos, suspensión, caja, puertas, patas…) en rojo
+  si tiene defectos abiertos. `GET /api/units/{unit}/tires`.
+- Tests: `test_unit_layouts.py` (catálogo, recorrido, default, override,
+  rutas con RBAC) y `test_walkarounds.py` ampliado (validación del mapa,
+  defectos por llanta, mínimo DOT, última calificación, tráiler).
+
+### Cambiado
+- Los defectos del walkaround de un tráiler nacen como `trailer` (antes
+  todos nacían `truck`) cuando la corrida sabe que la unidad es un tráiler:
+  el workflow tiene el paso "Tire map" y la corrida arrancó con el tipo de
+  la unidad (la web lo manda desde el fleet y queda en el layout del
+  snapshot), o el taller le fijó un layout de tráiler. Con un workflow sin
+  mapa de llantas y sin layout fijado siguen naciendo `truck`: la corrida
+  no guarda el tipo de la unidad.
+- Se elimina `TruckDiagram` (vistas top/front/side fijas) y su CSS.
+
+### Corregido
+- `unit_settings`: limpiar el estado operativo de una unidad sin nickname
+  ni notas borraba la entrada entera, campañas incluidas. Los setters ahora
+  miran todos los campos antes de borrar.
+- Defects y el reporte PDF dibujaban un reefer o un flatbed como "Dry van"
+  (y un camión rígido como tractor): le pasaban al diagrama solo
+  camión/tráiler. Ahora mandan las mismas pistas que el perfil de la unidad
+  (tipo y subtipo de su fila del fleet), y el panel de Defects y los botones
+  del reporte esperan al fleet para no dibujar el layout equivocado. Si dos
+  unidades del fleet comparten número, gana la del tipo del defecto.
+- Una unidad agregada a mano perdía su subtipo al entrar al fleet
+  (`manual_units`): un reefer o un flatbed manual salía "Dry van" y un
+  camión rígido manual, tractor de 10 llantas. La fila del fleet ahora trae
+  `subtype`, que también elige el layout del "Tire map" del walkaround de
+  esa unidad. Como el subtipo es texto libre, "chassis" en el de un camión
+  (un "cab chassis") ya no lo vuelve chasis portacontenedor. Tests en
+  `test_unit_layouts.py`.
+- Al enviar un walkaround se invalidaba una clave de caché que ninguna
+  consulta usa (`dvir-defects`), así que el diagrama de llantas y los
+  defectos podían mostrar lo anterior hasta un minuto. Ahora se invalidan
+  las llantas de la unidad (`unit-tires`), los defectos guardados
+  (`db-defects`) y el historial del chofer (`driver-history`).
+
+### Nota
+- Migración Alembic `d0e1f2a3b4c5` (tabla nueva `walkaround_tire`), encima
+  de la de planes (`c9d0e1f2a3b4`): esta versión va DESPUÉS de v2.20.0.
+
 ## [2.20.0] - 2026-12-01
 
 La app respeta los tres planes que vende el sitio (Basic · Fleet · Premium,

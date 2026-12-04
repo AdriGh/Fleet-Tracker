@@ -40,8 +40,9 @@ def test_seed_idempotent():
     assert wfs[0]["name"] == "Pre-trip" and wfs[0]["active"] is True
     assert wfs[0]["n_steps"] == 5
     full = workflows.get_workflow(wfs[0]["id"])
+    # v2.21: las llantas son un mapa por posición, no una foto genérica.
     assert [s["type"] for s in full["steps"]] == \
-        ["photo", "photo", "check", "read", "sign"]
+        ["photo", "tires", "check", "read", "sign"]
     assert full["steps"][0]["label"] == "Lights & reflectors"
     assert full["steps"][0]["required"] is True
     assert full["steps"][3]["required"] is False, "Odometer es opcional"

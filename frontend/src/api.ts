@@ -290,6 +290,7 @@ export interface FleetUnit {
   unit: string
   kind: string          // truck | trailer
   unit_type: string     // truck | trailer | chassis
+  subtype?: string      // reefer | flatbed | … (alta manual / demo)
   asset_type: string    // vehicle | trailer | unpowered
   company: string
   make: string
@@ -2917,7 +2918,78 @@ export async function fetchEvidenceCounts(
 // walkaround PWA (v2.16) consumirá el ACTIVO vía GET /api/workflows/active.
 // El guardado es replace-all: se manda name + la lista completa de pasos.
 
-export type WorkflowStepType = 'check' | 'photo' | 'read' | 'sign'
+export type WorkflowStepType = 'check' | 'photo' | 'read' | 'sign' | 'tires'
+
+// --- Diagrama por unidad (v2.21): layout de ejes + llantas ---------------
+// El catálogo vive en el backend (core/unit_layouts.py); acá solo se dibuja.
+export type TireRating = 'good' | 'fair' | 'bad'
+export type UnitBody =
+  'tractor' | 'box_truck' | 'van' | 'reefer' | 'flatbed' | 'chassis'
+
+export interface UnitAxle {
+  n: number
+  kind: 'steer' | 'drive' | 'trailer'
+  dual: boolean
+  positions: string[]       // izquierda → derecha: LO, LI, RI, RO
+}
+
+export interface UnitLayout {
+  id: string
+  label: string
+  kind: 'truck' | 'trailer'
+  body: UnitBody
+  axles: UnitAxle[]
+  walk: string[]            // orden de recorrido del driver
+  override?: boolean        // true = el taller lo fijó a mano
+}
+
+export interface TireState {
+  rating: TireRating
+  tread: number | null      // 32avos de pulgada
+  note?: string
+  at?: string               // ISO de la última inspección
+  walkaround_id?: number
+}
+
+export interface UnitTires {
+  layout: UnitLayout
+  tires: Record<string, TireState>
+}
+
+export interface UnitHints {
+  kind?: string
+  unit_type?: string
+  subtype?: string
+}
+
+export async function listUnitLayouts(): Promise<UnitLayout[]> {
+  const res = await fetch('/api/unit-layouts')
+  if (!res.ok) throw new Error(await readError(res))
+  return (await res.json()).layouts as UnitLayout[]
+}
+
+export async function getUnitTires(
+  unit: string, hints: UnitHints = {},
+): Promise<UnitTires> {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(hints)) if (v) qs.set(k, v)
+  const res = await fetch(
+    `/api/units/${encodeURIComponent(unit)}/tires?${qs}`)
+  if (!res.ok) throw new Error(await readError(res))
+  return res.json()
+}
+
+export async function setUnitLayout(
+  unit: string, layout: string,
+): Promise<UnitLayout> {
+  const res = await fetch(`/api/units/${encodeURIComponent(unit)}/layout`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ layout }),
+  })
+  if (!res.ok) throw new Error(await readError(res))
+  return (await res.json()).layout as UnitLayout
+}
 
 export interface WorkflowStep {
   id: number
@@ -2998,16 +3070,24 @@ export async function activateWorkflow(id: number): Promise<void> {
 
 // ----- Walkaround del driver (v2.16, elemento 02) -------------------------
 
+export interface TireResult {
+  pos: string
+  rating: TireRating
+  tread: number | null
+  note: string
+}
+
 export interface WalkStep {
   id: number
   pos: number
-  type: 'check' | 'photo' | 'read' | 'sign'
+  type: WorkflowStepType
   label: string
   required: boolean
   verdict: string
   value: string
   note: string
   photos: number
+  tires?: TireResult[]      // solo pasos 'tires', después del submit
 }
 
 export interface WalkaroundRun {
@@ -3020,6 +3100,7 @@ export interface WalkaroundRun {
   started_at: string
   submitted_at: string | null
   defects_created: number
+  layout: UnitLayout        // layout de ejes snapshoteado (v2.21)
   steps: WalkStep[]
   odometer_logged?: boolean
 }
@@ -3042,12 +3123,12 @@ export async function getActiveWorkflow(): Promise<Workflow | null> {
 }
 
 export async function startWalkaround(
-  unit: string, driver: string, company: string,
+  unit: string, driver: string, company: string, hints: UnitHints = {},
 ): Promise<WalkaroundRun> {
   const res = await fetch('/api/walkarounds', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ unit, driver, company }),
+    body: JSON.stringify({ unit, driver, company, ...hints }),
   })
   if (!res.ok) throw new Error(await readError(res))
   return res.json()
@@ -3055,7 +3136,10 @@ export async function startWalkaround(
 
 export async function submitWalkaround(
   runId: number,
-  results: { step_id: number; verdict?: string; value?: string; note?: string }[],
+  results: {
+    step_id: number; verdict?: string; value?: string; note?: string
+    tires?: TireResult[]
+  }[],
 ): Promise<WalkaroundRun> {
   const res = await fetch(`/api/walkarounds/${runId}/submit`, {
     method: 'POST',
