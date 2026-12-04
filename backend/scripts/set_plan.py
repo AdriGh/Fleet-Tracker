@@ -22,13 +22,15 @@ backend/dvir.db: fuera del contenedor NO es producción. Si esa SQLite no
 existe, el script avisa antes de crearla (una base nueva, solo con la org
 'default').
 
-Una URL con una '@' sin codificar en el usuario o la contraseña (va como
-%40) no se muestra: ya no se sabe dónde termina la contraseña. Y si con la
-URL no hay forma de conectar (esa '@' dejó un host imposible, o no se lee
-como URL de base), el script corta ahí con un error, sin tocar nada.
+Si en la URL no se sabe dónde termina la contraseña (una '@' sin codificar
+en la contraseña o después de ella, o una '/' en el usuario), no se muestra
+y el script corta ahí con un error, sin conectar: el error de la conexión
+podría nombrar el resto de la contraseña. Lo mismo si no se lee como URL de
+base. Esos caracteres van codificados: '@' como %40 y '/' como %2F.
 """
 
 import os
+import re
 import sys
 
 # Permite ejecutarlo como 'py scripts/set_plan.py' desde backend/.
@@ -56,40 +58,50 @@ def _sqlite_file(url: str) -> str:
 
 # Lo que sale en lugar de la URL cuando mostrarla podría mostrar parte de la
 # contraseña.
-_NOT_SHOWN = ("(no se muestra: la URL trae una '@' sin codificar; en el "
-              "usuario o la contraseña va como %40)")
+_NOT_SHOWN = ("(no se muestra: no se sabe dónde termina la contraseña; sus "
+              "caracteres especiales van codificados, p. ej. '@' como %40 y "
+              "'/' como %2F)")
+
+# Usuario y contraseña como los corta make_url: el usuario llega hasta el
+# primer ':' o '/' (puede traer una '@') y la contraseña, hasta la primera
+# '@'.
+_CREDENTIALS = re.compile(r"[^:/]*(?::[^@]*)?@")
 
 
-def _stray_at(u) -> str:
-    """Dónde quedó una '@' que no separa las credenciales del host: "host",
-    "resto" (el nombre de la base o el query) o "" si no hay ninguna.
+def _unsafe(url: str) -> bool:
+    """True si en esa URL no se sabe dónde termina la contraseña: no se
+    muestra y el script no conecta con ella (el error de la conexión
+    nombraría el host, que puede ser lo que sigue de la contraseña). Lanza
+    si no se lee como URL de base.
 
-    Una '@' sin codificar en el usuario o la contraseña parte la URL en otro
-    lugar, y lo que sigue de la contraseña queda como host, como nombre de
-    base o en el query. En el host nunca es válida (esa URL no conecta); en
-    el resto podría ser legítima. En una SQLite es parte de la ruta."""
+    make_url corta la contraseña en la primera '@'. Si después queda otra
+    '@' (en el host, la base o el query, también donde make_url la descarta,
+    como un par del query sin '='), puede ser una '@' sin codificar de la
+    contraseña. Una '/' en el usuario deja la contraseña en el nombre de la
+    base, con su ':'. Se rechaza de más a propósito: una '@' que sí va en un
+    valor del query se escribe %40. Una '@' en el usuario, antes del ':', no
+    cuenta: make_url la entiende. En una SQLite la '@' es parte de la ruta
+    del archivo."""
+    u = make_url(url)
     if u.get_backend_name() == "sqlite":
-        return ""
-    if "@" in (u.host or ""):
-        return "host"
-    rest = [u.database or ""]
-    for key, value in u.query.items():
-        rest.append(key)
-        rest.extend(value if isinstance(value, tuple) else (value,))
-    return "resto" if any("@" in part for part in rest) else ""
+        return False
+    rest = url.split("://", 1)[-1]
+    creds = _CREDENTIALS.match(rest)
+    after = rest[creds.end():] if creds else rest
+    return "@" in after or ":" in (u.database or "")
 
 
 def _db_label(url: str) -> str:
     """La URL de la base para mostrar, sin la contraseña: ni la de
     usuario:contraseña ni la que viene en el query (?password=,
-    ?sslpassword=). Si trae una '@' fuera de lugar no se muestra nada de la
-    URL: no se sabe dónde termina la contraseña. Una SQLite con ruta relativa
-    suma la ruta completa: el archivo depende de la carpeta desde donde se
-    corre el script."""
+    ?sslpassword=). Si no se sabe dónde termina la contraseña (_unsafe), no
+    se muestra nada de la URL. Una SQLite con ruta relativa suma la ruta
+    completa: el archivo depende de la carpeta desde donde se corre el
+    script."""
     try:
-        u = make_url(url)
-        if _stray_at(u):
+        if _unsafe(url):
             return _NOT_SHOWN
+        u = make_url(url)
         secret = [k for k in u.query if "pass" in k.lower()]
         if secret:
             u = u.difference_update_query(secret)
@@ -110,13 +122,11 @@ def _is_missing_sqlite(url: str) -> bool:
     return bool(path) and not os.path.exists(path)
 
 
-def _cannot_connect(url: str) -> bool:
-    """True si con esa URL no hay forma de conectar: no se lee como URL de
-    base, o una '@' sin codificar dejó un host imposible. El script corta
-    ahí: el error de la conexión nombraría ese host (o el puerto), que es lo
-    que sigue de la contraseña."""
+def _refused(url: str) -> bool:
+    """True si el script no usa esa URL: no se lee como URL de base, o no se
+    sabe dónde termina la contraseña (_unsafe)."""
     try:
-        return _stray_at(make_url(url)) == "host"
+        return _unsafe(url)
     except Exception:
         return True
 
@@ -165,10 +175,11 @@ def main() -> int:
         print(__doc__)
         return 2
     _print_db()
-    if _cannot_connect(config.DATABASE_URL):
-        print("Error: con esa DATABASE_URL no se puede conectar: no se lee "
-              "como URL de base, o trae una '@' sin codificar en el usuario "
-              "o la contraseña (va como %40). No se cambió nada.")
+    if _refused(config.DATABASE_URL):
+        print("Error: esa DATABASE_URL no se usa: no se lee como URL de "
+              "base, o no se sabe dónde termina la contraseña (sus "
+              "caracteres especiales van codificados, p. ej. '@' como %40 y "
+              "'/' como %2F). No se cambió nada.")
         return 1
     if not args:
         _print_orgs()

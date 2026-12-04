@@ -501,25 +501,49 @@ def test_set_plan_script_names_the_db():
                           "?SSLPassword=s3cret-pw&sslmode=require")
     assert "s3cret" not in shown, shown
     assert shown.endswith("@db.example.test/dvir?sslmode=require"), shown
-    # ...ni cuando el usuario o la contraseña traen una '@' o una '/' sin
-    # codificar: ya no se sabe dónde termina la contraseña (el resto queda
-    # como host, como nombre de base o en el query) y no se muestra nada.
+    # ...ni cuando no se sabe dónde termina la contraseña: una '@' sin
+    # codificar en ella (lo que sigue queda como host, base o query, aunque
+    # el query lo descarte por no traer '=') o una '/' en el usuario. No se
+    # muestra nada de la URL, y el script no la usa.
     bad_urls = ["postgresql+psycopg://" + rest for rest in (
         "acme:p@ss-s3cret@db.example.test/dvir",
         "acme:p@ss@s3cret@db.example.test/dvir",
         "acme:p@ss/s3cret@db.example.test/dvir",
         "acme:p@ss?k=s3cret@db.example.test/dvir",
-        "ac/me:s3cret@db.example.test/dvir")]
+        "acme:p@ss-s3cret?x@db.example.test/dvir",
+        "acme:p@ss-s3cret:99?x@db.example.test/dvir",
+        "acme:p@[s3cret]x@db.example.test/dvir",
+        "ac:me:p@s3cret?x@db.example.test/dvir",
+        "ac/me:s3cret@db.example.test/dvir",
+        "ac/me:s3cret")]
     for bad in bad_urls:
         shown = mod._db_label(bad)
         assert "s3cret" not in shown and "no se muestra" in shown, (bad, shown)
-    # En una SQLite la '@' es parte de la ruta del archivo: se muestra.
-    assert "acme@shop" in mod._db_label("sqlite:///acme@shop/plan.db")
-    # Con una URL que no puede conectar el script corta ahí: el error de la
-    # conexión nombraría el host o el puerto, que son el resto de la
-    # contraseña. Listar o cambiar, da igual.
+        assert mod._refused(bad), bad
+    # Una '@' en el usuario (antes del ':') sí se entiende, una '@' de un
+    # valor del query va como %40, y en una SQLite la '@' es parte de la ruta
+    # del archivo: se muestran y se usan.
+    for url, part in (("postgresql+psycopg://acme@corp:s3cret@db.example.test"
+                       "/dvir", "acme%40corp:***@db.example.test/dvir"),
+                      ("postgresql+psycopg://acme:s3cret@db.example.test/dvir"
+                       "?application_name=ops%40acme", "ops%40acme"),
+                      ("postgresql+psycopg://acme:s3cret@/dvir"
+                       "?host=/var/run/postgresql", "acme:***@/dvir"),
+                      ("sqlite:///acme@shop/plan.db", "acme@shop")):
+        shown = mod._db_label(url)
+        assert part in shown and "s3cret" not in shown, (url, shown)
+        assert not mod._refused(url), url
+    # Se rechaza de más a propósito: esa '@' del query sin codificar podría
+    # ser de la contraseña.
+    assert mod._refused("postgresql+psycopg://acme@db.example.test/dvir"
+                        "?application_name=ops@acme")
+    # Con esas URLs el script corta antes de conectar: el error de la
+    # conexión nombraría el host, que puede ser el resto de la contraseña.
+    # Listar o cambiar, da igual.
     for url, args in ((bad_urls[0], ()),
                       (bad_urls[0], ("default", "basic")),
+                      (bad_urls[2], ()),            # el resto, en la base
+                      (bad_urls[4], ()),            # un query sin '='
                       ("postgresql+psycopg://acme:p@ss:s3cret@db.example.test"
                        "/dvir", ())):
         res = _run_set_plan(url, *args)

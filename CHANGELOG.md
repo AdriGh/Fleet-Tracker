@@ -70,10 +70,11 @@ facturación: solo el plan por organización y su enforcement.
   primera línea nombra la base, sin la contraseña (tampoco la que viene en
   el query de la URL) y con la ruta completa si es una SQLite relativa; si
   es una SQLite que no existe, avisa antes de crearla que nace nueva, solo
-  con la organización `default`. Una URL con una `@` sin codificar en el
-  usuario o la contraseña no se muestra, y si con la URL no se puede
-  conectar el script corta ahí con un error, sin tocar nada. La ayuda ya
-  no corta el script con la salida redirigida en Windows.
+  con la organización `default`. Si en la URL no se sabe dónde termina la
+  contraseña (una `@` sin codificar en ella o después, o una `/` en el
+  usuario), no se muestra y el script corta ahí con un error, sin conectar
+  ni tocar nada; lo mismo si no se lee como URL de base. La ayuda ya no
+  corta el script con la salida redirigida en Windows.
 - Tests: dos casos nuevos en `test_plans.py` (el escaneo sin IA no gasta
   cupo; el script nombra la base y oculta la contraseña).
 
