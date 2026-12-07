@@ -8,8 +8,11 @@
 
 // URL de la app autenticada (a futuro: dominio propio). Hoy apunta al deploy
 // vivo en el VPS. El CTA "Start free" y "Log in" mandan acá.
+// VITE_APP_URL la reemplaza al compilar, p. ej. para una demo con la app local
+// (`VITE_APP_URL=http://127.0.0.1:8765 npm run build`, la dirección que abre launch-dev.bat).
+// `?.`: fuera de Vite (node --test) import.meta.env no existe.
 export const APP_URL =
-  'https://fleet-tracker-fleettracker-pov0zh-95b032-187-77-255-150.sslip.io'
+  import.meta.env?.VITE_APP_URL || 'https://fleet-tracker-fleettracker-pov0zh-95b032-187-77-255-150.sslip.io'
 
 /** @deprecated El rediseño no carga fotos externas. No importar (queda por compatibilidad del Hero viejo). */
 export const PHOTOS = {
