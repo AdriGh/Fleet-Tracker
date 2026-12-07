@@ -1,0 +1,32 @@
+[
+  {
+    "start": 0,
+    "title": "2:14 a.m. — un reefer falla",
+    "text": "De noche en el patio, bajo la lluvia. El reefer del Trailer 4127 falla a las 2:14 a.m. y en su panel parpadea una luz roja."
+  },
+  {
+    "start": 4.5,
+    "title": "La orden de trabajo se abre sola",
+    "text": "En Rigsmith (datos de demo, tiempo comprimido), el aire de retorno del Trailer 4127 sube desde 34.6 °F y cruza la línea de alarma a +8 °F sobre el setpoint de 34.0 °F: Temp deviation · sev 3. Dentro de un ciclo de alertas (≤ 60 s), la orden de trabajo #1042 se abre sola en el tablero del taller —prioridad High, desde la falla del reefer, con setpoint, retorno, modo y la acción del operador—."
+  },
+  {
+    "start": 20,
+    "title": "Amanecer en el taller",
+    "text": "6:40 a.m. Un técnico sale del taller hacia el tráiler con la tablet en la mano: la orden ya está en el tablero."
+  },
+  {
+    "start": 24.5,
+    "title": "El taller la cierra",
+    "text": "La orden se asigna a L. Cordero y empieza el trabajo. La factura de Northline Reefer Service se lee en unos 3 segundos —el sensor, la mano de obra de diagnóstico y los insumos del taller llegan a la orden, $286.40 en total— y la orden queda completada."
+  },
+  {
+    "start": 44,
+    "title": "De vuelta en la ruta",
+    "text": "8:15 a.m. El tráiler sale a la ruta con el amanecer, reparado y registrado."
+  },
+  {
+    "start": 48.5,
+    "title": "Tu flota, forjada como se debe",
+    "text": "El logo de Rigsmith y el lema: Tu flota, forjada como se debe. Empieza gratis · 30 días · sin tarjeta."
+  }
+]

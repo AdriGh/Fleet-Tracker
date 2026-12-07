@@ -1,6 +1,9 @@
 // Hero + El Puente (spec §9.1, §10). El hero ES el moat: el H1 cuenta la falla de las 2:14 a.m.
 // y el instrumento la hace pasar en el primer viewport. useBridge() vive acá UNA vez: el LED del
 // H1 y el instrumento leen el mismo estado. El H1 nunca hace fade-in (es el LCP).
+// Video de fondo (HeroBackdrop, spec §9.1.1): va en la franja a todo ancho del eyebrow y el H1 y
+// se desvanece en la fila del lead y los CTAs, antes del instrumento (que queda sobre su grilla).
+// La sección es `isolate`: el fondo (-z-10) pinta detrás de todo el texto del hero y nunca encima.
 import { Fragment, useEffect, useRef, type MouseEvent } from 'react'
 import { ArrowDown } from '@phosphor-icons/react'
 import { LiveDot } from '../components/LiveDot'
@@ -12,6 +15,7 @@ import { btnGhost, btnLg, eyebrow, shell } from '../ui'
 import { Instrument } from '../experience/bridge/Instrument'
 import { ledOn } from '../experience/bridge/reducer'
 import { useBridge } from '../experience/bridge/useBridge'
+import HeroBackdrop from './HeroBackdrop'
 
 const EN = {
   eyebrow: 'Fleet maintenance · Shop × cold chain',
@@ -97,32 +101,38 @@ export default function Hero() {
   }
 
   return (
-    <section id="top" aria-labelledby="hero-title" className="relative overflow-x-clip">
-      <div className={`${shell} pb-16 pt-10 md:pb-24 md:pt-14`}>
-        <p className={eyebrow}>
-          <Dotted text={t.eyebrow} />
-        </p>
-        {/* Una oración por bloque a todo ancho (el balance de cada una no cruza la otra): 2 líneas
-            desde md y 4 alineadas a las oraciones en el celular. El ' ' entre bloques deja igual el
-            texto y el nombre accesible.
-            El <time> mono va con line-height 0: el cambio de fuente (fallback → Geist Mono) no mueve
-            las líneas del H1 (CLS); su word-spacing negativo iguala el espacio de "2:14 a.m." al de
-            Space Grotesk (el espacio de Geist Mono mide 2.4 veces más). */}
-        <h1 id="hero-title" className="mt-4 font-display text-h1 text-ink">
-          <span className="block">
-            {t.h1a}{' '}
-            <span className="whitespace-nowrap">
-              <Led on={ledOn(bridge.state)} reduced={bridge.reduced} />
-              <time
-                dateTime="02:14"
-                className="font-mono text-[0.9em] font-semibold leading-[0] tracking-[-0.02em] [word-spacing:-0.34em] tnum"
-              >
-                2:14 a.m.
-              </time>
-            </span>
-          </span>{' '}
-          <span className="block">{t.h1b}</span>
-        </h1>
+    <section id="top" aria-labelledby="hero-title" className="relative isolate overflow-x-clip">
+      {/* Franja a todo ancho del titular: contiene el fondo en video (y su botón de pausa). */}
+      <div className="relative">
+        <HeroBackdrop />
+        <div className={`${shell} pt-10 md:pt-14`}>
+          <p className={eyebrow}>
+            <Dotted text={t.eyebrow} />
+          </p>
+          {/* Una oración por bloque a todo ancho (el balance de cada una no cruza la otra): 2 líneas
+              desde md y 4 alineadas a las oraciones en el celular. El ' ' entre bloques deja igual el
+              texto y el nombre accesible.
+              El <time> mono va con line-height 0: el cambio de fuente (fallback → Geist Mono) no mueve
+              las líneas del H1 (CLS); su word-spacing negativo iguala el espacio de "2:14 a.m." al de
+              Space Grotesk (el espacio de Geist Mono mide 2.4 veces más). */}
+          <h1 id="hero-title" className="mt-4 font-display text-h1 text-ink">
+            <span className="block">
+              {t.h1a}{' '}
+              <span className="whitespace-nowrap">
+                <Led on={ledOn(bridge.state)} reduced={bridge.reduced} />
+                <time
+                  dateTime="02:14"
+                  className="font-mono text-[0.9em] font-semibold leading-[0] tracking-[-0.02em] [word-spacing:-0.34em] tnum"
+                >
+                  2:14 a.m.
+                </time>
+              </span>
+            </span>{' '}
+            <span className="block">{t.h1b}</span>
+          </h1>
+        </div>
+      </div>
+      <div className={`${shell} pb-16 md:pb-24`}>
         <div className="mt-6 grid gap-6 md:grid-cols-12 md:items-end">
           <p className="max-w-[62ch] text-lead text-muted md:col-span-7">{t.lead}</p>
           <div className="flex flex-col gap-2.5 md:col-span-5 md:items-end md:text-right">

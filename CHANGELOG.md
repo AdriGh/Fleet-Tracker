@@ -7,6 +7,58 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+### Agregado
+- **Sitio: videos en el Home** (spec §9.1.1, §9.2b y §16.1).
+  - **Video de fondo del hero** (`home/HeroBackdrop.tsx` +
+    `home/HeroVideo.tsx`): clip mudo de 10 s detrás del eyebrow y el H1, con
+    un velo de `bg` al 50 % y fundidos que terminan antes de El Puente. Se
+    monta después de load + idle y solo si corresponde (`lib/heroVideo.ts`,
+    con test): nunca con efectos reducidos, Save-Data, una conexión que no
+    sea 4g (antes de pedir el clip), menos de 768 px de ancho ni con la
+    pestaña oculta. La capa y el botón van en un chunk aparte (1.6 KB) que
+    se pide recién entonces. Entra con un fade de opacidad, da 3 vueltas y
+    queda quieto (WCAG 2.2.2); se pausa fuera de vista y con la pestaña
+    oculta, y tiene un botón de pausa/reproducción accesible con teclado
+    (EN/ES). La pausa del visitante se recuerda en la pestaña (navegar,
+    recargar o achicar la ventana no la pierde). Sin VP9 usa el MP4, y al
+    desmontarse corta la descarga. El H1 sigue siendo el LCP y su peor línea
+    sobre el peor cuadro da 4.18:1 (AA para texto grande).
+  - **Demo de 1 minuto** (`home/DemoReel.tsx`, después de la banda de
+    números): reproductor 16:9 con el alto reservado. Antes de load + idle
+    no se pide nada del demo; después se ven el póster (lazy) y un botón
+    rojo "Play the tour (1 min)" / "Ver el recorrido (1 min)" (en el
+    celular, un círculo con ▶): ningún video se pide antes del click.
+    Capítulos como botones que saltan, marcan el actual y anuncian el salto
+    a lectores de pantalla (`lib/chapters.ts`, con test); la lista reserva
+    su alto mientras llega. Transcripción en un `<details>` (si no carga,
+    un resumen fijo) y `<track kind="chapters">` por idioma. Cambiar de
+    idioma cambia todo, sigue en el mismo segundo y corta la descarga del
+    video anterior; con efectos reducidos nada arranca solo.
+  - Medios en `website/public/media/` con la versión en el nombre (`.v1`):
+    WebM (VP9) + MP4 (H.264), pósters WebP + JPEG, VTT y JSON por idioma.
+    Quedan fuera del JS inicial: `/` pasa de 147.6 KB a 152.2 KB gzip
+    (presupuesto: 160 KB).
+  - **Fuente de los videos** en `website/video-src/`: composición HTML del
+    demo (cada cuadro es función del tiempo), render con Chromium, armado
+    con ffmpeg y encode del hero, con README y storyboard. Los clips IA no
+    van al repo y Tailwind no escanea la carpeta (`@source not`).
+  - **nginx**: `location /media/` inmutable (1 año), con MIME propios,
+    nosniff y los mismos headers de seguridad; un medio que falta es 404,
+    nunca la SPA. La CSP no cambia (`default-src 'self'` cubre `media-src`).
+  - **Escritorio (Electron)**: `app://` con el privilegio `stream` y
+    pedidos por rangos (206/416), sin los cuales el video no puede saltar a
+    un capítulo; MIME de `.mp4`, `.webm` y `.vtt`. `npm run smoke` verifica
+    el 206. `npm run site` no copia los MP4 ni los JPEG de `/media/` (el
+    Chromium de Electron usa el WebM y el WebP).
+
+### Notas
+- Los medios de `/media/` son los finales (demo de 56.5 s: MP4 8.73 MB EN /
+  8.85 MB ES, WebM 4.35 / 4.44 MB). `/media/` es inmutable por un año: todo
+  cambio de contenido va con nombre nuevo (`.v2`) y un archivo publicado no
+  se pisa nunca.
+- El service worker no toca `/media/` (offline no hay videos) y su `CACHE`
+  no cambia.
+
 ## [2.19.0] - 2026-08-28
 
 Rework del reporte PM compliance por feedback del founder: menos redundancia

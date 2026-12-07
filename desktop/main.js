@@ -9,11 +9,15 @@
 //   - Cero requests externos: todo http(s)/ws se bloquea; los links a la app web
 //     (APP_URL) o a mailto: se abren en el navegador del sistema.
 //   - El service worker no se registra: lib/platform.ts detecta Electron por el userAgent.
+//   - Videos del Home (website/public/media): el esquema tiene el privilegio `stream` y el
+//     handler atiende pedidos por rangos (206 + Content-Range; 416 si el rango no sirve), que es
+//     como Chromium pide audio y video para reproducir y para saltar a un segundo.
 // Además recuerda tamaño/posición de la ventana y la última página (con su idioma).
 import { app, BrowserWindow, Menu, dialog, nativeTheme, protocol, screen, session, shell } from 'electron'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -62,14 +66,21 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.vtt': 'text/vtt; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
   '.xml': 'application/xml; charset=utf-8',
 }
 
 // Tiene que ir antes de 'ready'. standard → URLs con origen propio (localStorage,
-// rutas absolutas); secure → contexto seguro como https.
+// rutas absolutas); secure → contexto seguro como https; stream → <video>/<audio> pueden leer
+// las respuestas de a pedazos (con los pedidos por rangos de serveSite).
 protocol.registerSchemesAsPrivileged([
-  { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+  {
+    scheme: SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true },
+  },
 ])
 
 const STRINGS = {
@@ -153,11 +164,32 @@ const STRINGS = {
 
 // ---------------------------------------------------------------- protocolo app://
 
-const textResponse = (status, text) =>
+const textResponse = (status, text, extra = {}) =>
   new Response(text, {
     status,
-    headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
+    headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', ...extra },
   })
+
+// Range: "bytes=inicio-fin", "bytes=inicio-" o "bytes=-últimos" (un solo rango, como lo pide
+// Chromium para medios). null = sin rango usable → el archivo entero (200; RFC 9110 permite
+// ignorar un Range con varios rangos o en otra unidad). 'unsatisfiable' → 416.
+function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header?.trim() ?? '')
+  if (!match || (match[1] === '' && match[2] === '')) return null
+  let start
+  let end
+  if (match[1] === '') {
+    const suffix = Number(match[2])
+    if (suffix === 0) return 'unsatisfiable'
+    start = Math.max(0, size - suffix)
+    end = size - 1
+  } else {
+    start = Number(match[1])
+    end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1)
+  }
+  if (start >= size || start > end) return 'unsatisfiable'
+  return { start, end }
+}
 
 async function serveSite(request) {
   const url = new URL(request.url)
@@ -183,17 +215,29 @@ async function serveSite(request) {
     // (/assets/x.js) da 404 de verdad, nunca HTML con el MIME equivocado.
     if (path.extname(rel)) return textResponse(404, 'Not found')
     file = path.join(root, 'index.html')
+    info = null
+  }
+  const headers = {
+    'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'Content-Security-Policy': CSP,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+  }
+  // Pedidos por rangos (videos): solo sobre un archivo que existe (nunca sobre el fallback SPA).
+  // El cuerpo va en stream: un video no se lee entero a memoria para mandar un pedazo.
+  if (info) {
+    headers['Accept-Ranges'] = 'bytes'
+    const range = parseRange(request.headers.get('range'), info.size)
+    if (range === 'unsatisfiable') return textResponse(416, 'Range not satisfiable', { 'Content-Range': `bytes */${info.size}` })
+    if (range) {
+      const body = Readable.toWeb(createReadStream(file, { start: range.start, end: range.end }))
+      headers['Content-Range'] = `bytes ${range.start}-${range.end}/${info.size}`
+      headers['Content-Length'] = String(range.end - range.start + 1)
+      return new Response(body, { status: 206, headers })
+    }
   }
   const body = await readFile(file)
-  return new Response(body, {
-    status: 200,
-    headers: {
-      'Content-Type': MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'Content-Security-Policy': CSP,
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'strict-origin-when-cross-origin',
-    },
-  })
+  return new Response(body, { status: 200, headers })
 }
 
 // ---------------------------------------------------------------- navegación

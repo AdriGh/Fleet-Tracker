@@ -1,0 +1,961 @@
+/* Composición del video "Demo" del Home de Rigsmith — tema claro "Forjado en luz".
+   Tokens = los de website/src/styles.css, a escala de video (1920×1080; ~×2 en texto, ×1.5 en
+   sombras y trazos). Prohibido animar con CSS: todo lo que se mueve lo escribe comp.js en
+   función de t (transform, opacity, atributos SVG y, en dos transiciones de layout, left/width). */
+
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('fonts/space-grotesk-latin-wght-normal.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  src: url('fonts/space-grotesk-latin-ext-wght-normal.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist';
+  src: url('fonts/geist-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Geist';
+  src: url('fonts/geist-latin-ext-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('fonts/geist-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('fonts/geist-mono-latin-ext-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: block;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --bg: #f5f5f6;
+  --surface: #ffffff;
+  --surface-2: #f1f1f3;
+  --surface-3: #e8e8eb;
+  --line: #ececef;
+  --line-strong: #dcdce0;
+  --line-heavy: #c4c4cc;
+  --control: #8a8a94;
+  --ink: #18181b;
+  --ink-2: #3f3f46;
+  --muted: #52525b;
+  --faint: #6b6b76;
+  --brand: #e11900;
+  --brand-bright: #ff4438;
+  --brand-soft: rgba(225, 25, 0, 0.09);
+  --brand-deep: #b71400;
+  --heat: #ff7a1a;
+  --heat-core: #fff1dc;
+  --heat-warm: #b45309;
+  --gauge-ok: #16a34a;
+  --gauge-info: #0891b2;
+  --ok-ink: #166534;
+  --warn-ink: #8a6200;
+  --info-ink: #0e6f8a;
+
+  --f-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --f-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --f-mono: 'Geist Mono', ui-monospace, Menlo, Consolas, monospace;
+
+  /* Elevación fría a escala de video (×1.5 de los tokens del sitio). */
+  --shadow-plate: 0 1.5px 3px rgba(24, 24, 27, 0.05), 0 1.5px 4.5px rgba(24, 24, 27, 0.05);
+  --shadow-stage: 0 36px 90px -42px rgba(24, 24, 27, 0.28), 0 6px 21px -12px rgba(24, 24, 27, 0.1);
+  --shadow-paper: 0 30px 60px -30px rgba(24, 24, 27, 0.3);
+  --shadow-lift: 0 30px 60px -24px rgba(24, 24, 27, 0.3), 0 8px 18px -10px rgba(24, 24, 27, 0.14);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  /* Cinturón: nada de movimiento por CSS (todo es función de t en comp.js). */
+  transition: none !important;
+  animation: none !important;
+}
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: transparent;
+}
+body {
+  font-family: var(--f-sans);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  font-kerning: normal;
+  font-synthesis: none;
+}
+#stage {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+}
+.abs {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.nowrap {
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- fondo */
+.bg {
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+}
+/* .rs-grid del sitio (32 px a 1×) a escala de video: 48 px, trazo 1.5 px. */
+.grid {
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(#e6e6ea 1.5px, transparent 1.5px),
+    linear-gradient(90deg, #e6e6ea 1.5px, transparent 1.5px);
+  background-size: 48px 48px;
+  background-position: 24px 12px;
+  -webkit-mask-image: radial-gradient(ellipse 74% 66% at 50% 44%, #000 34%, transparent 80%);
+  mask-image: radial-gradient(ellipse 74% 66% at 50% 44%, #000 34%, transparent 80%);
+}
+.layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  transform-origin: 960px 540px;
+}
+
+/* ---------------------------------------------------------------- placas y cards */
+.plate {
+  position: absolute;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+  border-radius: 28px;
+  box-shadow: var(--shadow-stage);
+}
+.plate-head {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 76px;
+  border-bottom: 2px solid var(--line);
+}
+.card {
+  position: absolute;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+  border-radius: 22px;
+  box-shadow: var(--shadow-plate);
+}
+.lane {
+  position: absolute;
+  background: var(--surface-2);
+  border-radius: 22px;
+  overflow: hidden;
+}
+.slot {
+  position: absolute;
+  border: 2px dashed var(--line-heavy);
+  border-radius: 22px;
+}
+/* Calor de la ForgeCard: capas que solo cambian de opacidad (= heat). */
+.glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(120% 95% at 50% 38%, var(--heat-core) 0%, var(--heat-core) 35%, rgba(255, 241, 220, 0) 78%);
+  opacity: 0;
+  pointer-events: none;
+}
+.edge {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px var(--heat), 0 0 34px -6px rgba(255, 122, 26, 0.55);
+  opacity: 0;
+  pointer-events: none;
+}
+.lift {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  box-shadow: var(--shadow-lift);
+  opacity: 0;
+  pointer-events: none;
+}
+.body {
+  position: relative;
+}
+.hr {
+  height: 2px;
+  background: var(--line);
+}
+
+/* ---------------------------------------------------------------- tipografía */
+.eyebrow {
+  font: 500 22px/28px var(--f-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.label {
+  font: 500 20px/26px var(--f-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+}
+/* Etiqueta de demo = `tag` de ui.ts (rounded-md bg-surface-2 px-2 py-0.5 font-mono text-label uppercase
+   text-faint) a escala de video, en la cabecera de la placa como en el instrumento del hero. comp.js la
+   ubica (arriba a la izquierda) y la deja ahí toda la escena. El padding derecho descuenta el tracking
+   que CSS agrega después de la última letra. */
+.demo-tag {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px calc(16px - 0.12em) 4px 16px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font: 500 20px/26px var(--f-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.title-line {
+  position: absolute;
+  font: 700 92px/98px var(--f-display);
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.sub {
+  position: absolute;
+  font: 400 34px/46px var(--f-sans);
+  color: var(--muted);
+  text-wrap: balance;
+}
+.clock {
+  font: 600 30px/36px var(--f-mono);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* "≤" dibujado (el glifo no está en los subsets latin de las fuentes del sitio). */
+.le {
+  display: inline-block;
+  width: 0.6em;
+  height: 1em;
+  vertical-align: -0.16em;
+}
+
+/* ---------------------------------------------------------------- pills (StatusPill del DS) */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 6px 15px;
+  font: 700 20px/24px var(--f-sans);
+  letter-spacing: 0.02em;
+}
+.pill.reefer {
+  background: var(--brand);
+  color: #fff;
+}
+.pill.reefer-done {
+  background: transparent;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.pill.ink {
+  background: var(--ink);
+  color: #fff;
+}
+.pill.neutral {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.pill.ok {
+  background: rgba(22, 163, 74, 0.1);
+  color: var(--ok-ink);
+}
+.pill.info {
+  background: rgba(8, 145, 178, 0.1);
+  color: var(--info-ink);
+}
+.pill.warn {
+  background: rgba(180, 83, 9, 0.1);
+  color: var(--warn-ink);
+}
+.pstack {
+  position: relative;
+  display: inline-flex;
+}
+.pstack > .pill + .pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+/* ---------------------------------------------------------------- odómetro (Roll) */
+.odo {
+  display: inline-flex;
+  position: relative;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  line-height: 1;
+}
+.odo-cell {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  height: 1em;
+  line-height: 1em;
+}
+.odo-sizer {
+  visibility: hidden;
+}
+.odo-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+}
+.odo-strip > span {
+  display: block;
+  height: 1em;
+  line-height: 1em;
+  text-align: center;
+}
+.odo-sep {
+  display: inline-block;
+  height: 1em;
+  line-height: 1em;
+}
+
+/* ---------------------------------------------------------------- LED / LiveDot */
+.led {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 999px;
+}
+.led-ring {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  pointer-events: none;
+}
+.led-halo {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 999px;
+  box-shadow: 0 0 10px 4px rgba(255, 68, 56, 0.6);
+  opacity: 0;
+}
+
+/* ---------------------------------------------------------------- P1 · El Puente */
+.read-label {
+  font: 500 20px/26px var(--f-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.read-big {
+  font: 600 76px/1 var(--f-display);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.read-mid {
+  font: 600 52px/1 var(--f-display);
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.read-unit {
+  font: 500 34px/1 var(--f-display);
+  color: var(--muted);
+  letter-spacing: 0;
+}
+.read-text {
+  font: 500 36px/1 var(--f-sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.axis {
+  font: 500 20px/1 var(--f-mono);
+  fill: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.chart-note {
+  font: 500 20px/1 var(--f-mono);
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 8px;
+  stroke-linejoin: round;
+}
+.chip {
+  position: absolute;
+  background: var(--ink);
+  color: #fff;
+  font: 600 22px/26px var(--f-mono);
+  letter-spacing: 0.02em;
+  padding: 9px 15px;
+  border-radius: 9px;
+  white-space: nowrap;
+}
+.count {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 46px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+  font: 600 20px/1 var(--f-mono);
+  color: var(--ink-2);
+}
+.lane-name {
+  position: absolute;
+  font: 600 20px/26px var(--f-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.conduit {
+  position: absolute;
+  height: 2px;
+  background: var(--line-heavy);
+  transform-origin: 0 50%;
+}
+.bead {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 999px;
+  background: var(--ink);
+  box-shadow: 0 0 0 4px rgba(24, 24, 27, 0.14);
+}
+.bead-ring {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+}
+.trail {
+  position: absolute;
+  height: 2px;
+  margin-top: -1px;
+  background: linear-gradient(to right, rgba(24, 24, 27, 0), rgba(24, 24, 27, 0.55));
+}
+.conduit-label {
+  position: absolute;
+  font: 500 20px/26px var(--f-mono);
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+/* WO del reefer (UI de producto, inglés en las dos versiones) */
+.wo .body {
+  padding: 26px 28px;
+}
+.wo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 40px;
+}
+.wo-id {
+  font: 600 34px/40px var(--f-display);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.wo-title {
+  margin-top: 6px;
+  font: 500 28px/36px var(--f-sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.wo-pills {
+  margin-top: 14px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wo-hr {
+  margin: 18px 0 14px;
+}
+.kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  height: 40px;
+}
+.kv .k {
+  font: 500 20px/26px var(--f-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.kv .v {
+  font: 500 28px/36px var(--f-mono);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wo-act-k {
+  font: 500 20px/26px var(--f-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.wo-act {
+  margin-top: 4px;
+  font: 500 28px/36px var(--f-sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* Tarjetas del tablero */
+.bcard .body {
+  padding: 20px 22px 22px;
+}
+.bc-id {
+  font: 600 22px/28px var(--f-mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bc-title {
+  margin-top: 8px;
+  font: 400 28px/35px var(--f-sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.bc-pills {
+  margin-top: 14px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bc-row {
+  position: relative;
+  margin-top: 14px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+}
+.bc-foot {
+  position: relative;
+  margin-top: 14px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.who {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.avatar {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font: 600 20px/44px var(--f-mono);
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+.who-name {
+  font: 500 28px/36px var(--f-sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.unassigned {
+  position: absolute;
+  left: 0;
+  top: 9px;
+  font: 500 20px/26px var(--f-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.bc-total {
+  font: 500 24px/28px var(--f-mono);
+  color: var(--ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.blank {
+  position: absolute;
+  height: 0;
+  border-bottom: 2px dashed var(--line-heavy);
+}
+
+/* La Forja: WO en detalle + factura */
+.fcard {
+  overflow: hidden;
+}
+.fcard .body {
+  padding: 34px 38px;
+}
+.f-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+}
+.f-head {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 46px;
+}
+.f-id {
+  font: 600 40px/46px var(--f-display);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.f-title {
+  margin-top: 8px;
+  font: 400 30px/38px var(--f-sans);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.f-who {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+}
+.f-hr {
+  margin: 24px 0 18px;
+}
+.f-line {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  height: 52px;
+  padding-top: 8px;
+}
+.f-line .txt {
+  font: 400 28px/36px var(--f-sans);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.f-line .qty {
+  font: 400 28px/36px var(--f-mono);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.f-line .amt {
+  font: 500 28px/36px var(--f-mono);
+  color: var(--ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.f-line .land {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+}
+.f-total {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 60px;
+}
+.f-total .k {
+  font: 600 32px/38px var(--f-display);
+  color: var(--ink);
+}
+.f-total .v {
+  position: relative;
+  font: 600 46px/1 var(--f-display);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.invoice {
+  position: absolute;
+  background: var(--surface);
+  border: 2px solid var(--line-strong);
+  border-radius: 22px;
+  box-shadow: var(--shadow-paper);
+  font-family: var(--f-mono);
+  padding: 32px 34px 26px;
+}
+.inv-vendor {
+  font: 600 24px/30px var(--f-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.inv-meta {
+  margin-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  font: 400 22px/28px var(--f-mono);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.inv-swept {
+  position: relative;
+  margin: 22px -34px 0;
+  padding: 6px 34px 8px;
+  border-top: 2px solid var(--line);
+  overflow: hidden;
+}
+.inv-item {
+  /* por encima del haz del Sweep: el haz pasa por detrás del texto (a escala de video, encima se
+     leía como un tachado de los montos) */
+  position: relative;
+  z-index: 1;
+  padding: 12px 0 12px;
+}
+.inv-item .row1 {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  font: 400 28px/34px var(--f-mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.inv-item .row1 .a {
+  color: var(--ink);
+}
+.inv-item .row2 {
+  font: 400 22px/28px var(--f-mono);
+  color: var(--faint);
+  white-space: nowrap;
+}
+.inv-total {
+  border-top: 6px double var(--line-heavy);
+  padding: 14px 0 4px;
+  display: flex;
+  justify-content: space-between;
+  font: 600 28px/34px var(--f-mono);
+  color: var(--ink);
+}
+.beam {
+  position: absolute;
+  z-index: 0;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--brand-bright);
+  opacity: 0;
+}
+.beam > i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 40px;
+  background: linear-gradient(to bottom, rgba(225, 25, 0, 0), rgba(225, 25, 0, 0.09));
+}
+.dim {
+  position: absolute;
+  height: 26px;
+}
+.dim .tick {
+  position: absolute;
+  top: 6px;
+  width: 2px;
+  height: 14px;
+  background: var(--control);
+}
+.dim .ln {
+  position: absolute;
+  top: 12px;
+  height: 2px;
+  background: var(--control);
+}
+.dim .lbl {
+  position: absolute;
+  top: 0;
+  padding: 0 12px;
+  background: var(--surface);
+  font: 500 20px/26px var(--f-mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- END */
+.wordmark {
+  position: absolute;
+  font: 700 100px/1 var(--f-display);
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.end-eyebrow {
+  position: absolute;
+  font: 500 24px/30px var(--f-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.tagline {
+  position: absolute;
+  font: 700 96px/104px var(--f-display);
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+/* En el sitio (FinalCta) "forged right." va en rojo de marca; el storyboard §3 reserva el rojo para el
+   cruce de la alarma y el badge FROM REEFER FAULT (más la llave del logo, que el §5 pide tal cual),
+   así que en el video va en tinta. Para volver al rojo del sitio: color: var(--brand). */
+.tagline .hot {
+  color: inherit;
+}
+.cta-line {
+  position: absolute;
+  font: 500 30px/38px var(--f-mono);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- overlays sobre los clips IA */
+.veil {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1500px;
+  height: 640px;
+  background: radial-gradient(ellipse 100% 100% at 0% 100%, rgba(9, 9, 11, 0.72) 0%, rgba(9, 9, 11, 0.56) 30%,
+      rgba(9, 9, 11, 0.24) 60%, rgba(9, 9, 11, 0) 86%);
+}
+/* A2 (t2): el bloque va abajo a la derecha, sobre el piso claro del taller y la bruma del patio; el
+   velo es algo más alto y denso para que el eyebrow mono no pierda contraste. */
+.veil.right {
+  left: auto;
+  right: 0;
+  height: 700px;
+  background: radial-gradient(ellipse 100% 100% at 100% 100%, rgba(9, 9, 11, 0.72) 0%, rgba(9, 9, 11, 0.6) 40%,
+      rgba(9, 9, 11, 0.34) 66%, rgba(9, 9, 11, 0) 92%);
+}
+.ov-eyebrow {
+  position: absolute;
+  font: 500 24px/30px var(--f-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.86);
+  white-space: nowrap;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.35);
+}
+.ov-title {
+  position: absolute;
+  font: 700 88px/94px var(--f-display);
+  letter-spacing: -0.035em;
+  color: #fff;
+  white-space: nowrap;
+  text-shadow: 0 2px 28px rgba(0, 0, 0, 0.35);
+}
+.time {
+  font-family: var(--f-mono);
+  font-weight: 600;
+  font-size: 0.9em;
+  letter-spacing: -0.02em;
+  /* como el <time> del H1 del sitio: el espacio de Geist Mono mide 2.4 veces el de Space Grotesk */
+  word-spacing: -0.34em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- previsualización en navegador (?scrub=1) */
+.scrub {
+  position: fixed;
+  left: 24px;
+  right: 24px;
+  bottom: 12px;
+  z-index: 99;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font: 500 16px/1 var(--f-mono);
+  color: var(--ink);
+}
+.scrub input {
+  flex: 1;
+}

@@ -8,11 +8,12 @@
 // Claves en uso: 'rs-lang' | 'rs-lang-hint' | 'rs-effects' | 'rs-reload' (última recarga
 // automática por un chunk viejo, en ms; main.tsx).
 // sessionStorage (solo esta pestaña), mismas garantías: readSession / writeSession.
-// Claves: 'rs-scroll' (posición de scroll por entrada del historial; ScrollManager).
+// Claves: 'rs-scroll' (posición de scroll por entrada del historial; ScrollManager) |
+// 'rs-hero-video' ('paused' mientras el visitante tenga pausado el fondo del hero; HeroBackdrop).
 // TS "borrable" (sin enums/namespaces): importable desde node:test con extensión .ts.
 
 export type PrefKey = 'rs-lang' | 'rs-lang-hint' | 'rs-effects' | 'rs-reload'
-export type SessionKey = 'rs-scroll'
+export type SessionKey = 'rs-scroll' | 'rs-hero-video'
 
 function store(kind: 'localStorage' | 'sessionStorage'): Storage | null {
   try {
