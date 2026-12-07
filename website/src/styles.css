@@ -3,6 +3,10 @@
 @import '@fontsource-variable/geist';
 @import '@fontsource-variable/geist-mono';
 
+/* website/video-src/ (fuente de los videos del Home) no es parte del sitio: Tailwind no la escanea
+   (si no, una palabra de su README o de comp.js podría volverse una utilidad del CSS). */
+@source not '../video-src';
+
 /* Rigsmith — tema CLARO "Forjado en luz" (rediseño nov-2026).
    Valores = tokens light del DS (frontend/src/index.css :root) + rampa de calor.
    Los NOMBRES heredados del sitio dark se conservan (bg-panel, text-faint,

@@ -1,0 +1,5 @@
+# Escenas renderizadas e intermedios (cientos de MB): se regeneran con render.mjs / assemble.mjs
+render/
+# Clips IA y salida del armado (decenas de MB, defaults RS_CLIPS_DIR / RS_OUT_DIR): no van al repo
+clips/
+out/
