@@ -14,6 +14,13 @@ funciona sin conexión y no hace ningún request a internet.
 - **Cero red:** todo `http(s)`/`ws` se bloquea. Los links a la app web (`APP_URL`, "Log in",
   "Start free") y los `mailto:` se abren en el navegador del sistema.
 - El service worker del sitio no se registra (`lib/platform.ts` detecta Electron).
+- **Videos del Home** (`/media/`, spec §9.1.1 y §9.2b): el esquema `app://` tiene el
+  privilegio `stream` y el handler atiende pedidos por rangos (`206` con `Content-Range`,
+  `416` si el rango no entra en el archivo), así `<video>` reproduce y salta a un capítulo
+  igual que con nginx. MIME: `.mp4`, `.webm`, `.vtt`. `npm run site` no copia los `.mp4`
+  ni los `.jpg` de `/media/`: el Chromium de Electron siempre elige la fuente WebM (va
+  primero) y el WebP del póster, así que nunca los pediría (con los medios finales serían
+  18.3 MB de más en el paquete; hasta ~25 MB con los máximos del presupuesto).
 - Recuerda tamaño, posición y la última página abierta (con su idioma). La primera vez
   abre en español si el sistema está en español.
 - Menú: **Visualización → English / Español** (cambia de idioma sin perder la página),
@@ -42,7 +49,7 @@ npm start                            # abre la app
 | `npm run dev` | Abre la app contra el dev server de Vite (`http://localhost:5175`, con HMR). Antes: `npm run dev -- --port 5175` en `website/`. |
 | `npm run package:mac` | Compila el sitio y genera `out/Rigsmith-darwin-x64/Rigsmith.app`, más `.zip` y `.dmg`. `--arch=arm64` para Apple Silicon. |
 | `npm run package:win` | Genera `out/Rigsmith-win32-x64/Rigsmith.exe` y un `.zip`. Mejor correrlo en Windows; desde Mac también funciona. |
-| `npm run smoke` | Prueba automática: abre la app oculta, recorre las 9 rutas y falla si hay errores, violaciones de CSP, requests a la red o un link externo que navegue dentro de la app. Capturas en `out/smoke/`. Para la app empaquetada: `npm run smoke -- --app=out/Rigsmith-darwin-x64/Rigsmith.app/Contents/MacOS/Rigsmith` (Mac) o `npm run smoke -- --app=out/Rigsmith-win32-x64/Rigsmith.exe` (Windows; ahí la ventana "oculta" se muestra fuera de pantalla, sin foco, porque Windows no pinta una ventana que nunca se mostró). `--show` la deja visible. |
+| `npm run smoke` | Prueba automática: abre la app oculta, recorre las 9 rutas y falla si hay errores, violaciones de CSP, requests a la red, un link externo que navegue dentro de la app o un video que no se sirva por rangos (`206`). Capturas en `out/smoke/`. Para la app empaquetada: `npm run smoke -- --app=out/Rigsmith-darwin-x64/Rigsmith.app/Contents/MacOS/Rigsmith` (Mac) o `npm run smoke -- --app=out/Rigsmith-win32-x64/Rigsmith.exe` (Windows; ahí la ventana "oculta" se muestra fuera de pantalla, sin foco, porque Windows no pinta una ventana que nunca se mostró). `--show` la deja visible. |
 | `npm run icons` | Regenera `build/icon.icns`, `icon.ico` e `icon.png` desde los SVG de `build/` (solo Mac). |
 
 Empaquetar para otra plataforma o arquitectura baja ese binario de Electron

@@ -4,6 +4,7 @@
 //   - no haya errores de consola, excepciones ni violaciones de CSP,
 //   - no salga ningún request a la red y no se registre ningún service worker,
 //   - un asset inexistente dé 404 y un ../ codificado dé 403,
+//   - los videos del Home se sirvan por rangos (Range → 206 con Content-Range),
 //   - un link externo (Log in → APP_URL) no navegue: se manda al navegador del sistema.
 // Guarda una captura por ruta.
 //   npm run smoke                     app sin empaquetar (electron .)
@@ -221,10 +222,16 @@ try {
     missing: (await fetch('/assets/does-not-exist.js')).status,
     traversal: (await fetch('/..%2Fpackage.json')).status,
     index: (await fetch('/')).headers.get('content-security-policy'),
+    media: await (async () => {
+      const res = await fetch('/media/hero-loop.v1.webm', { headers: { Range: 'bytes=0-99' } })
+      return { status: res.status, range: res.headers.get('content-range'), bytes: (await res.arrayBuffer()).byteLength }
+    })(),
   }))()`)
   if (statuses.missing !== 404) fail(`asset inexistente devolvió ${statuses.missing}, se esperaba 404`)
   if (statuses.traversal !== 403) fail(`../ codificado devolvió ${statuses.traversal}, se esperaba 403`)
   if (!/script-src 'self'/.test(statuses.index ?? '')) fail('index.html sin la cabecera CSP')
+  if (statuses.media?.status !== 206 || statuses.media.bytes !== 100 || !/^bytes 0-99\//.test(statuses.media.range ?? ''))
+    fail(`video por rangos: ${JSON.stringify(statuses.media)} (se esperaba 206 con 100 bytes y Content-Range)`)
 
   // Link externo: no navega dentro de la app; el proceso principal lo manda afuera.
   const href = await evaluate(`(() => {

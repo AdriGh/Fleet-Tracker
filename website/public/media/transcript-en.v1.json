@@ -1,0 +1,32 @@
+[
+  {
+    "start": 0,
+    "title": "2:14 a.m. — a reefer faults",
+    "text": "Night at the yard, in the rain. The reefer on Trailer 4127 faults at 2:14 a.m., and a red light blinks on its panel."
+  },
+  {
+    "start": 4.5,
+    "title": "The work order opens itself",
+    "text": "In Rigsmith (demo data, time compressed), the return air of Trailer 4127 climbs from 34.6 °F past the alarm line at +8 °F over the 34.0 °F setpoint: Temp deviation · sev 3. Within one alert cycle (≤ 60 s), work order #1042 opens itself on the shop board — priority High, from reefer fault, with setpoint, return, mode and the operator action attached."
+  },
+  {
+    "start": 20,
+    "title": "Dawn at the shop",
+    "text": "6:40 a.m. A technician walks out of the shop toward the trailer, tablet in hand: the work order is already on the board."
+  },
+  {
+    "start": 24.5,
+    "title": "The shop closes it",
+    "text": "The order is assigned to L. Cordero and the job starts. The Northline Reefer Service invoice is read in about 3 seconds — sensor, diagnostic labor and shop supplies land on the order, $286.40 in total — and the work order is completed."
+  },
+  {
+    "start": 44,
+    "title": "Back on the road",
+    "text": "8:15 a.m. The trailer heads down the road at sunrise, repaired and on the record."
+  },
+  {
+    "start": 48.5,
+    "title": "Your fleet, forged right",
+    "text": "The Rigsmith logo and the tagline: Your fleet, forged right. Start free · 30 days · no card."
+  }
+]

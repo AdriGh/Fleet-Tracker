@@ -611,10 +611,10 @@ Easings: `ease-strike` cubic-bezier(.2,0,0,1) (golpes, sellos) · `ease-reveal` 
 
 ### 6.3 Reglas
 - Animar solo **transform, opacity** y atributos SVG escritos por ref (`d`, `cy`, `x`). Nunca width/height/top/left/box-shadow/filter.
-- **Ningún loop infinito.** El hero corre una vez; beads 3 ciclos; LED 3 pulsos; ratchet 3 ciclos. Se eliminan el loop de 7 s del hero actual y los SMIL `indefinite` de PlatformDiagram y LiveMapMock (WCAG 2.2.2).
+- **Ningún loop infinito.** El hero corre una vez; beads 3 ciclos; LED 3 pulsos; ratchet 3 ciclos; video de fondo del hero 3 vueltas (§9.1.1). Se eliminan el loop de 7 s del hero actual y los SMIL `indefinite` de PlatformDiagram y LiveMapMock (WCAG 2.2.2).
 - **Naranja (`heat`) solo en movimiento** y solo en bordes/trazos/chispas. Nada queda caliente >1.2 s salvo un dato genuinamente fuera de rango (la línea del reefer sigue roja mientras está en alarma).
 - Sin scroll-jacking, sin pinning, sin parallax, sin tilt 3D, sin blur animado, sin cursores custom.
-- Autoplays: solo cuando el stage está ≥50 % visible y la pestaña visible; **una vez**; cualquier input del visitante lo corta y salta al estado final del guion.
+- Autoplays: solo cuando el stage está ≥50 % visible y la pestaña visible; **una vez**; cualquier input del visitante lo corta y salta al estado final del guion. Excepción: el video de fondo del hero (decorativo, mudo, §9.1.1) no es un guion y el input no lo corta: corre mientras el hero está en vista y la pestaña visible, da 3 vueltas y tiene su propio botón de pausa; con efectos reducidos no existe.
 - Timers y rAF se limpian en unmount (StrictMode monta dos veces en dev).
 
 ### 6.4 Presupuesto de chispas (`useSparks`)
@@ -642,7 +642,8 @@ export function writePref(key: string, value: string | null): void   // null => 
 // sessionStorage (solo esta pestaña), mismas garantías (QA PV-02):
 export function readSession(key: string): string | null
 export function writeSession(key: string, value: string | null): void // null => removeItem
-// Clave: 'rs-scroll' (posición de scroll por entrada del historial; ScrollManager)
+// Claves: 'rs-scroll' (posición de scroll por entrada del historial; ScrollManager) |
+//   'rs-hero-video' ('paused' mientras el visitante tiene pausado el fondo del hero; §9.1.1)
 
 // lib/format.ts — formatos US en ambos idiomas (Intl 'en-US')
 export function fmtUSD(n: number, opts?: { cents?: boolean }): string   // '$1,284.50' | '$300'
@@ -869,15 +870,16 @@ Composición de `pages/Home.tsx` (Foundation), en este orden:
 
 | # | Componente (dueño) | id | Fondo |
 |---|---|---|---|
-| 1 | `home/Hero.tsx` (WP1) | `top` + `reefer-bridge` | bg + `.rs-grid` detrás del instrumento |
+| 1 | `home/Hero.tsx` (WP1) | `top` + `reefer-bridge` | bg + video de fondo detrás del titular (`home/HeroBackdrop.tsx`, §9.1.1) + `.rs-grid` detrás del instrumento |
 | 2 | `home/InstrumentBand.tsx` (WP4) | `proof` | banda blanca |
-| 3 | `home/Forge.tsx` (WP2) | `forge` | bg + `.rs-grid` detrás del stage |
-| 4 | `home/ProductTabs.tsx` (WP3) | `product` | bg |
-| 5 | `home/PlatformDiagram.tsx` (WP4) | `platform` | banda blanca |
-| 6 | `home/Bilingual.tsx` (WP4) | `bilingual` | bg |
-| 7 | `home/Compare.tsx` (WP4) | `compare` | bg |
-| 8 | `home/PriceBand.tsx` (WP4) | `price` | banda blanca |
-| 9 | `home/FinalCta.tsx` (WP4) | `start` | bg (placa blanca) |
+| 3 | `home/DemoReel.tsx` (WP4) | `demo` | bg (reproductor 16:9 en un stage blanco, §9.2b) |
+| 4 | `home/Forge.tsx` (WP2) | `forge` | bg + `.rs-grid` detrás del stage |
+| 5 | `home/ProductTabs.tsx` (WP3) | `product` | bg |
+| 6 | `home/PlatformDiagram.tsx` (WP4) | `platform` | banda blanca |
+| 7 | `home/Bilingual.tsx` (WP4) | `bilingual` | bg |
+| 8 | `home/Compare.tsx` (WP4) | `compare` | bg |
+| 9 | `home/PriceBand.tsx` (WP4) | `price` | banda blanca |
+| 10 | `home/FinalCta.tsx` (WP4) | `start` | bg (placa blanca) |
 
 ### 9.1 Hero + El Puente (WP1) — ver detalle del instrumento en §10
 **Propósito:** pasar el test de 5 segundos (qué es, por qué importa, qué hago) y dejar que el visitante **active el moat** en el primer viewport.
@@ -900,6 +902,22 @@ Composición de `pages/Home.tsx` (Foundation), en este orden:
 **"Watch it happen ↓":** scrollea a `#reefer-bridge` y, si no hay efectos reducidos, hace `RESET` + autoplay. Con reducidos: scrollea y enfoca el título del instrumento.
 **Reuso:** nada del Hero viejo salvo `APP_URL` (se retiran foto de Unsplash, glow, tilt 3D y loop de 7 s). No importar `PHOTOS`.
 
+#### 9.1.1 Video de fondo del hero (`home/HeroBackdrop.tsx` + `home/HeroVideo.tsx`)
+**Propósito:** poner el titular en el lugar real del producto (tráilers refrigerados en un andén) sin competir con El Puente: decorativo, mudo, corto, detrás del texto y **nunca el LCP**.
+**Archivos:** `home/HeroBackdrop.tsx` (la puerta: decide si el video existe y guarda su estado; va en el JS inicial), `home/HeroVideo.tsx` (capa, `<video>` y botón: chunk lazy de 1.6 KB gzip que se pide recién cuando el video se puede montar; quien no lo ve no lo baja), `home/loadIdle.ts` (`useLoadIdle`: `window load` + idle, compartido con el demo), `lib/heroVideo.ts` (la decisión, pura, con `heroVideo.test.ts`), `home/media.ts` (rutas, tiempos y `releaseVideo`), `public/media/hero-loop.v1.webm` (VP9) + `hero-loop.v1.mp4` (H.264) + `hero-loop-poster.v1.webp` (el primer cuadro, que es igual al último). 1280×720, 24 fps, 10 s, sin audio. `hero-loop-poster.v1.jpg` es el respaldo que deja el encode: el código no lo usa y no entra al paquete de escritorio.
+**Cuándo existe el `<video>`** (`heroVideoBlocker`, en este orden): nunca con efectos reducidos (SO o toggle del footer), con Save-Data (`navigator.connection.saveData` o `prefers-reduced-data`), con una conexión que no sea `4g` (si el navegador no la informa, no bloquea) ni en viewports de menos de 768 px; con la pestaña oculta espera a que vuelva. Save-Data y la conexión cuentan solo hasta que el clip se pide (`requested`): una vez pedido en esta vista, que la conexión caiga no lo desmonta (ya está bajado o bajando). Se monta recién después de `window load` + `requestIdleCallback` (tope 2 s; sin la API, 200 ms). Si después aparece un motivo (toggle "Reduced", ventana angosta, la conexión cae antes del pedido), se desmonta con su botón.
+**Estado:** la intención (reproducir / pausado / terminado), las vueltas hechas, si el clip ya se pidió y si falló viven en `HeroBackdrop` (`playback`), no en la capa: un remontaje (ventana angosta y de vuelta) no despausa ni reinicia las 3 vueltas. La pausa del visitante se guarda en sessionStorage (`rs-hero-video`, §7.1): vuelve pausado después de navegar o de recargar; "Play" borra la marca.
+**Reproducción:** `muted playsInline`, sin `controls` ni `loop`, capa `aria-hidden`. `preload="none"` y sin póster hasta que se activa (hero en vista + pestaña visible); ahí pasa a `preload="auto"`, toma el póster y arranca. El póster (~33 KB) casi nunca llega a verse (la capa entra con el primer cuadro listo); un navegador sin WebP no muestra póster y no cambia nada. WebM primero (`type='video/webm; codecs="vp9"'`), MP4 de respaldo. El `error` de un `<source>` llega al `onError` del `<video>` (React lo reenvía): solo cuentan el del propio `<video>` y el del último `<source>` (MP4); el del WebM no, porque el navegador pasa solo al MP4. Si ninguna fuente sirve, no quedan ni video ni botón. **3 vueltas** encadenadas en `ended` y queda quieto en el último cuadro (WCAG 2.2.2, §6.3). Se pausa fuera de vista (IntersectionObserver) y con la pestaña oculta, y sigue al volver salvo que el visitante lo haya pausado. Entra con un fade de opacidad de 600 ms (`ease-out-soft`) cuando el primer cuadro está listo (`loadeddata`). Al desmontarse, `releaseVideo` quita los `src` y llama `load()`: un `<video>` fuera del DOM sigue bajando hasta el GC.
+**Botón de pausa/reproducción** (mientras exista el video): círculo de 36 px con área de toque de 44 px, `bg-surface/85` + `backdrop-blur-sm`, borde `line-strong`, ícono `ink-2`; a la derecha, alineado con el borde del shell y a la altura del eyebrow; es el primer foco del hero. Después de las 3 vueltas ofrece "Play" (otras 3).
+**Composición:** la capa ocupa la franja a todo ancho del eyebrow + H1 (la sección es `isolate` y la capa `-z-10`: pinta detrás de todo el texto, nunca encima) y baja 84 px más (`mt-6` + 60 px dentro de la fila del lead y los CTAs), donde se desvanece: termina antes de la grilla del instrumento, que queda limpia. El video va en una caja anclada a la derecha que empieza en `max(fin de la columna del lead − 40 px, borde del shell + 440 px)` (nunca antes del final del eyebrow), con fundido de 160 px a la izquierda y de 132 px abajo (máscaras CSS); `object-fit: cover`, `object-position: 50% 100%` y espejado (`scaleX(-1)`: el tráiler más cercano queda a la derecha). Encima, un velo de `--color-bg` al 50 % en toda la capa. Sin `mask-image` el video queda recortado sin fundido y el velo sigue ahí: falla del lado seguro.
+**Contraste (medido con los 240 cuadros de los dos archivos):** con Playwright el navegador pinta la capa con el video en negro, lo que da el peso real del video en cada píxel (máscaras + velo); con PIL se compone sobre `bg` el peor caso por píxel (el mínimo de cada canal en todos los cuadros del WebM y del MP4) y, por cada línea de texto, se toma el píxel más oscuro de su caja (contra capturas reales: diferencia media ≤ 1.6 niveles). En 18 configuraciones (768×1024 a 2560×1440, EN/ES, con y sin `LangHint`): peor línea del H1 **4.18:1** (texto grande, mínimo 3:1); el lead, con 3 % de video como mucho, ≥ 6.85:1; eyebrow, microcopy y sello quedan fuera del video (4.83:1, 7.09:1 y placa blanca). No hizo falta re-gradar el clip; si el clip cambia de luz o de encuadre, se repite la medición.
+**LCP:** el H1 sigue siendo el LCP (1440×900: la primera línea del H1, 65 682 px²; el video no apareció como candidato en ninguna configuración, 9 s sin input). La entrada desde opacity 0 es parte del contrato: en una prueba sin el fade, el póster del video pasó a ser el LCP (200 178 px² a 1.1 s). No montarlo visible ni quitar el fade. Re-medido 2026-12-05 con el chunk lazy, en 10 configuraciones (1920×1080 a 390×844, EN/ES, con y sin efectos reducidos): el LCP es siempre texto del hero (una línea del H1 desde 1280 px; el lead a 1024 px o menos), nunca el video ni un póster, con el mismo elemento, tamaño y CLS que el build sin videos.
+
+| Elemento | EN | ES |
+|---|---|---|
+| Botón (pausa) | Pause background video | Pausar el video de fondo |
+| Botón (reproducir) | Play background video | Reproducir el video de fondo |
+
 ### 9.2 Prueba: "The demo above is simulated. These numbers aren't." (WP4, `InstrumentBand.tsx`)
 **Layout:** banda blanca `py-16 md:py-20`. Arriba: eyebrow + H2 a la izquierda (col 1–7), sub a la derecha (col 8–12, `text-small text-muted`). Debajo (`mt-10`): `Cluster` claro con 4 `Gauge` (`grid-cols-2 lg:grid-cols-4`). Mobile 2×2.
 | Elemento | EN | ES |
@@ -912,6 +930,31 @@ Composición de `pages/Home.tsx` (Foundation), en este orden:
 | Gauge 3 | Invoice scan · **~3 s** · vendor, parts, labor filled in · accent, .14 | Escaneo de factura · ~3 s · proveedor, partes y mano de obra |
 | Gauge 4 | Fleet safe · **94.2%** · +1.8 pts vs last month · ok, .94 | Flota segura · 94.2% · +1.8 pts vs. el mes pasado |
 Valores desde `PROOF`. Interacción: count-up + ticks (existente). Reducido: estático.
+
+### 9.2b Demo: "From a 2:14 a.m. fault to a closed work order." (`DemoReel.tsx`)
+**Propósito:** para quien quiere ver el producto funcionando antes de registrarse: el loop completo (alarma → la orden se abre sola → el taller la cierra) en un minuto, con capítulos y su texto.
+**Layout:** sección bg `py-16 md:py-24`. `SectionHead` (máx. 720 px). Debajo (`mt-10 md:mt-12`), grilla `lg:grid-cols-12`: reproductor + leyenda en col 1–8; capítulos en col 9–12 (filas 1–2); transcripción (`<details>`) en col 1–8. Mobile: apilado en ese orden.
+**Reproductor:** 16:9 con el alto reservado (`aspect-video` en un stage: `rounded-stage`, `border-line-strong`, `bg-surface`, `shadow-stage`): pasar del póster al video no mueve nada (CLS). **Antes del click no se pide ningún video ni VTT, y antes de `window load` + idle (`useLoadIdle`, §9.1.1) nada del demo:** después se ve el póster del idioma (`<picture>` WebP + JPEG, `loading="lazy"`, 1280×720, `alt=""`) y un botón grande y rojo abajo a la izquierda (desde `sm`, píldora con ▶ y el label; debajo de `sm`, círculo de 48 px con ▶ a 12 px de la esquina y el label solo para lectores de pantalla, `sr-only sm:not-sr-only`: el nombre accesible no cambia). Es la acción roja de la sección: el stage entero (póster y, después, video) se registra como CTA primario y el Nav pasa a ink mientras se ve, también con el video corriendo (≤ 3 zonas rojas). Todo el póster es el botón (nombre accesible = su label; `aria-describedby` = la leyenda). El click monta `<video controls playsInline muted preload="metadata">` con WebM y MP4 y `<track kind="chapters" default>` (el VTT del idioma), lo reproduce en el mismo gesto (`flushSync`) y pasa el foco al reproductor. Póster y video van con `rounded-[inherit]` y el anillo de foco hacia adentro (`outline-offset: -4px`): el `overflow-hidden` del stage recortaría el anillo de afuera.
+**Capítulos:** salen de `transcript-{lang}.v1.json` (se pide después de load + idle y cuando la sección queda a 600 px; un fallo no queda cacheado). Cada uno es un `<button>` con el tiempo en mono (`<time dateTime="PT4.5S">0:04</time>`, `text-[12px] tnum faint`) y el título (`text-small font-medium ink`): salta a ese segundo y reproduce, también antes de tocar el botón grande (el foco queda en el capítulo). Se lee "Jump to 0:04, The work order opens itself" (prefijo y coma `sr-only`) y, al activarlo, la región polite (`useAnnouncer`) dice "Playing from 0:04: …" una vez que el video arrancó; mientras avanza la reproducción no se anuncia nada. El actual queda marcado (`aria-current="true"`, placa blanca con `border-line-strong shadow-plate` y tick de 2 px `bg-brand`) y sigue a la reproducción; cuando la lista llega (p. ej. después de cambiar de idioma con el video en pausa), el marcado se recalcula con el segundo actual. Mientras llega el JSON, 6 filas fantasma (`DEMO_VIDEO.chapters`; `invisible`, `aria-hidden`, la misma fila de una línea) reservan el alto exacto de la lista (303 px; el `min-h-[290px]` anterior quedaba corto): al llegar no se mueve nada. Si el JSON falta o no sirve, no hay lista y el video funciona igual.
+**Transcripción:** `<details>` como el FAQ de Pricing ("+" que rota 45°): por capítulo, tiempo, título y texto. Con los capítulos, es la alternativa en texto del video (no tiene audio). Sin el JSON, el `<details>` muestra un resumen fijo del recorrido (en el código, EN/ES): la alternativa en texto no depende del fetch.
+**Cambio de idioma:** cambia todo (póster, fuentes, VTT, capítulos y textos). Si el video ya estaba montado, el del otro idioma sigue en el mismo segundo y, si corría, sigue corriendo; el capítulo marcado se conserva por posición (los dos idiomas tienen los mismos tiempos).
+**Efectos reducidos:** nada arranca solo (al cambiar de idioma queda en pausa en ese segundo); el click del visitante reproduce igual.
+
+| Elemento | EN | ES |
+|---|---|---|
+| Eyebrow | PRODUCT TOUR · 1 MINUTE | RECORRIDO DEL PRODUCTO · 1 MINUTO |
+| H2 | From a 2:14 a.m. fault to a closed work order. | De la falla de las 2:14 a.m. a la orden cerrada. |
+| Lead | The reefer alarms, the work order opens itself, your shop closes it. One minute, start to finish. | El reefer da la alarma, la orden de trabajo se abre sola y tu taller la cierra. Un minuto, de principio a fin. |
+| Botón (▶) | Play the tour (1 min) | Ver el recorrido (1 min) |
+| Título de la lista | CHAPTERS | CAPÍTULOS |
+| `<summary>` | Read what happens | Leer lo que pasa |
+| Leyenda (mono faint) | DEMO DATA · TIME COMPRESSED · NO SOUND | DATOS DE DEMO · TIEMPO COMPRIMIDO · SIN SONIDO |
+| Prefijo de cada capítulo (`sr-only`) | Jump to | Ir a |
+| Anuncio al saltar (región polite) | Playing from {0:04}: {título} | Reproduciendo desde {0:04}: {título} |
+| Resumen (sin JSON) | At 2:14 a.m., the reefer on Trailer 4127 crosses its alarm line (+8 °F off setpoint). Within one alert cycle (≤ 60 s), work order #1042 opens itself on the shop board. At dawn, the shop takes it: a technician is assigned, the invoice is read in about 3 seconds and the work order is completed. The trailer is back on the road, on the record. | A las 2:14 a.m., el reefer del tráiler 4127 pasa su línea de alarma (+8 °F sobre el setpoint). Dentro de un ciclo de alertas (≤ 60 s), la orden de trabajo #1042 se abre sola en el tablero del taller. Al amanecer, el taller la toma: se asigna a un técnico, la factura se lee en unos 3 segundos y la orden queda completada. El tráiler vuelve a la ruta, con todo registrado. |
+
+En el H2, "2:14 a.m." va en `<time dateTime="02:14">` y no se corta; en ES, "las 2:14" y "a la orden" llevan espacios duros (U+00A0) para que ninguna línea termine en "las", "a" o "la".
+**Medios (contrato con el equipo de video):** por idioma, `demo-{lang}.v1.webm` (VP9) + `.mp4` (H.264), 16:9 (1920×1080, 30 fps, 56.5 s = 1695 cuadros, sin audio); `poster-{lang}.v1.webp` + `.jpg` (1280×720, con la esquina inferior izquierda libre para el botón: desde 640 px de ancho la píldora tapa hasta el 46 % del ancho × 22 % del alto del reproductor, medido de 640 a 1920 px en EN y ES (peor caso: ES a 640 px, 45.4 % × 21.9 %; desde 1280 px, 35.5 % × 17.1 %); debajo de 640 px, el círculo tapa 60 × 60 px desde la esquina interior, hasta el 21 % × 38 % a 320 px. En esa zona no va nada que haya que leer: la etiqueta "Demo data · time compressed" / "Datos de demo · tiempo comprimido" (que también está en la leyenda de abajo) va arriba, primera en la cabecera del panel, como en el instrumento del hero, y el gráfico termina, con los tiempos del eje, antes del 78 % del alto: desde 640 px la zona queda vacía. Debajo de ~490 px de ancho el círculo todavía toca la esquina del eje (el "00:00"; más angosto, también el "30", la línea base y, a 320 px, "00:45" y "Setpoint 34.0 °F"), con letra de 3 a 5 px a esos anchos: liberarla pediría achicar el gráfico ~25 % (storyboard §3, en `website/video-src/`)); `chapters-{lang}.v1.vtt` (WebVTT, una cue por capítulo) y `transcript-{lang}.v1.json` (`[{ start, title, text }]`, `start` en segundos, los mismos tiempos en EN y ES). Los de `public/media/` son los finales (armado del 2026-12-05): MP4 8.73 MB (EN) y 8.85 MB (ES), WebM 4.35 y 4.44 MB, pósters WebP de 41.7 y 42.2 KB y JPEG de 77.1 y 77.6 KB. Su fuente (composición, armado y encode del hero) está en `website/video-src/`, con su README; los clips IA no van al repo. Un archivo publicado no se pisa nunca: todo cambio de contenido va con nombre nuevo (`.v2`) y se actualiza `home/media.ts` (nginx sirve `/media/` como inmutable por un año, §17.1.c).
 
 ### 9.3 La Forja — escaneo de factura (WP2, `Forge.tsx`)
 **Propósito:** el segundo momento mágico (factura → WO en ~3 s, en tiempo real) y el momento de marca "forja".
@@ -1512,6 +1555,7 @@ self.addEventListener('fetch', (event) => {
   }
 })
 ```
+- `/media/` (videos, pósters, VTT y JSON del Home, §9.1.1 y §9.2b) **no pasa por el SW**: la rama cache-first es solo `/assets/` y los videos llegan por rangos (206), que Cache Storage no guarda. Van directo a la red y al caché HTTP (inmutables, §17.1.c). Offline no hay videos: el hero queda sin fondo y el demo muestra el botón sobre el marco. `CACHE` no cambia.
 - Registro en `main.tsx`: `if (canUseServiceWorker()) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}) })`. Nunca en dev, nunca en `http:`, nunca en Electron.
 
 ### 15.2 Requisitos para envolverlo después en Electron (`app://` sirviendo `dist/` con fallback SPA)
@@ -1522,7 +1566,8 @@ self.addEventListener('fetch', (event) => {
 5. **Input-agnóstico:** todo funciona con mouse, touch y teclado; nada solo-hover. Layout correcto desde **1024×700**.
 6. **Detección:** `isElectron()`/`isStandalone()` en `lib/platform.ts` (el SW no se registra en Electron).
 7. **Módulos portables:** `experience/bridge` y `experience/forge` no importan el router ni dependen de `window` fuera de efectos: podrán ser la pantalla de onboarding/demo offline de la app de escritorio.
-8. Futuro (fuera de esta fase): prerender de las 8 rutas a HTML estático con `react-dom/server` (SEO de `/es`), app de escritorio, firma de código.
+8. **Videos (`/media/`):** el esquema `app://` se registra con `stream: true` y el handler responde pedidos por rangos (206 + `Content-Range`; 416 fuera del archivo); sin eso `<video>` no puede saltar a un capítulo. MIME de `.mp4`, `.webm` y `.vtt` en `desktop/main.js`; `npm run smoke` verifica el 206. `npm run site` (`desktop/scripts/copy-site.mjs`) no copia los `.mp4` ni los `.jpg` de `/media/`: el Chromium de Electron reproduce el WebM y muestra el WebP (con los medios finales, 18.3 MB menos en el paquete; hasta ~25 MB con los máximos de §16.1).
+9. Futuro (fuera de esta fase): prerender de las 8 rutas a HTML estático con `react-dom/server` (SEO de `/es`), app de escritorio, firma de código.
 
 ---
 
@@ -1531,13 +1576,14 @@ self.addEventListener('fetch', (event) => {
 ### 16.1 Presupuesto (Home, gzip)
 | Ítem | Presupuesto | Notas |
 |---|---|---|
-| JS inicial de `/` (entry + chunks de Home) | **≤ 160 KB** | Medido 2026-11-30 (gzip -9): 147.3 KB. Features/Pricing/About con `React.lazy`; la 404 va eager (§14.5, QA PF-02). |
+| JS inicial de `/` (entry + chunks de Home) | **≤ 160 KB** | Medido 2026-12-05 (gzip -9): 152.2 KB con los videos del Home (antes 147.6 KB); la capa del video del hero (`HeroVideo`, 1.6 KB) es un chunk lazy que se pide después de load + idle y solo si el video puede existir, y no cuenta acá. Features/Pricing/About con `React.lazy`; la 404 va eager (§14.5, QA PF-02). |
 | Chunk de cada ruta lazy | ≤ 45 KB | |
-| CSS total | ≤ 18 KB | Medido 2026-11-30: 14.8 KB. |
+| CSS total | ≤ 18 KB | Medido 2026-12-05: 15.2 KB. |
 | Fuentes | 3 woff2 latin (22 + 29 + 30 KB) | Precarga de Space Grotesk y Geist latin (plugin §17.1). |
-| Imágenes en Home | 0 | Solo SVG inline. |
-| LCP | ≤ 1.8 s (4G medio) | LCP = texto del H1, sin fade. |
-| CLS | ≤ 0.02 | Alturas reservadas: instrumento (`min-h`), stage de la Forja, frame de producto (`min-h-[380px]`), mocks. |
+| Imágenes en Home | 0 en el HTML y el JS | Solo SVG inline. Los pósters de los videos viven en `/media/` y no se piden de entrada: el del hero al activar el video; los del demo después de load + idle (`img` lazy). |
+| Medios del Home (`/media/`, fuera del JS inicial) | Video del hero ≤ 1.5 MB por formato · demo ≤ 12 MB por idioma y formato · cada póster ≤ 80 KB | Finales: hero (10 s) WebM 192 KB / MP4 556 KB; demo (56.5 s) WebM 4.35 MB EN / 4.44 MB ES y MP4 8.73 MB EN / 8.85 MB ES; pósters: hero 33 KB (WebP; JPEG de respaldo 53 KB) y demo 41.7 / 42.2 KB WebP y 77.1 / 77.6 KB JPEG (EN / ES). Ningún medio entra al JS ni pasa por `/assets/`. |
+| LCP | ≤ 1.8 s (4G medio) | LCP = texto, sin fade: el H1 (a 1024 px o menos, el lead). El video del hero no es candidato: monta después de load + idle y entra desde opacity 0 (§9.1.1). |
+| CLS | ≤ 0.02 | Alturas reservadas: instrumento (`min-h`), stage de la Forja, frame de producto (`min-h-[380px]`), mocks, reproductor del demo (`aspect-video`) y lista de capítulos (6 filas fantasma mientras llega el JSON). |
 | INP | ≤ 150 ms | Por frame vía MotionValues/refs; React solo en eventos. |
 Medir: `npx vite build --outDir …` y `gzip -9 -c <archivo> | wc -c`.
 
@@ -1553,6 +1599,7 @@ Medir: `npx vite build --outDir …` y `gzip -9 -c <archivo> | wc -c`.
 - Estilos inline permitidos (`style-src 'unsafe-inline'`): CSS vars y motion.
 - SMIL permitido, siempre finito.
 - SW y manifest del mismo origen.
+- Videos, pósters, VTT y JSON del Home: mismo origen (`/media/`). `default-src 'self'` ya cubre `media-src` (sin directiva propia) y `connect-src 'self'` el `fetch` de la transcripción: la CSP no cambia.
 - Nueva CSP (Foundation, §17.1): se quita `https://images.unsplash.com` de `img-src` y se agregan `worker-src 'self'` y `manifest-src 'self'` explícitos.
 
 ---
@@ -1660,7 +1707,7 @@ server {
   index index.html;
 
   gzip on;
-  gzip_types text/css application/javascript application/json image/svg+xml application/manifest+json;
+  gzip_types text/css application/javascript application/json image/svg+xml application/manifest+json text/vtt;
   gzip_min_length 1024;
 
   add_header X-Content-Type-Options "nosniff" always;
@@ -1673,6 +1720,34 @@ server {
     # Sin "always" (desvio de 17.1.c, misma intencion): solo las respuestas OK son inmutables; un 404 de un hash viejo no.
     add_header Cache-Control "public, max-age=31536000, immutable";
     add_header X-Content-Type-Options "nosniff" always;
+    try_files $uri =404;
+  }
+
+  # Medios del Home (spec 9.1.1, 9.2b, 16.1): videos, posters, capitulos (VTT) y transcripciones.
+  # Nombres versionados (.v1, .v2...): un archivo publicado nunca cambia de contenido -> inmutables.
+  # Fuera de /assets/ a proposito: el SW no los toca (va directo a la red) y nginx atiende los
+  # pedidos por rangos (Accept-Ranges / 206) solo, como con cualquier archivo estatico.
+  # types{} propio: solo estos tipos; con nosniff, nada se adivina. Sin fallback a la SPA: un medio
+  # que falta es 404 (nunca index.html con 200). Cache-Control sin "always": un 404 no es inmutable.
+  # Contenido nuevo = nombre nuevo (.v2, y se actualiza src/home/media.ts): un archivo publicado
+  # y despues pisado seguiria viejo en los caches durante todo el max-age.
+  location /media/ {
+    types {
+      video/mp4 mp4;
+      video/webm webm;
+      text/vtt vtt;
+      image/webp webp;
+      image/jpeg jpg jpeg;
+      application/json json;
+    }
+    charset utf-8;
+    charset_types text/vtt application/json;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "geolocation=(), camera=(), microphone=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
     try_files $uri =404;
   }
 
@@ -1808,7 +1883,7 @@ grep -rnE "PHOTOS|unsplash" src | grep -v "src/config.ts"
 ```
 Falsos positivos (anclas tipo `#faded`, palabras como "infinite" en comentarios) se justifican en el resumen del paquete.
 
-**QA final (orquestador, después de los 6 paquetes):** `npx tsc --noEmit -p .` y `npm run build` (al `dist/` real) sin errores; tamaños contra §16.1; las 9 rutas EN/ES a 1440×900, 1024×700 y 390×844 sin scroll horizontal ni errores de consola; recorrido solo con teclado del Home completo; efectos reducidos (toggle y SO); contar zonas rojas por viewport; leer todo el ES con la guía §8.2; en un build servido por https verificar que el SW registra y que `/` funciona offline después de una visita.
+**QA final (orquestador, después de los 6 paquetes):** `npx tsc --noEmit -p .` y `npm run build` (al `dist/` real) sin errores; tamaños contra §16.1; las 9 rutas EN/ES a 1440×900, 1024×700 y 390×844 sin scroll horizontal ni errores de consola; recorrido solo con teclado del Home completo; efectos reducidos (toggle y SO); contar zonas rojas por viewport; leer todo el ES con la guía §8.2; en un build servido por https verificar que el SW registra y que `/` funciona offline después de una visita; videos del Home: el del hero aparece después de load, da 3 vueltas, queda quieto y se pausa con su botón (y no existe con efectos reducidos ni a menos de 768 px); el demo no pide ningún video antes del click y los capítulos saltan; en un navegador sin VP9 (o con el WebM bloqueado) los dos reproducen el MP4; ningún archivo de `/media/` ya publicado cambió de contenido (lo nuevo va con `.v2`, §9.2b).
 
 ---
 
