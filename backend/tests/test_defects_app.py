@@ -135,7 +135,42 @@ def test_alembic_migration():
           "un solo head")
 
 
+# ----- De paso: la hora de firma ISO del ELD ---------------------------------
+
+def test_parse_signed_at_iso():
+    from datetime import datetime
+
+    from app.core import engine
+
+    # Con zona: pasa a la hora de la flota (Central: -5 en verano, -6 en
+    # invierno) y vuelve sin zona, como los formatos de texto.
+    assert engine.parse_signed_at("2026-05-15T08:27:00Z") == \
+        datetime(2026, 5, 15, 3, 27)
+    assert engine.parse_signed_at("2026-01-15T12:00:00Z") == \
+        datetime(2026, 1, 15, 6, 0)
+    assert engine.parse_signed_at("2026-05-15T08:27:00-05:00") == \
+        datetime(2026, 5, 15, 8, 27)
+    # Sin zona: tal cual. Los formatos de siempre siguen igual.
+    assert engine.parse_signed_at("2026-05-15 08:27") == \
+        datetime(2026, 5, 15, 8, 27)
+    assert engine.parse_signed_at("May 15, 2026 3:27 AM") == \
+        datetime(2026, 5, 15, 3, 27)
+    assert engine.parse_signed_at("12/01/2026 14:05") == \
+        datetime(2026, 12, 1, 14, 5)
+    for junk in (None, "", "nan", "not a date"):
+        assert engine.parse_signed_at(junk) is None, junk
+    # El estado del día sale del DVIR firmado más tarde: antes, con ISO,
+    # todas las horas eran None y ganaba el primero de la lista.
+    assert engine._consolidate([
+        (engine.parse_signed_at("2026-05-15T09:00:00Z"), "Safe"),
+        (engine.parse_signed_at("2026-05-15T15:30:00Z"), "Unsafe"),
+        (engine.parse_signed_at("2026-05-15T11:00:00Z"), "Safe"),
+    ]) == "Unsafe"
+    print("OK parse_signed_at entiende ISO (con zona -> hora de la flota)")
+
+
 if __name__ == "__main__":
     test_old_dev_sqlite_gets_the_columns()
     test_alembic_migration()
+    test_parse_signed_at_iso()
     print("\nALL APP DEFECT TESTS PASSED")

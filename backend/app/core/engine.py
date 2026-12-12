@@ -69,7 +69,12 @@ def norm(text) -> str:
 
 
 def parse_signed_at(text):
-    """'May 15, 2026 3:27 AM' -> datetime (None si no se reconoce)."""
+    """'May 15, 2026 3:27 AM' -> datetime (None si no se reconoce).
+
+    También entiende ISO 8601, que es como firma el ELD
+    ('2026-05-15T08:27:00Z'): una hora con zona se pasa a la hora de la
+    flota y se devuelve sin zona, igual que los formatos de texto (así se
+    comparan entre sí al elegir el DVIR más reciente)."""
     if text is None:
         return None
     s = str(text).strip()
@@ -79,7 +84,17 @@ def parse_signed_at(text):
             return datetime.strptime(s, fmt)
         except ValueError:
             continue
-    return None
+    try:
+        parsed = datetime.fromisoformat(
+            s[:-1] + "+00:00" if s[-1:] in ("Z", "z") else s)
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        # La zona de la flota es, por ahora, la constante del módulo del ELD
+        # (import diferido: el motor no depende de él al cargar).
+        from .samsara import _FLEET_TZ
+        parsed = parsed.astimezone(_FLEET_TZ).replace(tzinfo=None)
+    return parsed
 
 
 def data_year(dvir_df) -> int:
