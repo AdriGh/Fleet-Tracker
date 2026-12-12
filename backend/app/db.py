@@ -107,9 +107,42 @@ class Defect(OrgScoped, Base):
     detail: Mapped[str] = mapped_column(Text)
     mechanic: Mapped[str] = mapped_column(String(128))
     mechanic_notes: Mapped[str] = mapped_column(Text)
+    # Fase 1 de la fusión DVIR + walkaround: cierre a mano de los defectos
+    # de la app (status 'open' -> 'resolved'). `resolution` dice cómo se
+    # cerró ('' mientras está abierto; 'repaired' | 'not_needed' |
+    # 'duplicate') y `resolved_at`, cuándo (UTC, sin zona). Es el estado
+    # ACTUAL: la historia de cierres y reaperturas vive en defect_event.
+    resolution: Mapped[str] = mapped_column(String(16), default="",
+                                            server_default="")
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime,
+                                                         nullable=True)
 
     block: Mapped[ReportBlock] = relationship(
         back_populates="defect_items")
+
+
+class DefectEvent(OrgScoped, Base):
+    """Historia de un defecto (fase 1 de la fusión DVIR + walkaround): cada
+    cierre y cada reapertura deja una fila. Solo se agrega: nada se edita ni
+    se borra, así ningún cambio de estado queda sin rastro.
+
+    `kind`: 'closed' | 'reopened' (la extensión E3 suma 'linked',
+    'unlinked', 'repaired' y 'merged'). `mechanic` y `wo_id` quedan vacíos
+    hasta E3 (la certificación de reparación es el evento 'repaired' de la
+    OT). Sin FK a defect: la historia sobrevive aunque el defecto se borre."""
+    __tablename__ = "defect_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    defect_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    resolution: Mapped[str] = mapped_column(String(16), default="",
+                                            server_default="")
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mechanic: Mapped[str] = mapped_column(String(128), default="",
+                                          server_default="")
+    wo_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class Poi(Base):
@@ -1262,6 +1295,19 @@ def _migrate() -> None:
             conn.exec_driver_sql(
                 "CREATE INDEX IF NOT EXISTS ix_defect_org_id "
                 "ON defect (org_id)")
+        # Fase 1 de la fusión DVIR + walkaround: cierre de los defectos de
+        # la app (paridad con la migración Alembic a4f8c2e6b9d1). Va DESPUÉS
+        # del rebuild de arriba, que recrea la tabla sin estas columnas.
+        # defect_event la crea create_all.
+        d_now = {r[1] for r in conn.exec_driver_sql(
+            "PRAGMA table_info(defect)").fetchall()}
+        for col, ddl in {
+            "resolution": "VARCHAR(16) NOT NULL DEFAULT ''",
+            "resolved_at": "DATETIME",
+        }.items():
+            if col not in d_now:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE defect ADD COLUMN {col} {ddl}")
         # v2.23.1: el roster de choferes es de cada taller, clave (org_id,
         # name) en vez de solo name (paridad con la migración Alembic
         # f2a3b4c5d6e7). SQLite no cambia una PK con ALTER: la ÚNICA vez que
