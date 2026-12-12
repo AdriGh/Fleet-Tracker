@@ -9,7 +9,7 @@ Guarda cada bloque diario generado para alimentar el panel DVIR
 
 import json
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import (
@@ -1547,7 +1547,22 @@ def list_defects(company=None, status=None, unit=None, limit=400):
             "detail": r.detail,
             "mechanic": r.mechanic,
             "mechanic_notes": r.mechanic_notes,
+            # Fase 1 de la fusión DVIR + walkaround: de dónde salió
+            # ('walkaround' = la app, 'dvir' = un reporte diario importado),
+            # su bloque (None en los de la app) y el cierre.
+            "source": r.source or "dvir",
+            "block_id": r.block_id,
+            "resolution": r.resolution or "",
+            "resolved_at": utc_iso(r.resolved_at),
         } for r in rows]
+
+
+def utc_iso(value: datetime | None) -> str | None:
+    """Fecha y hora guardada en UTC sin zona -> ISO con '+00:00' (para la
+    API: la UI la muestra en la hora local de quien mira)."""
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc).isoformat()
 
 
 def trends():
