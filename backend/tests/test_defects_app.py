@@ -246,9 +246,107 @@ def test_new_shop_starts_inspection_without_form():
     print("OK un taller nuevo arranca una inspección sin abrir Form")
 
 
+# ----- De paso: un día con fotos en sus defectos no se reemplaza ni borra --
+
+_DVIR_CSV = (
+    "Vehicle Name,Trailer,Author,Signed At,Status,Type,"
+    "Vehicle Defect Details,Trailer Defect Details,Mechanic Notes\n"
+    'Tractor 212,,L. Cordero,"Dec 01, 2026 6:15 AM",Unsafe,preTrip,'
+    "Brake light out,,\n").encode()
+_ACTIVITY_CSV = b"Vehicle Name,Distance (mi)\nTractor 212,120\n"
+
+
+def _generate_day() -> "object":
+    """Genera (y guarda) el día 12.1 del taller por el flujo de archivos."""
+    from app.api import routes
+    routes._batches["brazos-12-1"] = {
+        "dvir": ("dvir.csv", _DVIR_CSV),
+        "act": ("activity.csv", _ACTIVITY_CSV)}
+    return client.post("/api/batch/generate", headers=_headers(), json={
+        "batch_id": "brazos-12-1",
+        "blocks": [{"company": COMPANY, "date_label": "12.1",
+                    "dvir_file_id": "dvir", "activity_file_id": "act"}]})
+
+
+def _day_defects() -> list[dict]:
+    return db.list_defects(company=COMPANY)
+
+
+def test_block_with_photos_is_409():
+    r = _generate_day()
+    assert r.status_code == 200, r.text
+    first = _day_defects()
+    assert [(d["unit"], d["detail"], d["source"]) for d in first] == \
+        [("Tractor 212", "Brake light out", "dvir")]
+    assert first[0]["block_id"] is not None
+    # Sin fotos se reemplaza como siempre (defecto nuevo, id nuevo).
+    assert _generate_day().status_code == 200
+    second = _day_defects()
+    assert len(second) == 1 and second[0]["id"] != first[0]["id"]
+    block_id = second[0]["block_id"]
+
+    photo = evidence.save_photo("defect", second[0]["id"], "light.jpg", JPG,
+                                unit="Tractor 212")
+    assert db.blocks_with_photos([(COMPANY, date(2026, 12, 1)),
+                                  (COMPANY, date(2026, 12, 2))]) == \
+        [(COMPANY, date(2026, 12, 1))]
+    # Reimportar desde archivos: 409 antes de guardar nada.
+    r = _generate_day()
+    assert r.status_code == 409, r.text
+    assert f"{COMPANY} 12.1" in r.json()["detail"]
+    assert _day_defects() == second, "un 409 no toca el día guardado"
+    # Guardar directo: la misma regla en save_block.
+    try:
+        db.save_block(COMPANY, "12.1", date(2026, 12, 1), [],
+                      {"n_reports": 0, "n_no_dvir": 0, "n_unsafe": 0,
+                       "fleet_safe_pct": 0.0}, [])
+        raise AssertionError("save_block debió negarse")
+    except db.BlockHasPhotos as exc:
+        assert (exc.company, exc.date_label) == (COMPANY, "12.1")
+    # Borrar el día: 409 y el bloque sigue ahí.
+    r = client.delete(f"/api/dvir/blocks/{block_id}", headers=_headers())
+    assert r.status_code == 409, r.text
+    assert db.get_block(block_id) is not None
+    assert evidence.list_photos("defect", second[0]["id"])
+    # Sin las fotos, se borra.
+    assert evidence.delete_photo(photo["id"])
+    r = client.delete(f"/api/dvir/blocks/{block_id}", headers=_headers())
+    assert r.status_code == 200 and db.get_block(block_id) is None
+
+    # Import desde el ELD (demo): la misma regla.
+    day = "2026-12-03"
+    body = {"date": day, "company": "SUMMIT FREIGHT"}
+    r = client.post("/api/reporting/eld/import", headers=_headers(),
+                    json=body)
+    assert r.status_code == 200, r.text
+    with db.SessionLocal() as s:
+        blk = s.scalars(db.select(db.ReportBlock).where(
+            db.ReportBlock.company == "SUMMIT FREIGHT",
+            db.ReportBlock.block_date == date(2026, 12, 3))).one()
+        d = db.Defect(block_id=blk.id, company="SUMMIT FREIGHT",
+                      block_date=blk.block_date, date_label="12.3",
+                      driver="L. Cordero", unit="Tractor 212",
+                      unit_kind="truck", dvir_type="preTrip",
+                      status="Unsafe", detail="Mirror cracked", mechanic="",
+                      mechanic_notes="")
+        s.add(d)
+        s.commit()
+        defect_id = d.id
+    evidence.save_photo("defect", defect_id, "mirror.jpg", JPG,
+                        unit="Tractor 212")
+    r = client.post("/api/reporting/eld/import", headers=_headers(),
+                    json=body)
+    assert r.status_code == 409, r.text
+    assert "SUMMIT FREIGHT 12.3" in r.json()["detail"]
+    with db.SessionLocal() as s:
+        assert s.get(db.Defect, defect_id) is not None
+    print("OK reimportar o borrar un día con fotos en sus defectos da 409")
+
+
 if __name__ == "__main__":
     test_old_dev_sqlite_gets_the_columns()
     test_alembic_migration()
     test_parse_signed_at_iso()
     test_new_shop_starts_inspection_without_form()
+    test_block_with_photos_is_409()
     print("\nALL APP DEFECT TESTS PASSED")

@@ -200,6 +200,14 @@ async def batch_analyze(files: list[UploadFile] = File(...)):
     return BatchAnalyzeResponse(batch_id=batch_id, **result)
 
 
+def _photos_clash_message(days: list[str]) -> str:
+    """409 de save_block: el día ya tiene un reporte guardado con fotos en
+    sus defectos. Se ve tal cual en la UI."""
+    which = ", ".join(days)
+    return (f"Some defects of the saved report for {which} have photos. "
+            "Delete those photos before importing that day again.")
+
+
 @router.post("/batch/generate", response_model=BatchGenerateResponse)
 def batch_generate(req: BatchGenerateRequest):
     """Genera el workbook, lo guarda y persiste cada bloque en la BD."""
@@ -215,6 +223,9 @@ def batch_generate(req: BatchGenerateRequest):
 
     by_company: dict[str, list] = {}
     warnings: list[str] = []
+    # Se guarda al final, cuando todos los bloques pasaron (antes se guardaba
+    # uno por uno y un error a mitad del lote dejaba la mitad guardada).
+    pending: list[tuple] = []
     for block in req.blocks:
         dvir = store.get(block.dvir_file_id)
         activity = store.get(block.activity_file_id)
@@ -257,8 +268,24 @@ def batch_generate(req: BatchGenerateRequest):
         except ValueError:
             block_date = date(engine.data_year(dvir_df), 1, 1)
         defects = engine.extract_defects(dvir_df)
-        db.save_block(block.company, block.date_label, block_date,
-                      groups, metrics, defects)
+        pending.append((block.company, block.date_label, block_date,
+                        groups, metrics, defects))
+
+    # Reemplazar un día cuyos defectos tienen fotos las dejaría huérfanas:
+    # se avisa (409) antes de guardar el primero. El mensaje se ve tal cual
+    # en la UI.
+    labels = {(p[0], p[2]): f"{p[0]} {p[1]}" for p in pending}
+    clash = db.blocks_with_photos([(p[0], p[2]) for p in pending])
+    if clash:
+        raise HTTPException(409, _photos_clash_message(
+            [labels[k] for k in clash]))
+    for company, date_label, block_date, groups, metrics, defects in pending:
+        try:
+            db.save_block(company, date_label, block_date, groups, metrics,
+                          defects)
+        except db.BlockHasPhotos as exc:
+            raise HTTPException(409, _photos_clash_message(
+                [f"{exc.company} {exc.date_label}"])) from exc
 
     sheets = []
     stats = []
@@ -355,7 +382,11 @@ async def reporting_eld_import(body: EldImportIn):
     metrics = engine.block_metrics(dvir_df, groups)
     defects = engine.extract_defects(dvir_df)
     date_label = f"{day.month}.{day.day}"
-    db.save_block(company, date_label, day, groups, metrics, defects)
+    try:
+        db.save_block(company, date_label, day, groups, metrics, defects)
+    except db.BlockHasPhotos as exc:
+        raise HTTPException(status_code=409, detail=_photos_clash_message(
+            [f"{exc.company} {exc.date_label}"])) from exc
     return {
         "ok": True, "company": company, "date_label": date_label,
         "block_date": day.isoformat(),
@@ -2449,8 +2480,16 @@ def dvir_block(block_id: int):
 
 @router.delete("/dvir/blocks/{block_id}")
 def dvir_block_delete(block_id: int):
-    """Borra un bloque DVIR generado del board."""
-    if not db.delete_block(block_id):
+    """Borra un bloque DVIR generado del board. 409 si algún defecto del
+    bloque tiene fotos (se quedarían huérfanas)."""
+    try:
+        found = db.delete_block(block_id)
+    except db.BlockHasPhotos:
+        # El mensaje se ve tal cual en la UI.
+        raise HTTPException(
+            409, "Some defects of this report have photos. Delete those "
+                 "photos before deleting the report.")
+    if not found:
         raise HTTPException(404, "Block not found.")
     return {"ok": True}
 

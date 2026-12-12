@@ -1366,16 +1366,63 @@ if not os.environ.get("FLEET_SKIP_DB_INIT"):
 # ---------------------------------------------------------------------------
 # Operaciones
 # ---------------------------------------------------------------------------
+class BlockHasPhotos(Exception):
+    """Algún defecto del bloque tiene fotos de evidencia. Las fotos cuelgan
+    del id del defecto y reemplazar o borrar el bloque borra sus defectos:
+    quedarían huérfanas. Las rutas responden 409. La extensión E2 lo cambia
+    por un upsert que conserva los ids."""
+
+    def __init__(self, company: str, date_label: str):
+        super().__init__(f"{company} {date_label}")
+        self.company = company
+        self.date_label = date_label
+
+
+def _defects_have_photos(session, defect_ids) -> bool:
+    """¿Alguno de estos defectos tiene fotos de evidencia?"""
+    ids = [i for i in defect_ids if i is not None]
+    if not ids:
+        return False
+    return session.scalars(
+        select(EvidencePhoto).where(
+            EvidencePhoto.parent == "defect",
+            EvidencePhoto.parent_id.in_(ids)).limit(1)).first() is not None
+
+
+def _blocks_of(session, company, block_date) -> list:
+    return session.scalars(
+        select(ReportBlock).where(
+            ReportBlock.company == company,
+            ReportBlock.block_date == block_date,
+        )
+    ).all()
+
+
+def blocks_with_photos(keys) -> list[tuple]:
+    """De los pares (empresa, fecha), los que ya tienen un bloque guardado
+    con fotos en algún defecto: guardarlos de nuevo daría BlockHasPhotos.
+    Para revisar un lote entero ANTES de guardar el primero."""
+    out = []
+    with SessionLocal() as session:
+        for company, block_date in dict.fromkeys(keys):
+            blocks = _blocks_of(session, company, block_date)
+            if _defects_have_photos(
+                    session, [d.id for b in blocks for d in b.defect_items]):
+                out.append((company, block_date))
+    return out
+
+
 def save_block(company, date_label, block_date, groups, metrics,
                defects=None):
-    """Inserta (o reemplaza) el bloque de una empresa+fecha."""
+    """Inserta (o reemplaza) el bloque de una empresa+fecha.
+
+    BlockHasPhotos si el bloque que se reemplazaría tiene fotos en algún
+    defecto (no toca nada)."""
     with SessionLocal() as session:
-        existing = session.scalars(
-            select(ReportBlock).where(
-                ReportBlock.company == company,
-                ReportBlock.block_date == block_date,
-            )
-        ).all()
+        existing = _blocks_of(session, company, block_date)
+        if _defects_have_photos(
+                session, [d.id for old in existing for d in old.defect_items]):
+            raise BlockHasPhotos(company, date_label)
         for old in existing:
             session.delete(old)
 
@@ -1655,11 +1702,15 @@ def get_block(block_id):
 
 def delete_block(block_id):
     """Borra un bloque DVIR generado (cascada a drivers + defectos).
-    Devuelve True si existia."""
+    Devuelve True si existia. BlockHasPhotos si algún defecto del bloque
+    tiene fotos (no borra nada)."""
     with SessionLocal() as session:
         block = session.get(ReportBlock, block_id)
         if block is None:
             return False
+        if _defects_have_photos(session,
+                                [d.id for d in block.defect_items]):
+            raise BlockHasPhotos(block.company, block.date_label)
         session.delete(block)
         session.commit()
         return True
