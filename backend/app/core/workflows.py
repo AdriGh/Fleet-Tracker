@@ -23,6 +23,7 @@ from datetime import datetime
 from sqlalchemy import delete, func, select
 
 from ..db import SessionLocal, Workflow, WorkflowStep
+from . import tenant
 
 # Tipos de paso. Cerrado a propósito: el walkaround (v2.16) renderiza cada
 # type con una UI concreta (checkbox / cámara / input numérico / firma /
@@ -185,8 +186,21 @@ def delete_workflow(wid: int) -> None:
 
 
 def active_workflow() -> dict | None:
-    """El workflow ACTIVO con sus pasos ordenados (consumidor futuro: el
-    walkaround PWA v2.16). None si el tenant aún no sembró ninguno."""
+    """El workflow ACTIVO con sus pasos ordenados (lo consume el walkaround,
+    en la web y en la app del chofer).
+
+    Si la org no tiene NINGUNO, siembra el "Pre-trip" genérico antes de
+    contestar: un taller nuevo arranca su primera inspección sin pasar por
+    Form. ensure_default no toca a quien ya tiene alguno. Sin tenant en el
+    contexto no siembra (la fila quedaría sin org) y devuelve None si no hay
+    activo, como antes."""
+    with SessionLocal() as s:
+        wf = s.scalars(select(Workflow).where(Workflow.active)).first()
+        if wf is not None:
+            return _wf_dict(s, wf)
+    if tenant.get_current_org() is None:
+        return None
+    ensure_default()
     with SessionLocal() as s:
         wf = s.scalars(select(Workflow).where(Workflow.active)).first()
         return None if wf is None else _wf_dict(s, wf)

@@ -27,10 +27,48 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP / 'defects_app.db').as_posix()}"
 os.environ["FLEET_SECRETS_DIR"] = str(_TMP / "secrets")
 os.environ["FLEET_DEMO"] = "1"
 
-from app import db                                   # noqa: E402
-from app.core import tenant                          # noqa: E402
+from datetime import date, datetime, timedelta       # noqa: E402
 
-tenant.set_current_org(db.default_org_id())
+from fastapi.testclient import TestClient            # noqa: E402
+
+from app import config, db                           # noqa: E402
+from app.core import auth, evidence, tenant, workflows  # noqa: E402
+from app.main import app                             # noqa: E402
+
+ORG = db.default_org_id()
+tenant.set_current_org(ORG)
+client = TestClient(app)        # sin `with`: no arranca el loop de alertas
+
+# Fotos y Excel generados van al temporal, no a las carpetas del repo.
+evidence.UPLOADS_DIR = _TMP / "uploads"
+config.JOBS_DIR = _TMP / "jobs"
+config.JOBS_DIR.mkdir()
+
+JPG = b"\xff\xd8\xff\xe0" + b"x" * 128     # bytes con pinta de JPEG alcanzan
+COMPANY = "BRAZOS DIESEL WORKS"
+
+_users: dict[tuple, dict] = {}
+
+
+def _headers(role: str = "admin", org_id: int | None = None) -> dict:
+    """Bearer de un usuario del rol (y taller) pedido; token directo, sin
+    pasar por el login (que tiene límite por IP)."""
+    key = (role, org_id)
+    if key not in _users:
+        tag = f"{role}-{org_id or 'default'}"
+        _users[key] = auth.create_user(
+            f"Test {tag}", f"test-{tag}", "test-password-123", role=role,
+            org_id=org_id)
+    return {"Authorization": f"Bearer {auth.issue_token(_users[key]['id'])}"}
+
+
+def _new_org(slug: str, name: str) -> int:
+    with db.SessionLocal() as s:
+        org = db.Organization(slug=slug, name=name, active=True,
+                              created_at=datetime.now())
+        s.add(org)
+        s.commit()
+        return org.id
 
 
 # ----- Migración -----------------------------------------------------------
@@ -138,8 +176,6 @@ def test_alembic_migration():
 # ----- De paso: la hora de firma ISO del ELD ---------------------------------
 
 def test_parse_signed_at_iso():
-    from datetime import datetime
-
     from app.core import engine
 
     # Con zona: pasa a la hora de la flota (Central: -5 en verano, -6 en
@@ -169,8 +205,50 @@ def test_parse_signed_at_iso():
     print("OK parse_signed_at entiende ISO (con zona -> hora de la flota)")
 
 
+# ----- De paso: un taller nuevo inspecciona sin abrir Form -----------------
+
+def test_new_shop_starts_inspection_without_form():
+    """Un taller recién creado arranca su primer walkaround sin haber
+    abierto Form: active_workflow siembra el Pre-trip genérico."""
+    org = _new_org("mesa-truck-trailer", "Mesa Truck & Trailer")
+    h = _headers("admin", org)
+    r = client.post("/api/walkarounds", headers=h, json={
+        "unit": "Trailer 4127", "driver": "L. Cordero",
+        "company": "MESA TRUCK & TRAILER"})
+    assert r.status_code == 200, r.text
+    run = r.json()
+    assert [s["label"] for s in run["steps"]][:3] == \
+        ["Lights & reflectors", "Tires & wheels", "Coupling & air lines"]
+    assert run["workflow_name"] == "Pre-trip"
+    r = client.get("/api/workflows/active", headers=h)
+    assert r.status_code == 200 and r.json()["name"] == "Pre-trip"
+    # El sembrado es del taller nuevo y no toca a nadie más.
+    with db.SessionLocal() as s:
+        tenant.set_current_org(None)
+        try:
+            wfs = s.scalars(db.select(db.Workflow)).all()
+        finally:
+            tenant.set_current_org(ORG)
+    assert [w.org_id for w in wfs] == [org], [w.org_id for w in wfs]
+    # Sin tenant en el contexto no se siembra nada (la fila quedaría sin
+    # org): sigue contestando None, como antes.
+    tenant.set_current_org(None)
+    try:
+        with db.SessionLocal() as s:
+            s.query(db.WorkflowStep).delete()
+            s.query(db.Workflow).delete()
+            s.commit()
+        assert workflows.active_workflow() is None
+        with db.SessionLocal() as s:
+            assert s.scalars(db.select(db.Workflow)).first() is None
+    finally:
+        tenant.set_current_org(ORG)
+    print("OK un taller nuevo arranca una inspección sin abrir Form")
+
+
 if __name__ == "__main__":
     test_old_dev_sqlite_gets_the_columns()
     test_alembic_migration()
     test_parse_signed_at_iso()
+    test_new_shop_starts_inspection_without_form()
     print("\nALL APP DEFECT TESTS PASSED")
