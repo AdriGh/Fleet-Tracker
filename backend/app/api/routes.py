@@ -478,7 +478,7 @@ async def dvir_open_defects(refresh: bool = False):
     app_rows = app_defects.open_groups(
         "Open", exclude_units=app_defects.archived_unit_names())
     rows = out["defects"] + app_rows
-    rows.sort(key=lambda d: d["unit"])
+    rows.sort(key=lambda d: str(d.get("unit") or ""))
     out.update(available=out["available"] or bool(app_rows), demo=demo,
                defects=rows)
     return out

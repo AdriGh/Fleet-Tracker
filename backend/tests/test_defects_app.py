@@ -20,7 +20,8 @@ Lo que NO hay que perder:
   - cerrar el grupo lo saca de todo, deja un evento por fila, y reabrirlo
     lo devuelve;
   - una unidad archivada no aparece;
-  - con demo implícita, las filas sintéticas no entran en los conteos.
+  - con demo implícita, las filas sintéticas no entran en los conteos;
+  - todo lo anterior también si el ELD falla o no hay ELD (solo CSV).
 """
 import os
 import sqlite3
@@ -44,7 +45,8 @@ from fastapi.testclient import TestClient            # noqa: E402
 
 from app import config, db                           # noqa: E402
 from app.core import (                               # noqa: E402
-    app_defects, auth, evidence, manual_units, tenant, workflows,
+    app_defects, auth, demo_eld, evidence, manual_units, samsara, tenant,
+    workflows,
 )
 from app.main import app                             # noqa: E402
 
@@ -60,6 +62,7 @@ config.JOBS_DIR.mkdir()
 JPG = b"\xff\xd8\xff\xe0" + b"x" * 128     # bytes con pinta de JPEG alcanzan
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
 COMPANY = "BRAZOS DIESEL WORKS"
+DEMO_CO = demo_eld._COMPANY    # la empresa inventada del ELD de demo
 TODAY = date.today().isoformat()
 
 _users: dict[tuple, dict] = {}
@@ -330,15 +333,15 @@ def test_block_with_photos_is_409():
 
     # Import desde el ELD (demo): la misma regla.
     day = "2026-12-03"
-    body = {"date": day, "company": "SUMMIT FREIGHT"}
+    body = {"date": day, "company": DEMO_CO}
     r = client.post("/api/reporting/eld/import", headers=_headers(),
                     json=body)
     assert r.status_code == 200, r.text
     with db.SessionLocal() as s:
         blk = s.scalars(db.select(db.ReportBlock).where(
-            db.ReportBlock.company == "SUMMIT FREIGHT",
+            db.ReportBlock.company == DEMO_CO,
             db.ReportBlock.block_date == date(2026, 12, 3))).one()
-        d = db.Defect(block_id=blk.id, company="SUMMIT FREIGHT",
+        d = db.Defect(block_id=blk.id, company=DEMO_CO,
                       block_date=blk.block_date, date_label="12.3",
                       driver="L. Cordero", unit="Tractor 212",
                       unit_kind="truck", dvir_type="preTrip",
@@ -352,7 +355,7 @@ def test_block_with_photos_is_409():
     r = client.post("/api/reporting/eld/import", headers=_headers(),
                     json=body)
     assert r.status_code == 409, r.text
-    assert "SUMMIT FREIGHT 12.3" in r.json()["detail"]
+    assert f"{DEMO_CO} 12.3" in r.json()["detail"]
     with db.SessionLocal() as s:
         assert s.get(db.Defect, defect_id) is not None
     print("OK reimportar o borrar un día con fotos en sus defectos da 409")
@@ -467,6 +470,12 @@ def test_app_defect_everywhere():
         sorted(d["unit"] for d in data["defects"])
 
     stats = _get("/api/dvir/defect-stats?days=7")
+    # Todas las filas, de cualquier origen, traen los campos nuevos.
+    new_fields = {"id", "ids", "source", "reports", "opened_at", "demo"}
+    for row in data["defects"] + stats["defects"]:
+        assert new_fields <= set(row), row
+        assert row["source"] in ("walkaround", "eld", "csv")
+        assert isinstance(row["reports"], int) and row["reports"] >= 1
     srows = _app_rows(stats["defects"], "Tractor 212")
     assert sorted(d["status"] for d in srows) == ["Unsafe", "Unsafe"]
     unsafe = [d for d in stats["defects"]
@@ -573,7 +582,7 @@ def test_close_and_reopen():
     assert _close(list(range(1, app_defects.MAX_IDS + 2))).status_code == 400
     r = _close(ids + [999999])
     assert r.status_code == 404 and "#999999" in r.json()["detail"]
-    imported = db.list_defects(company="SUMMIT FREIGHT")[0]["id"]
+    imported = db.list_defects(company=DEMO_CO)[0]["id"]
     r = _close([imported])
     assert r.status_code == 400 and f"#{imported}" in r.json()["detail"]
     assert _events_count(ids) == {}
@@ -728,6 +737,50 @@ def test_implicit_demo_rows_do_not_count():
           "conteos")
 
 
+def test_eld_error_and_csv_only_branches():
+    """Los de la app se suman también cuando el ELD falla y cuando no hay
+    ELD (solo el CSV): no dependen de él."""
+    saved = (samsara.load, samsara.load_window, samsara.list_fleet,
+             samsara.is_available)
+
+    async def eld_down(*_args, **_kwargs):
+        raise RuntimeError("timeout")
+
+    expected = app_defects.open_counts_by_unit()["TRACTOR212"]
+    try:
+        samsara.load = samsara.load_window = samsara.list_fleet = eld_down
+        data = _get("/api/dvir/open-defects")
+        assert data["source"] == "csv" and "error" in data
+        assert data["available"] is True        # sin CSV, por los de la app
+        assert len(_app_rows(data["defects"], "Tractor 212")) == expected
+        stats = _get("/api/dvir/defect-stats?days=7")
+        assert stats["source"] == "csv" and "error" in stats
+        assert _app_rows(stats["defects"], "Tractor 212")
+        fleet = _get("/api/fleet")
+        assert fleet["source"] == "manual" and "error" in fleet
+        unit = next(u for u in fleet["units"] if u["unit"] == "Tractor 212")
+        assert unit["open_defects"] == expected
+
+        samsara.is_available = lambda: False
+        data = _get("/api/dvir/open-defects")
+        assert data["source"] == "csv" and "error" not in data
+        assert data["available"] is True
+        assert len(_app_rows(data["defects"], "Tractor 212")) == expected
+        stats = _get("/api/dvir/defect-stats?days=7")
+        assert stats["source"] == "csv" and "error" not in stats
+        assert _app_rows(stats["defects"], "Tractor 212")
+        fleet = _get("/api/fleet")
+        assert fleet["source"] == "manual"
+        unit = next(u for u in fleet["units"] if u["unit"] == "Tractor 212")
+        assert unit["open_defects"] == expected
+        assert unit["last_dvir"] == TODAY
+    finally:
+        (samsara.load, samsara.load_window, samsara.list_fleet,
+         samsara.is_available) = saved
+    assert _get("/api/dvir/open-defects")["source"] == "samsara"
+    print("OK los de la app se suman también si el ELD falla o no hay ELD")
+
+
 def test_count_before_deploy():
     """El conteo por taller para antes de desplegar (y su script)."""
     counts = {o["slug"]: o for o in app_defects.open_counts_by_org()}
@@ -759,5 +812,6 @@ if __name__ == "__main__":
     test_close_and_reopen()
     test_archived_unit_is_hidden()
     test_implicit_demo_rows_do_not_count()
+    test_eld_error_and_csv_only_branches()
     test_count_before_deploy()
     print("\nALL APP DEFECT TESTS PASSED")

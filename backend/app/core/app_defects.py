@@ -201,8 +201,10 @@ def archived_unit_names() -> set[str]:
 def tag_rows(rows: list[dict], source: str, demo: bool = False) -> list[dict]:
     """Los campos nuevos en las filas que no son de la app (ELD o CSV):
     sin id (no se cierran en Rigsmith hasta la extensión E6), sin fecha de
-    primer reporte y `demo` si son sintéticas de la demo implícita."""
-    return [{**r, "id": None, "ids": [], "source": source,
+    primer reporte, `reports` (el conteo que ya trae la fila; 1 en las de
+    la ventana de estadísticas, que son una por reporte) y `demo` si son
+    sintéticas de la demo implícita."""
+    return [{"reports": 1, **r, "id": None, "ids": [], "source": source,
              "opened_at": None, "demo": demo} for r in rows]
 
 
