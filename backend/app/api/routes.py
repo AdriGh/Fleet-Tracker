@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from fastapi import Header
 
 from ..core import (
-    alerts, app_config, auth, batch, companies, cores, docscan,
+    alerts, app_config, app_defects, auth, batch, companies, cores, docscan,
     demo_eld, driver_contacts, driver_invites, driver_portal, engine,
     evidence,
     excel, integrations_admin, inventory, local_config, lynx, mailer, maint,
@@ -430,13 +430,22 @@ def dvir_defects(company: str | None = None, status: str | None = None,
 async def dvir_open_defects(refresh: bool = False):
     """Defectos ABIERTOS. Prefiere la API de Samsara en vivo; si no hay token
     o la API falla, cae al export CSV local. Devuelve filas con la misma forma
-    que /dvir/defects (status = "Open")."""
+    que /dvir/defects (status = "Open").
+
+    Fase 1 de la fusión DVIR + walkaround: en las tres ramas se suman los
+    grupos abiertos de la app (core/app_defects.py), sin las unidades
+    archivadas. Cada fila trae además `id`, `ids`, `source` ('walkaround' |
+    'eld' | 'csv'), `reports`, `opened_at` y `demo` (sintética de la demo
+    implícita: se muestra, no se cuenta)."""
     if refresh:
         samsara.clear_cache()
-    csv_rows = open_defects.load()
+    csv_rows = app_defects.tag_rows(open_defects.load(), "csv")
+    demo = samsara.implicit_demo()
+    out: dict = {}
     if samsara.is_available():
         try:
-            live = await samsara.load()
+            live = app_defects.tag_rows(await samsara.load(), "eld",
+                                        demo=demo)
             # Samsara cubre algunos orgs (p.ej. Chaser); las empresas que NO
             # estén en el org de Samsara (p.ej. MCC) siguen viniendo del CSV.
             covered = {d["company"] for d in live}
@@ -445,25 +454,34 @@ async def dvir_open_defects(refresh: bool = False):
             # Samsara): no deben contar en el backlog de defectos.
             archived = set(app_config.archived_ids())
             merged = [d for d in merged if d.get("asset_id") not in archived]
-            merged.sort(key=lambda d: d["unit"])
-            return {
+            out = {
                 "available": True,
                 "source": "samsara",
                 "live_companies": sorted(covered),
                 "defects": merged,
             }
         except Exception as exc:  # noqa: BLE001 — fallback ante cualquier fallo
-            return {
+            out = {
                 "available": open_defects.is_available(),
                 "source": "csv",
                 "error": f"Samsara did not respond ({exc}); using local CSV.",
                 "defects": csv_rows,
             }
-    return {
-        "available": open_defects.is_available(),
-        "source": "csv",
-        "defects": csv_rows,
-    }
+    else:
+        out = {
+            "available": open_defects.is_available(),
+            "source": "csv",
+            "defects": csv_rows,
+        }
+    # Los de la app no dependen del ELD: se suman fuera del try, así un
+    # error de la base no se disfraza de "el ELD no respondió".
+    app_rows = app_defects.open_groups(
+        "Open", exclude_units=app_defects.archived_unit_names())
+    rows = out["defects"] + app_rows
+    rows.sort(key=lambda d: d["unit"])
+    out.update(available=out["available"] or bool(app_rows), demo=demo,
+               defects=rows)
+    return out
 
 
 @router.get("/dvir/defect-stats")
@@ -471,21 +489,28 @@ async def dvir_defect_stats(days: int = 7, refresh: bool = False):
     """Defectos (abiertos + resueltos) creados en los últimos `days` días, para
     el dashboard. status = "Unsafe" (abierto) / "Resolved" (resuelto). Empresas
     fuera del org de Samsara (p.ej. MCC) se completan con el CSV (como abiertas).
+
+    Fase 1 de la fusión DVIR + walkaround: se suman los grupos de la app
+    ('open' -> 'Unsafe', 'resolved' -> 'Resolved', con `resolution` y
+    `resolved_at`) y los mismos campos nuevos que open-defects.
     """
     days = max(1, min(int(days), 365))
     if refresh:
         samsara.clear_cache()
+    demo = samsara.implicit_demo()
+    out: dict = {}
     if samsara.is_available():
         try:
-            rows = await samsara.load_window(days)
+            rows = app_defects.tag_rows(await samsara.load_window(days),
+                                        "eld", demo=demo)
             archived = set(app_config.archived_ids())
             rows = [d for d in rows if d.get("asset_id") not in archived]
             live_co = {d["company"] for d in rows}
             cutoff = (date.today() - timedelta(days=days)).isoformat()
-            for d in open_defects.load():
+            for d in app_defects.tag_rows(open_defects.load(), "csv"):
                 if d["company"] not in live_co and d["block_date"] >= cutoff:
                     rows.append({**d, "status": "Unsafe"})
-            return {
+            out = {
                 "available": True,
                 "source": "samsara",
                 "days": days,
@@ -493,19 +518,27 @@ async def dvir_defect_stats(days: int = 7, refresh: bool = False):
                 "defects": rows,
             }
         except Exception as exc:  # noqa: BLE001 — fallback ante cualquier fallo
-            return {
+            out = {
                 "available": open_defects.is_available(),
                 "source": "csv",
                 "days": days,
                 "error": f"Samsara did not respond ({exc}); using local CSV.",
-                "defects": [{**d, "status": "Unsafe"} for d in open_defects.load()],
+                "defects": [{**d, "status": "Unsafe"} for d in
+                            app_defects.tag_rows(open_defects.load(), "csv")],
             }
-    return {
-        "available": open_defects.is_available(),
-        "source": "csv",
-        "days": days,
-        "defects": [{**d, "status": "Unsafe"} for d in open_defects.load()],
-    }
+    else:
+        out = {
+            "available": open_defects.is_available(),
+            "source": "csv",
+            "days": days,
+            "defects": [{**d, "status": "Unsafe"} for d in
+                        app_defects.tag_rows(open_defects.load(), "csv")],
+        }
+    app_rows = app_defects.stats_groups(
+        days, exclude_units=app_defects.archived_unit_names())
+    out.update(available=out["available"] or bool(app_rows), demo=demo,
+               defects=out["defects"] + app_rows)
+    return out
 
 
 class SettingsIn(BaseModel):
@@ -2043,28 +2076,37 @@ async def fleet(refresh: bool = False):
     if refresh:
         samsara.clear_cache()
     st = app_config.get_settings()
+    auto_days = st["auto_archive_days"] if st["auto_archive_enabled"] else None
+    demo = samsara.implicit_demo()
     # Unidades agregadas a mano (Fleet -> Add New Unit): se muestran SIEMPRE,
     # esten o no disponibles los datos de Samsara.
     if not samsara.is_available():
         units = manual_units.merge_into_fleet([])
+        app_defects.add_to_fleet(units, auto_days)
         for u in units:
             u["archived"], u["archive_reason"] = False, None
         return {"available": bool(units),
                 "source": "manual" if units else "none",
-                "units": units, "settings": st, "archived_count": 0}
+                "units": units, "settings": st, "archived_count": 0,
+                "demo": demo}
     arch = app_config.archived_ids()
     keep = app_config.kept_active_ids()
-    auto_days = st["auto_archive_days"] if st["auto_archive_enabled"] else None
     try:
         units = await samsara.list_fleet(auto_days)
     except Exception as exc:  # noqa: BLE001
         units = manual_units.merge_into_fleet([])
+        app_defects.add_to_fleet(units, auto_days)
         for u in units:
             u["archived"], u["archive_reason"] = False, None
         return {"available": bool(units),
                 "source": "error" if not units else "manual",
-                "error": str(exc), "units": units, "settings": st}
+                "error": str(exc), "units": units, "settings": st,
+                "demo": demo}
 
+    # Fase 1 de la fusión DVIR + walkaround: los defectos abiertos de la app
+    # (en grupos) y el último walkaround, ANTES del auto-archivo para que
+    # una unidad inspeccionada en la app no se archive por "sin DVIR".
+    app_defects.add_to_fleet(units, auto_days)
     for u in units:
         uid = str(u.get("id"))
         if uid in arch:
@@ -2077,6 +2119,7 @@ async def fleet(refresh: bool = False):
 
     # Mergear las unidades manuales (Samsara gana por numero de unidad).
     units = manual_units.merge_into_fleet(units)
+    app_defects.add_to_fleet(units, auto_days)     # solo suma a las nuevas
     for u in units:
         u.setdefault("archived", False)
         u.setdefault("archive_reason", None)
@@ -2087,6 +2130,7 @@ async def fleet(refresh: bool = False):
         "settings": st,
         "archived_count": sum(1 for u in units if u["archived"]),
         "units": units,
+        "demo": demo,
     }
 
 

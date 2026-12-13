@@ -28,7 +28,8 @@ from ..db import (
     WorkOrder,
 )
 from . import (
-    driver_invites, maint, manual_units, samsara, unit_layouts, walkarounds,
+    app_defects, driver_invites, maint, manual_units, samsara, unit_layouts,
+    walkarounds,
 )
 from .driver_invites import InviteError, driver_status, shop_name
 
@@ -200,6 +201,11 @@ async def unit_view(user_id: int, unit: str) -> dict:
                         "service_date": w.service_date,
                         "waiting_parts": bool(w.waiting_parts)}
                        for w in wos]
+    # Fase 1 de la fusión DVIR + walkaround: los mismos problemas, con los
+    # re-reportes agrupados como en la web (open_groups / defect_groups).
+    # open_defects y defects quedan como estaban para los teléfonos con la
+    # versión anterior.
+    groups = app_defects.unit_groups(unit)
     return {
         **row,
         "layout": layout,
@@ -209,6 +215,12 @@ async def unit_view(user_id: int, unit: str) -> dict:
         "pm_interval_miles": pm_board.get("interval_miles"),
         "open_defects": n_open,
         "defects": open_defects,
+        "open_groups": len(groups),
+        "defect_groups": [{"id": g["id"], "ids": g["ids"],
+                           "detail": g["detail"], "reports": g["reports"],
+                           "opened_at": g["opened_at"],
+                           "date": g["block_date"], "source": g["source"]}
+                          for g in groups],
         "work_orders": work_orders,
     }
 

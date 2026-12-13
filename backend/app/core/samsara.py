@@ -166,6 +166,39 @@ def is_available() -> bool:
     return _demo() or bool(_orgs())
 
 
+def implicit_demo() -> bool:
+    """¿El ELD sintético está activo por FALTA de credencial, y no porque se
+    pidió con FLEET_DEMO=1? Sus datos se muestran marcados como demo y no
+    entran en los conteos: es el mismo criterio de la cadena de frío y las
+    alertas (reefer.demo_evaluation_enabled), porque el fallback automático
+    puede pasar por accidente en producción."""
+    return _demo() and not config.DEMO_ELD
+
+
+def cached_unit_names(asset_ids) -> dict[str, str]:
+    """{id del ELD -> nombre de la unidad} de los ids pedidos, sin red: con
+    la flota demo o con la reference-data ya cacheada de cada org (load y
+    load_window la acaban de pedir). Sirve para traducir a nombre lo que se
+    guarda por id (las unidades archivadas) y filtrar lo que no trae id. Un
+    id que no está en la caché no aparece."""
+    want = {str(i) for i in asset_ids or () if i}
+    if not want:
+        return {}
+    if _demo():
+        return {str(u["id"]): u["unit"] for u in demo_eld.fleet()
+                if str(u["id"]) in want}
+    tokens = {cfg["api_token"] for cfg in _orgs()}
+    out: dict[str, str] = {}
+    for token, (_expiry, ref) in list(_ref_cache.items()):
+        if token not in tokens:
+            continue
+        for aid, asset in ref["assets"].items():
+            name = (asset.get("name") or "").strip()
+            if str(aid) in want and name:
+                out[str(aid)] = name
+    return out
+
+
 async def _get(client: httpx.AsyncClient, cfg: dict, path: str) -> dict:
     r = await client.get(
         cfg["base_url"] + path,

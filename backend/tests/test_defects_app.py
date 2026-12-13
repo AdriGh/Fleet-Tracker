@@ -9,7 +9,16 @@ manager M. Rivas y unidades como "Tractor 212" o "Trailer 4127".
 
 Lo que NO hay que perder:
   - la migración (Alembic y el espejo de db._migrate para el SQLite de
-    desarrollo) sube y baja limpia y deja un solo head.
+    desarrollo) sube y baja limpia y deja un solo head;
+  - parse_signed_at entiende la hora ISO del ELD;
+  - un taller nuevo arranca una inspección sin abrir Form;
+  - reimportar o borrar un día con fotos en sus defectos da 409;
+  - con el ELD de demo, un walkaround con un defecto aparece en
+    open-defects ('Open'), en defect-stats ('Unsafe': el KPI Unsafe y el
+    filtro por estado lo cuentan) y en el conteo de Fleet;
+  - dos re-reportes del mismo texto, o de la misma llanta, son un grupo ×2;
+  - una unidad archivada no aparece;
+  - con demo implícita, las filas sintéticas no entran en los conteos.
 """
 import os
 import sqlite3
@@ -32,7 +41,9 @@ from datetime import date, datetime, timedelta       # noqa: E402
 from fastapi.testclient import TestClient            # noqa: E402
 
 from app import config, db                           # noqa: E402
-from app.core import auth, evidence, tenant, workflows  # noqa: E402
+from app.core import (                               # noqa: E402
+    app_defects, auth, evidence, manual_units, tenant, workflows,
+)
 from app.main import app                             # noqa: E402
 
 ORG = db.default_org_id()
@@ -45,7 +56,9 @@ config.JOBS_DIR = _TMP / "jobs"
 config.JOBS_DIR.mkdir()
 
 JPG = b"\xff\xd8\xff\xe0" + b"x" * 128     # bytes con pinta de JPEG alcanzan
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
 COMPANY = "BRAZOS DIESEL WORKS"
+TODAY = date.today().isoformat()
 
 _users: dict[tuple, dict] = {}
 
@@ -343,10 +356,258 @@ def test_block_with_photos_is_409():
     print("OK reimportar o borrar un día con fotos en sus defectos da 409")
 
 
+# ----- Lectura: los defectos de la app en todas las pantallas ---------------
+
+def _walk(unit: str, lights: str = "", coupling: str = "",
+          tires: dict | None = None) -> dict:
+    """Envía un walkaround de `unit` por la API con el formulario por
+    defecto: luces y acople con defecto si viene su nota; llantas buenas
+    salvo `tires` ({posición: {rating, tread, note}})."""
+    h = _headers()
+    r = client.post("/api/walkarounds", headers=h, json={
+        "unit": unit, "driver": "L. Cordero", "company": COMPANY})
+    assert r.status_code == 200, r.text
+    run = r.json()
+    steps = run["steps"]
+    evidence.save_photo("walkstep", steps[0]["id"], "lights.jpg", JPG)
+    evidence.save_photo("walkstep", steps[4]["id"], "sig.png", PNG)
+    rated = []
+    for pos in run["layout"]["walk"]:
+        t = {"pos": pos, "rating": "good", "tread": None, "note": ""}
+        t.update((tires or {}).get(pos, {}))
+        rated.append(t)
+    results = [
+        {"step_id": steps[0]["id"], "verdict": "defect" if lights else "ok",
+         "note": lights},
+        {"step_id": steps[1]["id"], "tires": rated},
+        {"step_id": steps[2]["id"],
+         "verdict": "defect" if coupling else "ok", "note": coupling},
+        {"step_id": steps[3]["id"], "value": ""},
+        {"step_id": steps[4]["id"]},
+    ]
+    r = client.post(f"/api/walkarounds/{run['id']}/submit", headers=h,
+                    json={"results": results})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _get(path: str) -> dict:
+    r = client.get(path, headers=_headers())
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _app_rows(rows: list[dict], unit: str) -> list[dict]:
+    return [d for d in rows if d["source"] == "walkaround"
+            and d["unit"] == unit]
+
+
+def _fleet_unit(unit: str) -> dict:
+    return next(u for u in _get("/api/fleet")["units"] if u["unit"] == unit)
+
+
+def test_display_and_group_key():
+    """La zona se ubica al leer y los re-reportes comparten clave."""
+    dd = app_defects.display_detail
+    assert dd("Lights & reflectors — Left marker light out") == \
+        "Lights - Lights & reflectors: Left marker light out"
+    assert dd("Coupling & air lines — glad hand seal leaking") == \
+        "Air Lines - Coupling & air lines: glad hand seal leaking"
+    assert dd("Lights & reflectors") == "Lights - Lights & reflectors"
+    assert dd('Tires - 2LI: bad, 6/32" — Sidewall bulge, cut') == \
+        'Tires - 2LI: bad, 6/32" - Sidewall bulge, cut'
+    # Un paso de un formulario propio: solo la raya; sin ';' (la web parte
+    # el detalle en ítems por ';').
+    assert dd("Reefer unit & fuel — fuel low; door seal torn") == \
+        "Reefer unit & fuel - fuel low, door seal torn"
+    gk = app_defects.group_key
+    assert gk("Tractor 212", 'Tires - LF: bad, 3/32" (below DOT minimum)') \
+        == gk("Tractor 212", 'Tires - LF: bad, 2/32"') == \
+        ("TRACTOR212", "tire:LF")
+    assert gk("Tractor 212", "Lights & reflectors — Left marker light out") \
+        == gk("Tractor 212", "Lights & reflectors —  left marker LIGHT out.")
+    assert gk("Tractor 212", "Lights & reflectors — Left marker light out") \
+        != gk("Trailer 4127", "Lights & reflectors — Left marker light out")
+    assert app_defects.norm_key("Left  marker light OUT.;") == \
+        "left marker light out"
+    print("OK la zona se ubica al leer y los re-reportes comparten clave")
+
+
+def test_app_defect_everywhere():
+    """Con el ELD de demo, un walkaround con un defecto aparece en
+    open-defects ('Open'), en defect-stats ('Unsafe', lo que cuentan el KPI
+    Unsafe y el filtro por estado), en Fleet y en /dvir/defects."""
+    manual_units.add({"unit": "Tractor 212", "unit_type": "truck",
+                      "company": COMPANY})
+    _walk("Tractor 212", lights="Left marker light out",
+          tires={"LF": {"rating": "bad", "tread": 3}})
+
+    data = _get("/api/dvir/open-defects")
+    assert data["available"] is True and data["demo"] is False
+    rows = sorted(_app_rows(data["defects"], "Tractor 212"),
+                  key=lambda d: d["detail"])
+    assert [d["detail"] for d in rows] == [
+        "Lights - Lights & reflectors: Left marker light out",
+        'Tires - LF: bad, 3/32" (below DOT minimum)']
+    for row in rows:
+        assert row["status"] == "Open" and row["reports"] == 1
+        assert row["ids"] == [row["id"]] and row["id"] is not None
+        assert row["opened_at"] == TODAY == row["block_date"]
+        assert row["demo"] is False and row["asset_id"] is None
+        assert row["company"] == COMPANY and row["unit_kind"] == "truck"
+    # La categoría que lee el perfil (antes de " - ") ubica la zona.
+    assert [d["detail"].split(" - ")[0] for d in rows] == ["Lights", "Tires"]
+    eld = [d for d in data["defects"] if d["source"] == "eld"]
+    assert eld and all(d["id"] is None and d["ids"] == [] and
+                       d["opened_at"] is None and d["demo"] is False
+                       for d in eld)
+    assert [d["unit"] for d in data["defects"]] == \
+        sorted(d["unit"] for d in data["defects"])
+
+    stats = _get("/api/dvir/defect-stats?days=7")
+    srows = _app_rows(stats["defects"], "Tractor 212")
+    assert sorted(d["status"] for d in srows) == ["Unsafe", "Unsafe"]
+    unsafe = [d for d in stats["defects"]
+              if d["status"] == "Unsafe" and not d["demo"]]
+    assert all(d in unsafe for d in srows)
+
+    unit = _fleet_unit("Tractor 212")
+    assert unit["source"] == "manual"
+    assert unit["open_defects"] == 2 and unit["demo_open_defects"] == 0
+    assert unit["last_dvir"] == TODAY
+
+    # /dvir/defects distingue los de la app (sin bloque) de los importados
+    # (el "Mirror cracked" del día importado desde el ELD, más arriba).
+    listed = db.list_defects(unit="Tractor 212")
+    assert {(d["source"], d["block_id"] is None, d["status"])
+            for d in listed} == \
+        {("walkaround", True, "open"), ("dvir", False, "Unsafe")}
+
+    # En una unidad del ELD suma al conteo del ELD (demo explícita: el
+    # sintético cuenta).
+    before = _fleet_unit("412")["open_defects"]
+    _walk("412", tires={"RF": {"rating": "bad", "tread": 2}})
+    assert _fleet_unit("412")["open_defects"] == before + 1
+    print("OK un defecto de la app se ve en open-defects, defect-stats "
+          "(Unsafe), Fleet y /dvir/defects")
+
+
+def _backdate(unit: str, days: int) -> None:
+    """Corre `days` días atrás los defectos de la app ya guardados de la
+    unidad (para ver la fecha del primer reporte)."""
+    day = date.today() - timedelta(days=days)
+    with db.SessionLocal() as s:
+        for d in s.scalars(db.select(db.Defect).where(
+                db.Defect.unit == unit, db.Defect.source == "walkaround")):
+            d.block_date, d.date_label = day, f"{day.month}.{day.day}"
+        s.commit()
+
+
+def test_rereports_are_one_group():
+    """Dos reportes del mismo texto, o de la misma llanta, son un grupo ×2
+    con la fecha del primero; Fleet cuenta grupos, no filas."""
+    _backdate("Tractor 212", 3)
+    first_day = (date.today() - timedelta(days=3)).isoformat()
+    _walk("Tractor 212", lights="left marker light OUT.",
+          coupling="Glad hand seal leaking",
+          tires={"LF": {"rating": "bad", "tread": 2}})
+    rows = {d["detail"].split(" - ")[0]: d for d in
+            _app_rows(_get("/api/dvir/open-defects")["defects"],
+                      "Tractor 212")}
+    assert sorted(rows) == ["Air Lines", "Lights", "Tires"], sorted(rows)
+    lights, tire = rows["Lights"], rows["Tires"]
+    for g in (lights, tire):
+        assert g["reports"] == 2 and len(g["ids"]) == 2
+        assert g["ids"] == sorted(g["ids"], reverse=True)   # nuevo primero
+        assert g["id"] == g["ids"][0]
+        assert g["opened_at"] == first_day and g["block_date"] == TODAY
+    # El texto y la profundidad que se muestran son los del último reporte.
+    assert lights["detail"] == \
+        "Lights - Lights & reflectors: left marker light OUT."
+    assert tire["detail"] == 'Tires - LF: bad, 2/32" (below DOT minimum)'
+    assert rows["Air Lines"]["reports"] == 1
+    assert _fleet_unit("Tractor 212")["open_defects"] == 3
+    assert app_defects.open_counts_by_unit()["TRACTOR212"] == 3
+    # "Reported problems" del móvil: los mismos grupos, el más nuevo
+    # primero.
+    mobile = app_defects.unit_groups("Tractor 212")
+    assert [g["reports"] for g in mobile] == \
+        [g["reports"] for g in sorted(rows.values(), key=lambda g: -g["id"])]
+    print("OK dos re-reportes del mismo texto o de la misma llanta son un "
+          "grupo ×2")
+
+
+def test_archived_unit_is_hidden():
+    """Una unidad archivada en Fleet no aparece, tampoco con los defectos
+    de la app (que no traen el id del ELD)."""
+    _walk("418", lights="Right turn signal out")
+    assert _app_rows(_get("/api/dvir/open-defects")["defects"], "418")
+
+    def archive(action: str) -> None:
+        r = client.post("/api/fleet/archive", headers=_headers(),
+                        json={"id": "demo-418", "action": action})
+        assert r.status_code == 200, r.text
+
+    archive("archive")
+    try:
+        assert not [d for d in _get("/api/dvir/open-defects")["defects"]
+                    if d["unit"] == "418"]
+        assert not [d for d in _get("/api/dvir/defect-stats?days=30")
+                    ["defects"] if d["unit"] == "418"]
+        assert app_defects.archived_unit_names() == {"418"}
+    finally:
+        archive("unarchive")
+    assert _app_rows(_get("/api/dvir/open-defects")["defects"], "418")
+    print("OK una unidad archivada no aparece (tampoco sus defectos de la "
+          "app)")
+
+
+def test_implicit_demo_rows_do_not_count():
+    """Sin credencial del ELD y sin FLEET_DEMO=1, las filas sintéticas
+    llevan demo: true y no entran en los conteos."""
+    config.DEMO_ELD = False
+    try:
+        data = _get("/api/dvir/open-defects")
+        assert data["demo"] is True
+        eld = [d for d in data["defects"] if d["source"] == "eld"]
+        app_rows = [d for d in data["defects"] if d["source"] == "walkaround"]
+        assert eld and all(d["demo"] is True for d in eld)
+        assert app_rows and all(d["demo"] is False for d in app_rows)
+        # Lo que cuenta la UI (sin las demo) son solo los de la app.
+        assert [d for d in data["defects"] if not d["demo"]] == app_rows
+        stats = _get("/api/dvir/defect-stats?days=30")
+        assert stats["demo"] is True
+        assert all(d["demo"] for d in stats["defects"]
+                   if d["source"] == "eld")
+        fleet = _get("/api/fleet")
+        assert fleet["demo"] is True
+        units = {u["unit"]: u for u in fleet["units"]}
+        app_counts = app_defects.open_counts_by_unit()
+        # 305: dos defectos sintéticos y ninguno de la app.
+        assert units["305"]["open_defects"] == 0
+        assert units["305"]["demo_open_defects"] == 2
+        # 412: el sintético sale del conteo; queda el de la app.
+        assert units["412"]["demo_open_defects"] == 1
+        assert units["412"]["open_defects"] == app_counts["412"] == 1
+        assert units["Tractor 212"]["open_defects"] == \
+            app_counts["TRACTOR212"]
+    finally:
+        config.DEMO_ELD = True
+    assert _get("/api/dvir/open-defects")["demo"] is False
+    assert _fleet_unit("305")["open_defects"] == 2
+    print("OK con demo implícita las filas sintéticas no entran en los "
+          "conteos")
+
+
 if __name__ == "__main__":
     test_old_dev_sqlite_gets_the_columns()
     test_alembic_migration()
     test_parse_signed_at_iso()
     test_new_shop_starts_inspection_without_form()
     test_block_with_photos_is_409()
+    test_display_and_group_key()
+    test_app_defect_everywhere()
+    test_rereports_are_one_group()
+    test_archived_unit_is_hidden()
+    test_implicit_demo_rows_do_not_count()
     print("\nALL APP DEFECT TESTS PASSED")
