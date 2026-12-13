@@ -31,7 +31,8 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, select
 
 from ..db import (
-    Defect, DefectEvent, SessionLocal, User, Walkaround, utc_iso,
+    Defect, DefectEvent, Organization, SessionLocal, User, Walkaround,
+    utc_iso,
 )
 from . import app_config, engine, samsara
 
@@ -381,3 +382,38 @@ def events(defect_id: int) -> list[dict]:
                  "user_id": e.user_id, "user_name": names.get(e.user_id, ""),
                  "mechanic": e.mechanic, "wo_id": e.wo_id,
                  "at": utc_iso(e.at)} for e in rows]
+
+
+# ----- Antes de desplegar --------------------------------------------------
+
+def open_counts_by_org() -> list[dict]:
+    """Por taller: defectos de la app abiertos, sus grupos y unidades.
+
+    Para medir el salto antes de desplegar la fase 1 (cuántos defectos
+    viejos aparecen de golpe en Defects). Lee solo columnas que existen
+    desde v2.16, así corre también sobre la base de antes de la migración.
+    Es para el operador: sin tenant activo (el script) ve todos los
+    talleres; dentro de un pedido vería solo el del usuario."""
+    with SessionLocal() as session:
+        rows = session.execute(
+            select(Defect.org_id, Defect.unit, Defect.detail)
+            .where(Defect.source == SOURCE, Defect.status == "open")).all()
+        orgs = {oid: (slug, name) for oid, slug, name in session.execute(
+            select(Organization.id, Organization.slug, Organization.name))}
+    per: dict[int | None, dict] = {}
+    for org_id, unit, detail in rows:
+        acc = per.setdefault(org_id, {"rows": 0, "groups": set(),
+                                      "units": set()})
+        acc["rows"] += 1
+        key = group_key(unit, detail)
+        acc["groups"].add(key)
+        acc["units"].add(key[0])
+    out = []
+    for org_id, acc in per.items():
+        slug, name = orgs.get(org_id, ("", ""))
+        out.append({"org_id": org_id, "slug": slug, "name": name,
+                    "open_rows": acc["rows"],
+                    "open_groups": len(acc["groups"]),
+                    "units": len(acc["units"])})
+    out.sort(key=lambda o: (-o["open_groups"], o["slug"]))
+    return out

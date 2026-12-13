@@ -728,6 +728,25 @@ def test_implicit_demo_rows_do_not_count():
           "conteos")
 
 
+def test_count_before_deploy():
+    """El conteo por taller para antes de desplegar (y su script)."""
+    counts = {o["slug"]: o for o in app_defects.open_counts_by_org()}
+    mine = counts["default"]
+    expected = sum(len(d["ids"]) for d in app_defects.open_groups())
+    assert mine["open_rows"] == expected
+    assert mine["open_groups"] == len(app_defects.open_groups())
+    assert mine["units"] == len(app_defects.open_counts_by_unit())
+    env = dict(os.environ)
+    out = subprocess.run(
+        [sys.executable, "scripts/count_app_defects.py"], cwd=_BACKEND,
+        env=env, capture_output=True, text=True, errors="replace",
+        timeout=180)
+    assert out.returncode == 0, out.stderr[-2000:]
+    line = next(ln for ln in out.stdout.splitlines() if "default" in ln)
+    assert str(mine["open_groups"]) in line, out.stdout
+    print("OK conteo por taller antes de desplegar (función y script)")
+
+
 if __name__ == "__main__":
     test_old_dev_sqlite_gets_the_columns()
     test_alembic_migration()
@@ -740,4 +759,5 @@ if __name__ == "__main__":
     test_close_and_reopen()
     test_archived_unit_is_hidden()
     test_implicit_demo_rows_do_not_count()
+    test_count_before_deploy()
     print("\nALL APP DEFECT TESTS PASSED")
