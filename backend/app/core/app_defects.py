@@ -4,7 +4,8 @@
 Fase 1 de la fusión DVIR + walkaround. Los defectos que nacen al enviar un
 walkaround (tabla `defect`, source 'walkaround', status 'open' | 'resolved')
 se suman a las pantallas que hasta hoy solo leían los del ELD: Defects, el
-perfil de la unidad, el cajón, Fleet, el Dashboard y el móvil.
+perfil de la unidad, el cajón, Fleet, el Dashboard y el móvil. Y se cierran
+a mano, con una resolución y una nota.
 
 - Los re-reportes se agrupan AL LEER (cada walkaround conserva sus filas,
   que son un registro firmado): las llantas por posición (el detalle empieza
@@ -16,19 +17,28 @@ perfil de la unidad, el cajón, Fleet, el Dashboard y el móvil.
   larga pasa a " - " y las etiquetas del formulario por defecto se traducen
   a categorías del diagrama ("Lights & reflectors" -> Lights). Los pasos de
   formularios propios se ubican desde la fase 2a, con su categoría.
+- Cerrar un grupo cierra todas sus filas, cada una con su evento en
+  `defect_event` (que solo se agrega); reabrir lo deshace, también con
+  evento. Un defecto que vuelve a fallar después de cerrado abre un grupo
+  nuevo.
 """
 
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
-from ..db import Defect, SessionLocal, Walkaround, utc_iso
+from ..db import (
+    Defect, DefectEvent, SessionLocal, User, Walkaround, utc_iso,
+)
 from . import app_config, engine, samsara
 
 SOURCE = "walkaround"
+RESOLUTIONS = ("repaired", "not_needed", "duplicate")
+MAX_IDS = 1000          # tope de defectos por pedido de cierre o reapertura
+MAX_NOTE = 2000
 
 # Etiquetas del formulario por defecto (workflows._DEFAULT_STEPS) -> la
 # categoría del diagrama que las ubica (frontend/src/truckZones.ts). Las
@@ -41,6 +51,10 @@ _DEFAULT_CATEGORIES = {
 }
 _TIRE = re.compile(r"^Tires - ([A-Za-z0-9]{1,6}):")
 _DASH = " — "           # raya larga con la que el walkaround une paso y nota
+
+
+class DefectsNotFound(LookupError):
+    """Algún id no existe en el taller (la ruta responde 404)."""
 
 
 # ----- Lectura: texto, grupos y filas --------------------------------------
@@ -248,3 +262,122 @@ def add_to_fleet(units: list[dict], auto_days: int | None) -> None:
             iso = walked.isoformat()
             if not u.get("last_dvir") or iso > str(u["last_dvir"]):
                 u["last_dvir"] = iso
+
+
+# ----- Cierre --------------------------------------------------------------
+
+def _clean_ids(ids) -> list[int]:
+    out = list(dict.fromkeys(int(i) for i in ids or ()))
+    if not out:
+        raise ValueError("Pick at least one defect.")
+    if len(out) > MAX_IDS:
+        raise ValueError(f"Too many defects at once (max {MAX_IDS}).")
+    return out
+
+
+def _clean_note(note: str, missing: str) -> str:
+    text = (note or "").strip()
+    if not text:
+        raise ValueError(missing)
+    if len(text) > MAX_NOTE:
+        raise ValueError(f"The note is too long (max {MAX_NOTE} characters).")
+    return text
+
+
+def _rows_for_change(session, ids: list[int]) -> list[Defect]:
+    """Las filas pedidas, bloqueadas hasta el commit (Postgres; en SQLite
+    no hace falta). 404 si falta alguna; 400 si alguna no es de la app."""
+    rows = session.scalars(
+        select(Defect).where(Defect.id.in_(ids)).with_for_update()).all()
+    found = {d.id for d in rows}
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise DefectsNotFound(
+            "Defect not found: " + ", ".join(f"#{i}" for i in missing))
+    foreign = [d.id for d in rows if d.source != SOURCE]
+    if foreign:
+        # El mensaje se ve tal cual en la UI.
+        raise ValueError(
+            "Only defects reported in the app can be closed or reopened "
+            "here: " + ", ".join(f"#{i}" for i in sorted(foreign)))
+    by_id = {d.id: d for d in rows}
+    return [by_id[i] for i in ids]
+
+
+def _now() -> datetime:
+    """Ahora en UTC sin zona (como se guarda resolved_at)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+
+
+def close(ids, resolution: str, note: str,
+          user_id: int | None = None) -> dict:
+    """Cierra defectos de la app: status 'resolved' con su resolución y un
+    evento 'closed' por fila. Los ya cerrados se saltan (idempotente). Todo
+    en una transacción. ValueError / DefectsNotFound con mensaje para la UI.
+    """
+    res = (resolution or "").strip().lower()
+    if res not in RESOLUTIONS:
+        raise ValueError("resolution must be one of: "
+                         + ", ".join(RESOLUTIONS) + ".")
+    ids = _clean_ids(ids)
+    text = _clean_note(note, "Add a note: the WO number or what was done "
+                             "(or why no repair is needed).")
+    now = _now()
+    with SessionLocal() as session:
+        rows = _rows_for_change(session, ids)
+        closed, skipped = [], []
+        for d in rows:
+            if d.status != "open":
+                skipped.append(d.id)
+                continue
+            d.status, d.resolution, d.resolved_at = "resolved", res, now
+            session.add(DefectEvent(
+                org_id=d.org_id, defect_id=d.id, kind="closed",
+                resolution=res, note=text, user_id=user_id, mechanic="",
+                wo_id=None, at=now))
+            closed.append(d.id)
+        session.commit()
+    return {"closed": closed, "skipped": skipped, "resolution": res,
+            "resolved_at": utc_iso(now) if closed else None}
+
+
+def reopen(ids, note: str, user_id: int | None = None) -> dict:
+    """Reabre defectos de la app cerrados por error: vuelven a 'open', sin
+    resolución, con un evento 'reopened' por fila. Los ya abiertos se
+    saltan. Misma transacción y mismos errores que close()."""
+    ids = _clean_ids(ids)
+    text = _clean_note(note, "Add a note: why it's being reopened.")
+    now = _now()
+    with SessionLocal() as session:
+        rows = _rows_for_change(session, ids)
+        reopened, skipped = [], []
+        for d in rows:
+            if d.status != "resolved":
+                skipped.append(d.id)
+                continue
+            d.status, d.resolution, d.resolved_at = "open", "", None
+            session.add(DefectEvent(
+                org_id=d.org_id, defect_id=d.id, kind="reopened",
+                resolution="", note=text, user_id=user_id, mechanic="",
+                wo_id=None, at=now))
+            reopened.append(d.id)
+        session.commit()
+    return {"reopened": reopened, "skipped": skipped}
+
+
+def events(defect_id: int) -> list[dict]:
+    """La historia de un defecto, en orden, con el nombre de quién hizo cada
+    cambio."""
+    with SessionLocal() as session:
+        rows = session.scalars(
+            select(DefectEvent).where(DefectEvent.defect_id == defect_id)
+            .order_by(DefectEvent.id)).all()
+        uids = {e.user_id for e in rows if e.user_id}
+        names = dict(session.execute(
+            select(User.id, User.name).where(User.id.in_(uids))).all()) \
+            if uids else {}
+        return [{"id": e.id, "defect_id": e.defect_id, "kind": e.kind,
+                 "resolution": e.resolution, "note": e.note,
+                 "user_id": e.user_id, "user_name": names.get(e.user_id, ""),
+                 "mechanic": e.mechanic, "wo_id": e.wo_id,
+                 "at": utc_iso(e.at)} for e in rows]

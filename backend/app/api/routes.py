@@ -2659,6 +2659,62 @@ def notify_broadcast(req: BroadcastIn):
         req.drivers, req.channels, req.subject, req.body)
 
 
+# ----- Cierre de defectos de la app (fase 1 de la fusión DVIR + walkaround)
+# Solo los defectos que nacen en la app (source 'walkaround'): los del ELD
+# no tienen id hasta la extensión E6 y los de un reporte diario importado
+# son el contenido de ese reporte. Escribir exige maint.edit (_scope_for).
+
+class DefectCloseIn(BaseModel):
+    ids: list[int] = Field(default_factory=list)
+    resolution: str = ""        # repaired | not_needed | duplicate
+    note: str = ""
+
+
+class DefectReopenIn(BaseModel):
+    ids: list[int] = Field(default_factory=list)
+    note: str = ""
+
+
+def _actor_id(request: Request) -> int | None:
+    """Quién hace el cambio (None en el arranque sin usuarios)."""
+    return (_user_from(request) or {}).get("id") or None
+
+
+@router.post("/defects/close")
+def defects_close(body: DefectCloseIn, request: Request):
+    """Cierra defectos de la app: un grupo de re-reportes (sus `ids`) o
+    todos los abiertos de una unidad ("Close all for this unit": la UI manda
+    los ids de todos sus grupos). Nota obligatoria. Los ya cerrados vuelven
+    en `skipped`."""
+    try:
+        return app_defects.close(body.ids, body.resolution, body.note,
+                                 user_id=_actor_id(request))
+    except app_defects.DefectsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/defects/reopen")
+def defects_reopen(body: DefectReopenIn, request: Request):
+    """Reabre defectos de la app cerrados por error. Nota obligatoria. Los
+    que ya estaban abiertos vuelven en `skipped`."""
+    try:
+        return app_defects.reopen(body.ids, body.note,
+                                  user_id=_actor_id(request))
+    except app_defects.DefectsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/defects/{defect_id}/events")
+def defect_events(defect_id: int):
+    """La historia de un defecto (cierres y reaperturas, en orden). Un id
+    inexistente devuelve lista vacía."""
+    return {"events": app_defects.events(defect_id)}
+
+
 # ----- Evidencia fotográfica (v2.14, elemento 01) -----
 
 async def _evidence_upload(parent: str, parent_id: int,

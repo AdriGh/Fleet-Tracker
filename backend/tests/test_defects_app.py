@@ -17,6 +17,8 @@ Lo que NO hay que perder:
     open-defects ('Open'), en defect-stats ('Unsafe': el KPI Unsafe y el
     filtro por estado lo cuentan) y en el conteo de Fleet;
   - dos re-reportes del mismo texto, o de la misma llanta, son un grupo ×2;
+  - cerrar el grupo lo saca de todo, deja un evento por fila, y reabrirlo
+    lo devuelve;
   - una unidad archivada no aparece;
   - con demo implícita, las filas sintéticas no entran en los conteos.
 """
@@ -537,6 +539,133 @@ def test_rereports_are_one_group():
           "grupo ×2")
 
 
+def _close(ids, resolution="repaired", note="WO 1042: lamp replaced",
+           role="mechanic"):
+    return client.post("/api/defects/close", headers=_headers(role), json={
+        "ids": ids, "resolution": resolution, "note": note})
+
+
+def _events_count(ids) -> dict:
+    with db.SessionLocal() as s:
+        rows = s.scalars(db.select(db.DefectEvent).where(
+            db.DefectEvent.defect_id.in_(ids))).all()
+    out: dict = {}
+    for e in rows:
+        out[e.kind] = out.get(e.kind, 0) + 1
+    return out
+
+
+def test_close_and_reopen():
+    """Cerrar el grupo lo saca de todo y deja un evento por fila; reabrirlo
+    lo devuelve. Permisos y validaciones."""
+    group = next(d for d in _app_rows(
+        _get("/api/dvir/open-defects")["defects"], "Tractor 212")
+        if d["detail"].startswith("Lights"))
+    ids = group["ids"]
+    fleet_before = _fleet_unit("Tractor 212")["open_defects"]
+
+    # Validaciones y permisos: nada cambia.
+    assert _close(ids, role="viewer").status_code == 403
+    r = _close(ids, note="  ")
+    assert r.status_code == 400 and "note" in r.json()["detail"].lower()
+    assert _close(ids, resolution="fixed").status_code == 400
+    assert _close([]).status_code == 400
+    assert _close(list(range(1, app_defects.MAX_IDS + 2))).status_code == 400
+    r = _close(ids + [999999])
+    assert r.status_code == 404 and "#999999" in r.json()["detail"]
+    imported = db.list_defects(company="SUMMIT FREIGHT")[0]["id"]
+    r = _close([imported])
+    assert r.status_code == 400 and f"#{imported}" in r.json()["detail"]
+    assert _events_count(ids) == {}
+
+    r = _close(ids)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["closed"] == ids and out["skipped"] == []
+    assert out["resolution"] == "repaired"
+    assert out["resolved_at"].endswith("+00:00")
+    assert _events_count(ids) == {"closed": len(ids)}
+
+    # Otro taller no ve estos defectos: ni los cierra/reabre (404, como si
+    # no existieran) ni lee su historia.
+    other = _new_org("northline-reefer", "Northline Reefer Service")
+    r = client.post("/api/defects/reopen", headers=_headers("admin", other),
+                    json={"ids": ids, "note": "Not ours"})
+    assert r.status_code == 404, r.text
+    r = client.get(f"/api/defects/{ids[0]}/events",
+                   headers=_headers("admin", other))
+    assert r.status_code == 200 and r.json() == {"events": []}
+    assert _events_count(ids) == {"closed": len(ids)}
+
+    # Sale de los abiertos en todas partes...
+    assert not any(d["id"] in ids for d in
+                   _get("/api/dvir/open-defects")["defects"])
+    assert _fleet_unit("Tractor 212")["open_defects"] == fleet_before - 1
+    assert all(g["id"] not in ids
+               for g in app_defects.unit_groups("Tractor 212"))
+    # ... y en las estadísticas pasa a Resolved, con su resolución.
+    resolved = [d for d in _get("/api/dvir/defect-stats?days=7")["defects"]
+                if d["source"] == "walkaround" and d["status"] == "Resolved"]
+    assert len(resolved) == 1 and sorted(resolved[0]["ids"]) == sorted(ids)
+    assert resolved[0]["resolution"] == "repaired"
+    assert resolved[0]["resolved_at"] == out["resolved_at"]
+    listed = {d["id"]: d for d in db.list_defects(unit="Tractor 212")}
+    assert all(listed[i]["status"] == "resolved" and
+               listed[i]["resolution"] == "repaired" for i in ids)
+
+    # La historia: quién, cuándo y la nota.
+    ev = _get(f"/api/defects/{ids[0]}/events")["events"]
+    assert [(e["kind"], e["resolution"], e["note"]) for e in ev] == \
+        [("closed", "repaired", "WO 1042: lamp replaced")]
+    assert ev[0]["user_name"] == "Test mechanic-default"
+
+    # Cerrar otra vez no hace nada (idempotente).
+    again = _close(ids).json()
+    assert again["closed"] == [] and again["skipped"] == ids
+    assert _events_count(ids) == {"closed": len(ids)}
+
+    # Reabrir: vuelve el mismo grupo, con un evento por fila.
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": ids, "note": ""})
+    assert r.status_code == 400
+    r = client.post("/api/defects/reopen", headers=_headers("viewer"),
+                    json={"ids": ids, "note": "Closed by mistake"})
+    assert r.status_code == 403
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": ids, "note": "Closed by mistake"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"reopened": ids, "skipped": []}
+    back = next(d for d in _app_rows(
+        _get("/api/dvir/open-defects")["defects"], "Tractor 212")
+        if d["detail"].startswith("Lights"))
+    assert back["ids"] == ids and back["reports"] == len(ids)
+    assert _fleet_unit("Tractor 212")["open_defects"] == fleet_before
+    assert _events_count(ids) == {"closed": len(ids), "reopened": len(ids)}
+    listed = {d["id"]: d for d in db.list_defects(unit="Tractor 212")}
+    assert all(listed[i]["status"] == "open" and
+               listed[i]["resolution"] == "" and
+               listed[i]["resolved_at"] is None for i in ids)
+
+    # "Close all for this unit": la UI manda los ids de todos sus grupos.
+    every = [i for d in _app_rows(_get("/api/dvir/open-defects")["defects"],
+                                  "Tractor 212") for i in d["ids"]]
+    r = _close(every, resolution="not_needed",
+               note="Checked by L. Cordero: within spec", role="admin")
+    assert r.status_code == 200 and sorted(r.json()["closed"]) == \
+        sorted(every)
+    assert _fleet_unit("Tractor 212")["open_defects"] == 0
+    assert not _app_rows(_get("/api/dvir/open-defects")["defects"],
+                         "Tractor 212")
+    # Si vuelve a fallar después del cierre, abre un grupo nuevo.
+    _walk("Tractor 212", lights="Left marker light out")
+    reborn = _app_rows(_get("/api/dvir/open-defects")["defects"],
+                       "Tractor 212")
+    assert len(reborn) == 1 and reborn[0]["reports"] == 1
+    assert reborn[0]["id"] not in every
+    print("OK cerrar saca el grupo de todo (un evento por fila) y reabrir "
+          "lo devuelve")
+
+
 def test_archived_unit_is_hidden():
     """Una unidad archivada en Fleet no aparece, tampoco con los defectos
     de la app (que no traen el id del ELD)."""
@@ -608,6 +737,7 @@ if __name__ == "__main__":
     test_display_and_group_key()
     test_app_defect_everywhere()
     test_rereports_are_one_group()
+    test_close_and_reopen()
     test_archived_unit_is_hidden()
     test_implicit_demo_rows_do_not_count()
     print("\nALL APP DEFECT TESTS PASSED")
