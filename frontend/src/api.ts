@@ -319,7 +319,7 @@ export interface DefectCloseResult {
   closed: number[]
   skipped: number[]
   resolution: DefectResolution
-  resolved_at: string
+  resolved_at: string | null   // null si no se cerró ninguno
 }
 
 export interface DefectReopenResult {
@@ -363,7 +363,7 @@ export async function closeDefects(ids: number[], resolution: DefectResolution,
                                    note: string): Promise<DefectCloseResult> {
   const batches = idBatches(ids)
   if (!batches.length) throw new Error('No defects to close.')
-  const out: DefectCloseResult = { closed: [], skipped: [], resolution, resolved_at: '' }
+  const out: DefectCloseResult = { closed: [], skipped: [], resolution, resolved_at: null }
   for (const batch of batches) {
     const r = await postJson<DefectCloseResult>('/api/defects/close', { ids: batch, resolution, note })
     out.closed.push(...(r.closed ?? []))
