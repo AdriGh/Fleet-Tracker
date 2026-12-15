@@ -182,3 +182,13 @@
 
 /* Título de la lista del ELD bajo los grupos de la app (panel de la unidad). */
 .dfa-others-title { margin: 0 0 var(--s-2); }
+
+/* Panel de la unidad en Defects: con la barra lateral, a 1024 el panel mide
+   ~650 px y la lista quedaba en ~110 px junto al diagrama. Se apila según el
+   ancho del panel; con grupos de la app, la lista arranca arriba (sus
+   botones quedan junto a la fila). */
+.dfa-panel-host { container-type: inline-size; }
+.unit-panel:has(.dfa-block) { align-items: start; }
+@container (max-width: 819px) {
+  .dfa-panel-host .unit-panel { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+}

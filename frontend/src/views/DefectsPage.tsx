@@ -1,10 +1,20 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useCallback, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   fetchEvidenceCounts, listDefects, listDefectStats, listFleet,
   listOpenDefects,
   type Defect, type FleetUnit,
 } from '../api'
+import { countable, isAppDefect, isDemoDefect, normUnit } from '../appDefects'
+import { usePerms } from '../perms'
+import { Pill } from '../components/cockpit'
+import { DefectChangeDialog } from '../components/defects/DefectChangeDialog'
+import { SourceChip } from '../components/defects/AppDefectMeta'
+import type { DefectChange } from '../components/defects/defectChange'
+import { AppGroupList } from './defects/AppGroupList'
+import { AppDefectsNotice } from './defects/AppDefectsNotice'
+import { ClosedAppDefects } from './defects/ClosedAppDefects'
+import '../styles/defects-app.css'
 import EvidenceGallery from '../components/EvidenceGallery'
 import Skeleton from '../components/Skeleton'
 import UnitDrawer from '../components/UnitDrawer'
@@ -34,11 +44,11 @@ function catTone(cat: string): string {
 
 const STATUSES = ['Unsafe', 'Resolved', 'Safe']
 
-// Clave de unidad normalizada (misma regla que el match del drawer): las
-// filas live del ELD y las de la tabla `defect` pueden diferir en
-// espacios/mayúsculas para la misma unidad.
-function normUnit(u: string): string {
-  return u.trim().toUpperCase().replace(/\s+/g, '')
+// Origen de los defectos (filtro): la app de Rigsmith, o el ELD y los CSV.
+type SourceFilter = '' | 'app' | 'eld'
+function matchesSource(d: Defect, source: SourceFilter): boolean {
+  if (!source) return true
+  return source === 'app' ? d.source === 'walkaround' : d.source !== 'walkaround'
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -65,6 +75,12 @@ function topCounts(
 function statusTone(s: string) {
   return s === 'Safe' ? 'safe' : s === 'Resolved' ? 'resolved' : 'unsafe'
 }
+// Título de la lista que no es de la app, según de dónde vienen las filas.
+function othersTitle(rows: Defect[]): string {
+  const csv = rows.some((d) => d.source === 'csv')
+  const eld = rows.some((d) => d.source !== 'csv')
+  return csv && eld ? 'From the ELD and CSV imports' : csv ? 'From CSV imports' : 'From the ELD'
+}
 function statusSummary(st: Record<string, number>): string {
   if (st.Open) return `Open ${st.Open}`
   return ['Unsafe', 'Resolved', 'Safe']
@@ -73,7 +89,8 @@ function statusSummary(st: Record<string, number>): string {
     .join(' / ')
 }
 
-// Consolidación por unidad
+// Consolidación por unidad. La unidad se agrupa normalizada (sin espacios ni
+// mayúsculas): el ELD y la app pueden escribir distinto la misma unidad.
 interface UnitRow {
   unit: string
   kind: string
@@ -83,6 +100,10 @@ interface UnitRow {
   defects: string[]
   count: number
   records: Defect[]
+  /** Grupos de la app abiertos (se cierran desde el panel). */
+  app: Defect[]
+  /** Todas sus filas son sintéticas del ELD de demo. */
+  demoOnly: boolean
 }
 function consolidate(defs: Defect[]): UnitRow[] {
   const m = new Map<string, {
@@ -91,14 +112,15 @@ function consolidate(defs: Defect[]): UnitRow[] {
     records: Defect[]
   }>()
   for (const d of defs) {
-    const k = d.unit || '—'
+    const k = normUnit(d.unit) || '—'
     let e = m.get(k)
     if (!e) {
-      e = { unit: k, kind: d.unit_kind, company: d.company,
+      e = { unit: d.unit || '—', kind: d.unit_kind, company: d.company,
         drivers: new Set(), status: {}, items: new Set(), records: [] }
       m.set(k, e)
     }
     if (d.driver) e.drivers.add(d.driver)
+    if (!e.company && d.company) e.company = d.company
     e.status[d.status] = (e.status[d.status] ?? 0) + 1
     for (const it of items(d.detail)) e.items.add(it)
     e.records.push(d)
@@ -107,6 +129,8 @@ function consolidate(defs: Defect[]): UnitRow[] {
     unit: e.unit, kind: e.kind, company: e.company,
     drivers: [...e.drivers], status: e.status,
     defects: [...e.items], count: e.items.size, records: e.records,
+    app: e.records.filter(isAppDefect),
+    demoOnly: e.records.every(isDemoDefect),
   }))
 }
 
@@ -135,22 +159,37 @@ function downloadCSV(m: Cell[][], name = 'defects.csv') {
 
 // Panel ancho que se despliega al hacer clic en una unidad: defectos agrupados
 // (con su frecuencia) a la izquierda y un diagrama del camión por zonas a la
-// derecha (rojo = con defectos, verde = sin defectos). Abajo, a lo ancho, la
-// evidencia fotográfica (v2.14) de los registros DVIR de esa unidad.
+// derecha (rojo = con defectos, verde = sin defectos). Arriba, los grupos de
+// la app, con "Close…" y "Close all for this unit"; después, los del ELD o el
+// CSV. Abajo, a lo ancho, la evidencia fotográfica (v2.14) de la unidad.
 function UnitPanel(
-  { row, dbRecords, evCounts, onDownload }: {
+  { row, dbRecords, evCounts, onDownload, canEdit, onChange }: {
     row: UnitRow
-    /** Registros de la tabla `defect` (DVIR importados) de esta unidad: los
-     *  únicos con id real, del que cuelga la evidencia fotográfica. */
+    /** Registros de la tabla `defect` de esta unidad (los de la app y los de
+     *  los DVIR importados): los únicos con id real, del que cuelga la
+     *  evidencia fotográfica. */
     dbRecords: Defect[]
     evCounts: Record<number, number>
     onDownload: () => void
+    canEdit: boolean
+    onChange: (c: DefectChange) => void
   },
 ) {
   const kind: Kind = row.kind === 'trailer' ? 'trailer' : 'truck'
-  const { groups, zones } = useMemo(
+  // Las zonas del diagrama: todo lo que lista el panel. La lista de abajo:
+  // lo que no es de la app (el ELD o el CSV; los sintéticos, con "Demo").
+  const { zones } = useMemo(
     () => analyzeUnit(row.records, kind), [row.records, kind])
+  const others = useMemo(
+    () => row.records.filter((d) => !isAppDefect(d)), [row.records])
+  const { groups } = useMemo(
+    () => analyzeUnit(others.filter((d) => !isDemoDefect(d)), kind), [others, kind])
+  const { groups: demoGroups } = useMemo(
+    () => analyzeUnit(others.filter(isDemoDefect), kind), [others, kind])
+  const appReports = row.app.reduce((s, d) => s + (d.reports ?? 1), 0)
   const totalRep = groups.reduce((s, g) => s + g.count, 0)
+    + demoGroups.reduce((s, g) => s + g.count, 0) + appReports
+  const distinct = groups.length + demoGroups.length + row.app.length
 
   // Registros con galería: los más recientes siempre (para poder subir la
   // primera foto) + cualquier viejo que YA tenga fotos. Cap para que un
@@ -165,13 +204,16 @@ function UnitPanel(
   const evTotal = dbRecords.reduce(
     (s, d) => s + (evCounts[d.id!] ?? 0), 0)
 
+  // dfa-panel-host: mide el ancho del panel (no el de la ventana) para
+  // apilar la lista y el diagrama cuando no entran lado a lado.
   return (
+    <div className="dfa-panel-host">
     <div className="unit-panel">
       <div className="unit-panel-defects">
         <div className="up-head">
           <h3>Reported defects</h3>
           <span className="sub">
-            {groups.length} distinct · {totalRep} reports
+            {distinct} distinct · {totalRep} reports
           </span>
           <span className="head-spacer" />
           <button className="btn btn-ghost up-pdf" onClick={onDownload}>
@@ -183,30 +225,48 @@ function UnitPanel(
             Download PDF
           </button>
         </div>
-        {groups.length === 0 ? (
-          <div className="empty mini">
-            <p>No real defects (only unchanged re-inspections).</p>
-          </div>
+        <AppGroupList unit={row.unit} groups={row.app} canEdit={canEdit}
+          onChange={onChange} />
+        {groups.length === 0 && demoGroups.length === 0 ? (
+          row.app.length === 0 && (
+            <div className="empty mini">
+              <p>No real defects (only unchanged re-inspections).</p>
+            </div>
+          )
         ) : (
-          <ul className="defect-groups">
-            {groups.map((g, i) => (
-              <li key={i} className="defect-group">
-                <span
-                  className={`dg-dot zone-${g.zone ?? 'other'}`}
-                  title={g.zone ? undefined : 'No zone assigned'}
-                />
-                <span className="dg-text">
-                  <span className={`cat-chip t-${catTone(g.category)}`}>
-                    {g.category}
+          <>
+            {row.app.length > 0 && (
+              <h4 className="dfa-block-title dfa-others-title">
+                {othersTitle(others)}
+              </h4>
+            )}
+            <ul className="defect-groups">
+              {[...groups.map((g) => ({ g, demo: false })),
+                ...demoGroups.map((g) => ({ g, demo: true }))].map(({ g, demo }, i) => (
+                <li key={i} className="defect-group">
+                  <span
+                    className={`dg-dot zone-${g.zone ?? 'other'}`}
+                    title={g.zone ? undefined : 'No zone assigned'}
+                  />
+                  <span className="dg-text">
+                    <span className={`cat-chip t-${catTone(g.category)}`}>
+                      {g.category}
+                    </span>
+                    {g.body && <span className="dg-body">{g.body}</span>}
+                    {demo && (
+                      <Pill tone="outline" size="sm"
+                        title="Sample data from the demo ELD. Not counted.">
+                        Demo
+                      </Pill>
+                    )}
                   </span>
-                  {g.body && <span className="dg-body">{g.body}</span>}
-                </span>
-                <span className={`dg-count${g.count > 1 ? ' rep' : ''}`}>
-                  ×{g.count}
-                </span>
-              </li>
-            ))}
-          </ul>
+                  <span className={`dg-count${g.count > 1 ? ' rep' : ''}`}>
+                    ×{g.count}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </div>
 
@@ -218,8 +278,9 @@ function UnitPanel(
       </div>
 
       {/* Evidencia fotográfica (v2.14): cuelga de los registros de la tabla
-          `defect` (DVIR importados), los únicos con id real. Las filas live
-          del ELD no pasan por la DB, por eso el estado vacío lo explica. */}
+          `defect` (los de la app y los de los DVIR importados), los únicos
+          con id real. Las filas live del ELD no pasan por la DB, por eso el
+          estado vacío lo explica. */}
       <div className="unit-panel-evidence">
         <div className="up-head">
           <h3>Photo evidence</h3>
@@ -229,8 +290,8 @@ function UnitPanel(
         </div>
         {evShown.length === 0 ? (
           <p className="ev-hint">
-            Photos attach to imported DVIR defect records — generate a DVIR
-            report for this unit first, then add photos here.
+            Photos attach to defects reported in the Rigsmith app and to
+            imported DVIR reports. This unit has none of those yet.
           </p>
         ) : (
           <div className="ev-defect-list">
@@ -251,6 +312,7 @@ function UnitPanel(
           </div>
         )}
       </div>
+    </div>
     </div>
   )
 }
@@ -276,6 +338,12 @@ export default function DefectsPage() {
   const [listRows, setListRows] = useState<UnitRow[] | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [source, setSource] = useState<SourceFilter>('')
+  // Cerrar y reabrir los defectos de la app: solo con maint.edit (admin,
+  // dispatcher, safety y mechanic). Sin el permiso no se ven los botones.
+  const { can } = usePerms()
+  const canEdit = can('maint.edit')
+  const [change, setChange] = useState<{ c: DefectChange; unitKey: string } | null>(null)
 
   // Dashboard (por rango): mantiene los datos previos al cambiar el rango
   // (sin parpadeo) mientras llega la nueva ventana.
@@ -291,7 +359,7 @@ export default function DefectsPage() {
   })
 
   // Evidencia fotográfica (v2.14): las fotos cuelgan del id real de la tabla
-  // `defect` (DVIR importados); las filas live del ELD no lo tienen. UNA
+  // `defect` (la app y los DVIR importados); las filas live del ELD no lo tienen. UNA
   // llamada trae los registros DB y UNA más los conteos bulk para los chips
   // — nada de N+1 por fila visible.
   const dbDefsQuery = useQuery({
@@ -352,13 +420,27 @@ export default function DefectsPage() {
     openQuery.refetch()
   }
 
+  // KPIs y gráficos: los del ELD y los de la app (agrupados); las filas
+  // sintéticas del ELD de demo no cuentan.
   const filtered = useMemo(() => {
     const uq = unit.trim().toLowerCase()
     return stats.filter((d) =>
+      countable(d) &&
+      matchesSource(d, source) &&
       (!company || d.company === company) &&
       (!status || d.status === status) &&
       (!uq || d.unit.toLowerCase().includes(uq)))
-  }, [stats, company, status, unit])
+  }, [stats, company, status, unit, source])
+
+  // Cerrados de la app en el rango (filas Resolved de defect-stats): desde
+  // ahí se reabren.
+  const closedApp = useMemo(
+    () => filtered.filter((d) => d.source === 'walkaround' && d.status === 'Resolved'),
+    [filtered])
+  // Aviso V5: los grupos de la app abiertos, en todo el taller.
+  const appOpenCount = useMemo(
+    () => (openQuery.data ?? []).filter((d) => isAppDefect(d) && countable(d)).length,
+    [openQuery.data])
 
   const issues = useMemo(
     () => filtered.filter((d) => d.status !== 'Safe'), [filtered])
@@ -424,10 +506,11 @@ export default function DefectsPage() {
   const boardFiltered = useMemo(() => {
     const uq = unit.trim().toLowerCase()
     return board.filter((d) =>
+      matchesSource(d, source) &&
       (!company || d.company === company) &&
       (!terminal || terminalOf(d.unit, d.company) === terminal) &&
       (!uq || d.unit.toLowerCase().includes(uq)))
-  }, [board, company, terminal, unit, terminalOf])
+  }, [board, company, terminal, unit, terminalOf, source])
   const unitRows = useMemo(() => consolidate(boardFiltered), [boardFiltered])
 
   const sortedRows = useMemo(() => {
@@ -471,19 +554,33 @@ export default function DefectsPage() {
     setTimeout(() => setCopied(false), 2000)
   }
   function clearFilters() {
-    setCompany(''); setStatus(''); setUnit(''); setTerminal('')
+    setCompany(''); setStatus(''); setUnit(''); setTerminal(''); setSource('')
   }
-  const hasFilter = company || status || unit || terminal
+  const hasFilter = company || status || unit || terminal || source
+
+  // "Show them" del aviso: la tabla solo con los de la app y, si son pocas
+  // unidades, abiertas (ahí está "Close all for this unit").
+  const showAppDefects = useCallback(() => {
+    setSource('app')
+    const units = [...new Set((openQuery.data ?? []).filter(isAppDefect).map((d) => d.unit))]
+    if (units.length <= 5) setExpanded((prev) => new Set([...prev, ...units]))
+    requestAnimationFrame(() => {
+      const h = document.getElementById('dfa-summary-title')
+      const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      h?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' })
+      h?.focus({ preventScroll: true })
+    })
+  }, [openQuery.data])
 
   return (
     <div className="page page-wide">
       {fetching && <div className="loadbar" aria-hidden="true" />}
       <div className="page-head">
         <div>
-          <h1>Defects</h1>
+          <h1 id="dfa-page-title" tabIndex={-1}>Defects</h1>
           <p className="page-sub">
-            Defects reported in DVIRs (live from your ELD): incidents, trend
-            and types over the selected range.
+            Defects reported in DVIRs, from the Rigsmith app and your ELD:
+            incidents, trend and types over the selected range.
           </p>
         </div>
         <div className="head-actions">
@@ -509,6 +606,9 @@ export default function DefectsPage() {
 
       {error && <div className="banner error"><span>{error}</span></div>}
 
+      <AppDefectsNotice count={appOpenCount} canEdit={canEdit} onShow={showAppDefects}
+        onDismissed={() => document.getElementById('dfa-page-title')?.focus()} />
+
       {/* Rango + filtros */}
       <div className="card">
         <div className="card-body filters-row">
@@ -519,12 +619,18 @@ export default function DefectsPage() {
             onChange={(id) => setRangeDays(Number(id))}
           />
           <span className="head-spacer" />
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
+          <select aria-label="Source" value={source}
+            onChange={(e) => setSource(e.target.value as SourceFilter)}>
+            <option value="">All sources</option>
+            <option value="app">Rigsmith app</option>
+            <option value="eld">ELD and imports</option>
+          </select>
+          <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">All statuses</option>
             <option value="Unsafe">Open</option>
             <option value="Resolved">Resolved</option>
           </select>
-          <input className="cell-input" placeholder="Unit…"
+          <input className="cell-input" placeholder="Unit…" aria-label="Unit"
             value={unit} onChange={(e) => setUnit(e.target.value)} />
           {hasFilter && (
             <Button variant="ghost" onClick={clearFilters}>Clear</Button>
@@ -619,7 +725,7 @@ export default function DefectsPage() {
       {/* Resumen por unidad */}
       <section className="card">
         <div className="card-head">
-          <h2>Summary by unit</h2>
+          <h2 id="dfa-summary-title" tabIndex={-1}>Summary by unit</h2>
           <span className="sub">{sortedRows.length} units</span>
           <span className="head-spacer" />
           {boardTerminals.length > 1 && (
@@ -681,9 +787,11 @@ export default function DefectsPage() {
                   {sortedRows.map((r) => {
                     const open = expanded.has(r.unit)
                     const shown = r.defects.slice(0, 3)
-                    const unitDbDefs = dbByUnit.get(normUnit(r.unit)) ?? []
+                    const unitKey = normUnit(r.unit)
+                    const unitDbDefs = dbByUnit.get(unitKey) ?? []
                     const evCount = unitDbDefs.reduce(
                       (s, d) => s + (evCounts[d.id!] ?? 0), 0)
+                    const panelId = `dfa-panel-${unitKey || 'none'}`
                     return (
                       <Fragment key={r.unit}>
                         <tr
@@ -692,11 +800,20 @@ export default function DefectsPage() {
                         >
                           <td>
                             <span className="unit-cell">
-                              <svg className="row-chevron" viewBox="0 0 24 24"
-                                fill="none" stroke="currentColor" strokeWidth="2.4"
-                                strokeLinecap="round" strokeLinejoin="round">
-                                <path d="m9 18 6-6-6-6" />
-                              </svg>
+                              {/* El clic en la fila sigue abriendo; el botón
+                                  lo deja al teclado y al lector de pantalla. */}
+                              <button type="button" className="dfa-expand"
+                                aria-expanded={open} aria-controls={open ? panelId : undefined}
+                                aria-label={`Defects of ${r.unit}`}
+                                data-dfa-unit={unitKey}
+                                onClick={(e) => { e.stopPropagation(); toggle(r.unit) }}>
+                                <svg className="row-chevron" viewBox="0 0 24 24"
+                                  fill="none" stroke="currentColor" strokeWidth="2.4"
+                                  strokeLinecap="round" strokeLinejoin="round"
+                                  aria-hidden="true">
+                                  <path d="m9 18 6-6-6-6" />
+                                </svg>
+                              </button>
                               <span>
                                 <button className="unit-link"
                                   title="View unit details"
@@ -709,6 +826,17 @@ export default function DefectsPage() {
                                 <span className="unit-kind">
                                   {r.kind === 'trailer' ? 'trailer' : 'truck'}
                                 </span>
+                                {(r.app.length > 0 || r.demoOnly) && (
+                                  <span className="dfa-unit-chips">
+                                    {r.app.length > 0 && (
+                                      <Pill tone="outline" size="sm"
+                                        title={`${r.app.length} reported in the Rigsmith app`}>
+                                        App {r.app.length}
+                                      </Pill>
+                                    )}
+                                    {r.demoOnly && r.records[0] && <SourceChip defect={r.records[0]} />}
+                                  </span>
+                                )}
                                 {evCount > 0 && (
                                   <span className="ev-chip" title={
                                     `${evCount} photo${evCount > 1 ? 's' : ''}`
@@ -764,11 +892,13 @@ export default function DefectsPage() {
                           </td>
                         </tr>
                         {open && (
-                          <tr className="unit-detail-row">
+                          <tr className="unit-detail-row" id={panelId}>
                             <td colSpan={5}>
                               <UnitPanel row={r} dbRecords={unitDbDefs}
                                 evCounts={evCounts}
-                                onDownload={() => setReportRows([r])} />
+                                onDownload={() => setReportRows([r])}
+                                canEdit={canEdit}
+                                onChange={(c) => setChange({ c, unitKey })} />
                             </td>
                           </tr>
                         )}
@@ -781,6 +911,19 @@ export default function DefectsPage() {
           )}
         </div>
       </section>
+
+      <ClosedAppDefects rows={closedApp}
+        rangeLabel={RANGES.find((x) => x.days === rangeDays)?.label ?? `${rangeDays} days`}
+        canEdit={canEdit}
+        onChange={(c) => setChange({ c, unitKey: normUnit(c.unit) })} />
+
+      {change && (
+        <DefectChangeDialog change={change.c} onClose={() => setChange(null)}
+          fallbackFocus={() =>
+            document.querySelector<HTMLElement>(`[data-dfa-unit="${CSS.escape(change.unitKey)}"]`)
+            ?? document.getElementById('dfa-closed-title')
+            ?? document.getElementById('dfa-summary-title')} />
+      )}
 
       {exportOpen && (
         <Modal title="Export defect reports (PDF)"
