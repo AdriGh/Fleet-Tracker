@@ -264,9 +264,13 @@ def photo_path(photo_id: int) -> tuple[Path, str] | None:
 
 def delete_photo(photo_id: int) -> bool:
     """Borra la foto (fila y archivo). False si no existe; PhotoLocked si
-    es parte de un DVIR firmado (fase 2b: solo "Redact" la quita)."""
+    es parte de un DVIR firmado (fase 2b: solo "Redact" la quita). La fila
+    se lee bloqueada (en Postgres): si un envío la está bloqueando, el
+    borrado espera y ve `locked` ya marcado."""
     with SessionLocal() as session:
-        p = session.get(EvidencePhoto, photo_id)
+        p = session.scalars(
+            select(EvidencePhoto).where(EvidencePhoto.id == photo_id)
+            .with_for_update()).first()
         if p is None:
             return False
         if p.locked:
