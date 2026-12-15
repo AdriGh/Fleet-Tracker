@@ -96,3 +96,91 @@
 @media (forced-colors: active) {
   .dvr-alert, .dvr-note { border: 1px solid CanvasText; }
 }
+
+/* ---- Galería: foto bloqueada, lápidas, visor --------------------------------------------- */
+/* La ✕ de borrar se ve al pasar el mouse y también al llegar con Tab (antes, display:none
+   la sacaba del orden del teclado). */
+.ev-thumb-wrap .ev-del { display: grid; opacity: 0; }
+.ev-thumb-wrap:hover .ev-del,
+.ev-thumb-wrap .ev-del:focus-visible { opacity: 1; }
+@media (hover: none) { .ev-thumb-wrap .ev-del { opacity: 1; } }
+.dvr-lock {
+  position: absolute; top: 4px; right: 4px;
+  display: grid; place-items: center; width: 20px; height: 20px;
+  border-radius: var(--r-chip);
+  background: var(--surface); color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.dvr-lock .fx-ico { width: 14px; height: 14px; }
+.dvr-tombs {
+  flex-basis: 100%;
+  list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2);
+}
+.dvr-tomb {
+  display: flex; align-items: flex-start; gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1.5px dashed var(--line-ctl); border-radius: var(--r-ctl);
+  font-size: var(--t-14); line-height: 1.4; color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.dvr-tomb .fx-ico { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.dvr-tomb b { color: var(--ink); font-weight: 600; }
+.dvr-tombs:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-ctl); }
+
+/* Barra del visor: superficie del tema (no sobre la foto), así el texto y los botones dan AA. */
+.dvr-lb-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3);
+  margin-top: var(--s-2); padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-ctl);
+  background: var(--surface); color: var(--ink);
+  cursor: default;
+}
+.dvr-lb-bar p { margin: 0; flex: 1 1 220px; display: flex; align-items: flex-start; gap: var(--s-2); font-size: var(--t-14); line-height: 1.4; }
+.dvr-lb-bar p .fx-ico { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+.dvr-lb-close {
+  position: absolute; top: 8px; right: 8px; z-index: 1;
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: var(--r-ctl);
+  background: rgba(0, 0, 0, 0.72); color: #fff; cursor: pointer;
+}
+.dvr-lb-close:hover { background: rgba(0, 0, 0, 0.88); }
+.dvr-lb-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* ---- Diálogo "Redact" ---------------------------------------------------------------------- */
+.dvr-dialog { display: grid; gap: var(--s-4); }
+.dvr-target {
+  display: grid; gap: var(--s-1);
+  margin: 0; padding: var(--s-3) var(--s-4);
+  background: var(--surface-2); border: 1px solid var(--line-2); border-radius: var(--r-ctl);
+}
+.dvr-target-unit {
+  font: 500 var(--t-12)/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ink-2);
+}
+.dvr-target-name { font-size: var(--t-14); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.dvr-target-sub { font-size: var(--t-12); color: var(--ink-2); }
+.dvr-note-foot { display: flex; align-items: baseline; gap: var(--s-3); }
+.dvr-note-foot .fx-field-help { flex: 1 1 auto; }
+.dvr-counter {
+  flex: none; margin-left: auto;
+  font: 500 var(--t-12)/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2);
+}
+.dvr-counter.is-over { color: var(--red-ink); font-weight: 600; }
+.dvr-error {
+  margin: 0; padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red-ink);
+  font-size: var(--t-14); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere;
+}
+.dvr-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); }
+
+/* La foto y lo que va encima (Close y el pie) en su propia caja: la barra queda debajo. */
+.dvr-lb-photo { position: relative; min-height: 120px; }
+.ev-lightbox-inner:has(.dvr-lb-bar) .dvr-lb-photo img { max-height: 70vh; }
+
+@media (pointer: coarse) {
+  .dvr-lock { width: 24px; height: 24px; }
+}
+@media (forced-colors: active) {
+  .dvr-tomb, .dvr-target, .dvr-lb-bar, .dvr-lb-close { border: 1px solid CanvasText; }
+}
