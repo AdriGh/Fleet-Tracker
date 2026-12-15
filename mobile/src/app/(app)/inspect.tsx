@@ -9,6 +9,13 @@
 // botones siempre a mano) y la interfaz dice qué se manda y cuándo: las
 // fotos suben al sacarlas; los defectos llegan al taller recién al firmar y
 // enviar. Lo dice ya el inicio, antes de arrancar.
+//
+// Fase 2 del DVIR: un envío repetido (corte de red, doble toque) vuelve con
+// la misma corrida y `already_submitted`: es el final de siempre, no un
+// error. Con un
+// 400, 403, 404 o 409 se muestra el texto del server y se mira cómo quedó la
+// corrida; nada se reintenta solo. Tras una llamada que quedó sin respuesta,
+// la firma no se sube otra vez sin mirar antes si ya llegó.
 import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
 import { View, type HostInstance } from 'react-native'
@@ -23,7 +30,7 @@ import {
   Screen, ScreenHeader, Segmented, Txt, type IconName,
 } from '@/components/ui'
 import {
-  hintsOf, type StepResult, type UnitHints, type WalkStep, type WalkaroundRun,
+  ApiError, hintsOf, type StepResult, type UnitHints, type WalkStep, type WalkaroundRun,
 } from '@/lib/api'
 import type { TireRating } from '@/lib/geometry'
 import { takePhoto } from '@/lib/photos'
@@ -71,7 +78,32 @@ const LEAD_NONE: Lead = { icon: 'circleDashed', tone: 'missing', word: 'Not chec
 
 interface UnitInfo { company: string; label: string; hints: UnitHints }
 
+/** Un error para la ActionBar: el texto (el del server, tal cual) y, si el
+ * server nombra un paso (un 400 al enviar), su índice, para ir a él. */
+type Problem = { text: string; step?: number }
+
+/** Aviso del inicio tras cerrar una corrida: cancelada acá, o cerrada en el
+ * server (cancelada, abandonada a las 24 h o que ya no está). */
+type StartNotice = { tone: 'info' | 'warn'; title: string; body: string }
+
+// Los textos de las corridas cerradas, como los dice el server (por si se
+// supo el estado leyendo la corrida y no por el error).
+const CLOSED: Record<string, string> = {
+  cancelled: 'This walkaround was cancelled.',
+  abandoned: 'This walkaround was abandoned: it wasn’t sent within 24 hours.',
+}
+const NOTHING_SENT = 'No defects were sent to the shop. You can start a new walkaround.'
+
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`
+
+/** El paso que nombra un 400 del envío ("Step 6 (Driver signature):
+ * signature is missing."). El server cuenta desde 1 sobre `pos`. */
+function stepOf(text: string, steps: WalkStep[]): number | undefined {
+  const m = /^Step (\d+)\b/.exec(text)
+  if (!m) return undefined
+  const i = steps.findIndex((s) => s.pos === Number(m[1]) - 1)
+  return i >= 0 ? i : undefined
+}
 
 /** Lo que se manda de un paso, solo lo que ese paso tiene. Las llantas van
  * con las calificadas; la lectura, con su valor; revisar y foto, con el
@@ -131,13 +163,23 @@ export default function Inspect() {
   const [phase, setPhase] = useState<'start' | number | 'review' | 'done'>('start')
   const [run, setRun] = useState<WalkaroundRun | null>(null)
   const [result, setResult] = useState<WalkaroundRun | null>(null)
+  // Nota del final: el envío ya estaba hecho (un reenvío, o se supo al
+  // cancelar o al subir una foto).
+  const [doneNote, setDoneNote] = useState('')
   const [driver, setDriver] = useState(session?.user.name ?? '')
   const [states, setStates] = useState<Record<number, StepState>>({})
   const [drafts, setDrafts] = useState<Record<number, TireDrafts>>({})
   const [cursor, setCursor] = useState<Record<number, string>>({})
   const [strokes, setStrokes] = useState<Record<number, string[]>>({})
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [problem, setProblem] = useState<Problem | null>(null)
+  const [notice, setNotice] = useState<StartNotice | null>(null)
+  // Una llamada sobre la corrida quedó sin respuesta: pudo haber llegado.
+  // Antes de volver a subir la firma se mira la corrida en el server.
+  const [unsure, setUnsure] = useState(false)
+  // 409 "This walkaround already has a DVIR.": lo tiene que ver un admin;
+  // esta corrida no se vuelve a enviar.
+  const [blocked, setBlocked] = useState('')
   const padRef = useRef<HostInstance | null>(null)
 
   const st = (id: number) => states[id] ?? EMPTY
@@ -156,37 +198,148 @@ export default function Inspect() {
     return { ...all, [id]: cur }
   })
 
-  async function guard(fn: () => Promise<void>) {
+  /** Corre una acción con `busy`. Si es sobre una corrida (`r`), sus
+   * errores pasan por `recover`, que mira cómo quedó. */
+  async function guard(fn: () => Promise<void>, r?: WalkaroundRun) {
     setBusy(true)
-    setError('')
+    setProblem(null)
     try {
       await fn()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong')
+      if (r) await recover(r, e)
+      else setProblem({ text: e instanceof Error ? e.message : 'Something went wrong' })
     } finally {
       setBusy(false)
     }
   }
 
-  const begin = () => guard(async () => {
-    if (!unit) return
-    const r = await api.startWalkaround(unit, driver.trim(), info?.company ?? '',
-      info?.hints ?? {})
-    setRun(r)
+  /** Vuelve al inicio sin corrida; `n` es el aviso que queda arriba. */
+  function reset(n: StartNotice | null = null) {
+    setRun(null)
+    setResult(null)
     setStates({})
     setDrafts({})
     setCursor({})
     setStrokes({})
+    setUnsure(false)
+    setBlocked('')
+    setProblem(null)
+    setNotice(n)
+    setPhase('start')
+  }
+
+  /** El final de siempre, con la corrida enviada. */
+  function finish(r: WalkaroundRun, note = '') {
+    setResult(r)
+    setDoneNote(note)
+    setUnsure(false)
+    setPhase('done')
+  }
+
+  /** Las fotos de cada paso como las cuenta el server: una subida sin
+   * respuesta pudo haber llegado, y una foto quitada en la web no cuenta.
+   * Una firma que el server no tiene se borra del pad: hay que volver a
+   * firmar (y la revisión dice "Not signed"). */
+  function applyCounts(fresh: WalkaroundRun) {
+    const lost = fresh.steps.filter((s) => s.type === 'sign' && s.photos === 0
+      && st(s.id).photos > 0).map((s) => s.id)
+    setStates((all) => {
+      const out = { ...all }
+      for (const s of fresh.steps) {
+        const cur = all[s.id] ?? EMPTY
+        if (typeof s.photos !== 'number' || s.photos === cur.photos) continue
+        out[s.id] = { ...cur, photos: s.photos, uris: s.photos ? cur.uris.slice(0, s.photos) : [] }
+      }
+      return out
+    })
+    if (lost.length) {
+      setStrokes((all) => {
+        const out = { ...all }
+        for (const id of lost) out[id] = []
+        return out
+      })
+    }
+  }
+
+  /** Lee la corrida del server. Si ya no está abierta, la pantalla pasa al
+   * final (enviada) o al inicio (cerrada) y devuelve null. */
+  async function sync(r: WalkaroundRun, why = ''): Promise<WalkaroundRun | null> {
+    const fresh = await api.getWalkaround(r.id)
+    setUnsure(false)
+    applyCounts(fresh)
+    if (fresh.status === 'submitted') {
+      finish({ ...fresh, already_submitted: true }, why || 'It had already been sent.')
+      return null
+    }
+    if (fresh.status !== 'in_progress') {
+      reset({ tone: 'warn', title: CLOSED[fresh.status] ?? 'This walkaround is closed.',
+        body: NOTHING_SENT })
+      return null
+    }
+    return fresh
+  }
+
+  /** Un error sobre la corrida `r`. Sin respuesta: puede haber llegado, se
+   * mira antes de subir la firma otra vez. 404: ya no está. 409 y 400: se
+   * lee la corrida para saber si se envió, se cerró o le falta un paso. El
+   * resto (403 incluido) muestra el texto del server. Nada se reintenta. */
+  async function recover(r: WalkaroundRun, e: unknown) {
+    const text = e instanceof Error ? e.message : 'Something went wrong'
+    if (!(e instanceof ApiError)) {
+      setProblem({ text })
+      return
+    }
+    if (e.status === 0) {
+      setUnsure(true)
+      setProblem({ text })
+      return
+    }
+    if (e.status === 404) {
+      reset({ tone: 'warn', title: text, body: 'You can start a new walkaround.' })
+      return
+    }
+    if (e.status === 409 || e.status === 400) {
+      let fresh: WalkaroundRun | null
+      try {
+        fresh = await sync(r)
+      } catch {
+        // No se pudo leer: queda el texto del server, sin adivinar.
+        setProblem({ text, step: stepOf(text, r.steps) })
+        return
+      }
+      if (!fresh) return
+      if (e.status === 409) {
+        // Sigue abierta: "This walkaround already has a DVIR." No se reintenta.
+        setBlocked(`${text} Ask an admin to check it.`)
+        return
+      }
+      setProblem({ text, step: stepOf(text, r.steps) })
+      return
+    }
+    setProblem({ text })
+  }
+
+  const begin = () => guard(async () => {
+    if (!unit) return
+    setNotice(null)
+    const r = await api.startWalkaround(unit, driver.trim(), info?.company ?? '',
+      info?.hints ?? {})
+    reset()
+    setRun(r)
     setPhase(0)
   })
 
-  const addPhoto = (step: WalkStep) => guard(async () => {
+  const addPhoto = (step: WalkStep) => run && guard(async () => {
+    // Tras un corte, primero las fotos que de verdad llegaron.
+    if (unsure && !(await sync(run))) return
     const f = await takePhoto()
     if (!f) return
     await api.uploadStepPhoto(step.id, f)
-    const cur = st(step.id)
-    patch(step.id, { photos: cur.photos + 1, uris: [...cur.uris, f.uri] })
-  })
+    setStates((all) => {
+      const cur = all[step.id] ?? EMPTY
+      return { ...all, [step.id]: { ...cur, photos: cur.photos + 1, uris: [...cur.uris, f.uri] } }
+    })
+  }, run)
 
   function canAdvance(step: WalkStep): boolean {
     const s = st(step.id)
@@ -204,25 +357,44 @@ export default function Inspect() {
     return true
   }
 
-  const next = (step: WalkStep, idx: number) => guard(async () => {
-    // La firma se sube al pasar de paso, como en la web.
+  const next = (step: WalkStep, idx: number) => run && guard(async () => {
+    // La firma se sube al pasar de paso, como en la web. Si una subida quedó
+    // sin respuesta, antes se mira si la firma ya llegó: no se sube dos veces.
     if (step.type === 'sign' && strokes[step.id]?.length && st(step.id).photos === 0) {
-      const f = await captureSignature(padRef)
-      await api.uploadStepPhoto(step.id, f)
-      patch(step.id, { photos: 1 })
+      let have = 0
+      if (unsure) {
+        const fresh = await sync(run)
+        if (!fresh) return
+        have = fresh.steps.find((s) => s.id === step.id)?.photos ?? 0
+      }
+      if (!have) {
+        const f = await captureSignature(padRef)
+        await api.uploadStepPhoto(step.id, f)
+        patch(step.id, { photos: 1 })
+      }
     }
-    setPhase(idx + 1 >= (run?.steps.length ?? 0) ? 'review' : idx + 1)
-  })
+    setPhase(idx + 1 >= run.steps.length ? 'review' : idx + 1)
+  }, run)
 
-  const submit = () => guard(async () => {
-    if (!run) return
+  // Un reenvío (la respuesta anterior se perdió) vuelve con la misma corrida
+  // y `already_submitted`: el final de siempre, con una nota.
+  const submit = () => run && guard(async () => {
     const results = run.steps.map((s) => resultOf(s, st(s.id), tiresOf(s.id), run.layout.walk))
-    setResult(await api.submitWalkaround(run.id, results))
-    setPhase('done')
-  })
+    let r: WalkaroundRun
+    try {
+      r = await api.submitWalkaround(run.id, results)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 0) {
+        throw new ApiError(
+          `${e.message} Then tap Sign off & submit again: it won’t be sent twice.`, 0)
+      }
+      throw e
+    }
+    finish(r, r.already_submitted ? 'It had already been sent. Nothing was sent twice.' : '')
+  }, run)
 
   // El error de la API va en la ActionBar, arriba de los botones (spec §5.10).
-  const errorNotice = error ? <Notice tone="urgent">{error}</Notice> : null
+  const errorNotice = problem ? <Notice tone="urgent">{problem.text}</Notice> : null
 
   // ---------- Inicio ----------
   if (phase === 'start' || !run) {
@@ -241,6 +413,11 @@ export default function Inspect() {
           disabled={!isDriver && !driver.trim()} />
       }>
         <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
+        {notice && (
+          <Notice tone={notice.tone} title={notice.title} live onDismiss={() => setNotice(null)}>
+            {notice.body}
+          </Notice>
+        )}
         <Cell>
           <Metric label="Unit" icon={info?.hints.kind === 'trailer' ? 'trailer' : 'fleet'}
             value={unit} context={info?.label || undefined} />
@@ -305,13 +482,22 @@ export default function Inspect() {
       }
       return { s, lead, meta }
     })
+    // Un 400 que nombra un paso: el aviso lleva a ese paso. La barra sigue
+    // con "Back" y "Sign off & submit".
+    const fix = problem?.step
     return (
       <Screen key="review" footer={
         <View style={sx.foot}>
-          {errorNotice}
+          {blocked ? <Notice tone="urgent">{blocked}</Notice> : problem && (
+            <Notice tone="urgent" action={fix == null ? undefined
+              : { label: `Go to step ${fix + 1}`, onPress: () => setPhase(fix) }}>
+              {problem.text}
+            </Notice>
+          )}
           <View style={sx.footRow}>
             <Button kind="outline" title="Back" onPress={() => setPhase(run.steps.length - 1)} />
-            <Button title="Sign off & submit" onPress={submit} loading={busy} />
+            <Button title="Sign off & submit" onPress={submit} loading={busy}
+              disabled={!!blocked} />
           </View>
         </View>
       }>
@@ -339,8 +525,11 @@ export default function Inspect() {
     const n = r?.defects_created ?? 0
     // "Back to my unit" vuelve a la pestaña, y My unit se recarga sola al
     // volver (useRefreshOnReturn): ya trae lo que se acaba de reportar.
+    // En un reenvío el server no sabe si la primera vez anotó el odómetro
+    // (odometer_logged viene en false): ahí no se muestra.
     return (
       <FinalScreen status={n > 0 ? 'urgent' : 'ok'} title="Pre-trip complete"
+        note={doneNote || undefined}
         facts={[
           { label: 'Unit', value: r?.unit ?? run.unit },
           { label: 'Defects', value: n ? `${plural(n, 'defect')} reported` : 'No defects' },
@@ -348,7 +537,7 @@ export default function Inspect() {
         ]}
         primary={{
           label: 'Back to my unit',
-          onPress: () => { setRun(null); setPhase('start'); router.push('/') },
+          onPress: () => { reset(); router.push('/') },
         }} />
     )
   }
@@ -383,7 +572,7 @@ export default function Inspect() {
         {errorNotice}
         <View style={sx.footRow}>
           <Button kind="outline" title={idx > 0 ? 'Back' : 'Cancel'}
-            onPress={() => (idx > 0 ? setPhase(idx - 1) : setPhase('start'))} />
+            onPress={() => (idx > 0 ? setPhase(idx - 1) : reset())} />
           <Button kind={skip ? 'outline' : 'ink'} title={advance}
             onPress={() => next(step, idx)} loading={busy} disabled={!canAdvance(step)} />
         </View>
