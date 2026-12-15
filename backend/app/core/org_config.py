@@ -11,13 +11,17 @@ Consumidores cableados (con fallback a default):
 - pm (intervalo y upcoming)  -> thresholds.pm_*
 - samsara (lookback defectos)-> thresholds.defect_lookback_days
 - engine (umbral DVIR rojo)  -> thresholds.dvir_min_minutes
+- DVIR (fleet_day)           -> fleet_tz (fase 2a de la fusión DVIR +
+                                walkaround; vacío = hora Central, V2)
 """
 
 from __future__ import annotations
 
 import json
+from zoneinfo import ZoneInfo
 
 from .. import config, db
+from . import fleet_time
 
 # H6 fase 3d: la config vive por-tenant en la tabla org_setting (clave
 # 'org_config'); el JSON legacy se importa una sola vez a la org 'default'.
@@ -115,10 +119,26 @@ def get() -> dict:
             for co, addr in data["billing"].items() if isinstance(addr, dict)
         }
     out["branding"]["app_name"] = APP_NAME      # nombre fijo, no editable
+    # Fase 2a: la zona de la flota (el día de cada DVIR). Se guarda solo si
+    # alguien eligió otra; si no, la de por defecto (la hora Central del
+    # import del ELD). Una guardada que ya no existe cae a la de por defecto.
+    try:
+        tz = fleet_time.clean_name(data.get("fleet_tz"))
+    except ValueError:
+        tz = ""
+    out["fleet_tz"] = tz or fleet_time.default_name()
     return out
 
 
 def save(new: dict) -> dict:
+    # La zona se valida antes de tocar nada: un nombre que no existe es un
+    # 400 (ValueError) y no guarda el resto a medias. Elegir la de por
+    # defecto guarda vacío: el taller sigue "sin configurar".
+    tz_raw = str(_read().get("fleet_tz") or "")
+    if "fleet_tz" in (new or {}):
+        tz_raw = fleet_time.clean_name(new.get("fleet_tz"))
+        if tz_raw == fleet_time.default_name():
+            tz_raw = ""
     cur = get()
     for section in ("branding", "thresholds"):
         for k, v in (new.get(section) or {}).items():
@@ -165,7 +185,9 @@ def save(new: dict) -> dict:
                            for f in _ADDR_FIELDS}
             for co, addr in new["billing"].items() if isinstance(addr, dict)
         }
+    cur["fleet_tz"] = tz_raw
     _write(cur)
+    cur["fleet_tz"] = tz_raw or fleet_time.default_name()
     return cur
 
 
@@ -193,6 +215,11 @@ def shop() -> dict:
 def billing() -> dict:
     """Mapa empresa -> dirección de Bill-To."""
     return get()["billing"]
+
+
+def fleet_tz() -> ZoneInfo:
+    """La zona de la flota del tenant actual (el día de cada DVIR)."""
+    return fleet_time.zone(get()["fleet_tz"])
 
 
 def invoice_cfg() -> dict:

@@ -1627,7 +1627,11 @@ def org_get():
 def org_save(body: dict,
              request: Request):
     _require_admin(request)
-    return org_config.save(body)
+    try:
+        return org_config.save(body)
+    except ValueError as exc:
+        # Fase 2a: una zona de la flota (fleet_tz) que no existe.
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # ----- Terminales dinámicas (Settings → Terminals) -------------------------
