@@ -10,6 +10,8 @@ import {
   listPM, saveUnitSettings, type FleetUnit, type UnitSettings,
 } from '../api'
 import { notifyOk, notifyErr } from '../toast'
+import { isAppDefect, isDemoDefect } from '../appDefects'
+import { AppDefectMeta } from './defects/AppDefectMeta'
 
 const norm = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '')
 const miles = (n: number | null | undefined) =>
@@ -114,9 +116,13 @@ export default function UnitDrawer(
     queryKey: ['pm'], queryFn: listPM, enabled: open && isTruck,
   })
 
-  const defects = unit
+  // Abiertos de la unidad: los del ELD o el CSV y los grupos de la app. Los
+  // sintéticos del ELD de demo no entran (como en Fleet): solo se avisa.
+  const unitDefects = unit
     ? (defectsQ.data ?? []).filter((d) => norm(d.unit) === norm(unit.unit))
     : []
+  const defects = unitDefects.filter((d) => !isDemoDefect(d))
+  const demoCount = unitDefects.length - defects.length
   const pm = unit && isTruck
     ? (pmQ.data?.units ?? []).find((u) => norm(u.unit) === norm(unit.unit))
     : undefined
@@ -191,10 +197,13 @@ export default function UnitDrawer(
                             <span className={`status-pill ${d.status.toLowerCase()}`}>
                               {d.status}
                             </span>
-                            {(d.reports ?? 1) > 1 && (
+                            {/* App: chip, edad desde el primer reporte y ×N. */}
+                            {isAppDefect(d) ? (
+                              <AppDefectMeta defect={d} />
+                            ) : (d.reports ?? 1) > 1 && (
                               <span className="ud-rep">×{d.reports}</span>
                             )}
-                            {d.dvir_type && (
+                            {d.dvir_type && !isAppDefect(d) && (
                               <span className="ud-type">{d.dvir_type}</span>
                             )}
                             <button className="btn btn-ghost btn-xs ud-towo"
@@ -210,6 +219,13 @@ export default function UnitDrawer(
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {!defectsQ.isPending && demoCount > 0 && (
+                    <p className="dfa-drawer-demo">
+                      {demoCount === 1
+                        ? '1 sample defect from the demo ELD isn’t counted here.'
+                        : `${demoCount} sample defects from the demo ELD aren’t counted here.`}
+                    </p>
                   )}
                 </section>
 
