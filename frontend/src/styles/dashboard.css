@@ -1,0 +1,445 @@
+/* ==========================================================================
+   Dashboard del rediseño fusión (§4). Solo selectores .dsh / .dsh-*; los
+   tokens salen de tokens.css y las clases fx-/ck-* de fusion.css. Port de la
+   maqueta (propuestas/fusion/styles.css: bento 527-657, banda 659-779, shop
+   781-882, container queries 994-1063; hueco.css, variante B).
+   Ritmo vertical: cabecera → bento 24 (fx-head) · bento → banda 48 (con la
+   tira de setup: bento → tira 24 → banda 48) · banda → shop 48 ·
+   shop → alerts 48 · pie 64 (el contenedor de la página).
+   ========================================================================== */
+
+.dsh-bento,
+.dsh-band,
+.dsh-strip,
+.dsh-shop { margin-bottom: var(--s-7); }
+
+/* Secciones a las que se salta: el scroll deja libre la topbar móvil. */
+.dsh-hz,
+.dsh-band,
+.dsh-strip,
+.dsh-shop,
+.dsh-alerts { scroll-margin-top: calc(var(--sticky-top) + var(--s-4)); }
+
+/* Títulos que reciben el foco por programa (tabindex -1): sin anillo de mouse. */
+.dsh [tabindex="-1"]:focus:not(:focus-visible) { outline: none; }
+
+/* ---- SetupStrip (§4.3): una línea de 48 px debajo del bento -------------------- */
+.dsh-bento:has(+ .dsh-setup) { margin-bottom: var(--s-5); }
+.dsh-setup {
+  flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+  min-height: 48px;
+  margin-bottom: var(--s-7);
+  padding: var(--s-2) var(--s-3) var(--s-2) var(--pad);
+}
+.dsh-setup-id { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--s-1) var(--s-3); min-width: 0; }
+.dsh-setup-t {
+  margin: 0;
+  font-family: var(--font-display); font-size: var(--t-16); font-weight: 600;
+  line-height: 1.3; letter-spacing: -0.01em; color: var(--ink);
+}
+.dsh-setup-count { margin: 0; font-size: var(--t-14); line-height: 1.4; color: var(--ink-2); }
+.dsh-setup-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-3); min-width: 0; }
+/* El paso puede ser largo: el botón parte la línea en vez de salirse. */
+.dsh-setup-next { max-width: 100%; height: auto; min-height: 32px; padding-block: 6px; white-space: normal; text-align: left; line-height: 1.3; }
+
+/* ---- Bento (§4.1) -------------------------------------------------------------- */
+.dsh-bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-areas:
+    "hero hero hero hero hero slot slot slot slot slot slot slot"
+    "pm   pm   pm   pm   pm   wait wait wait wait reord reord reord";
+  gap: var(--gap);
+}
+.dsh-hero    { grid-area: hero; min-height: 388px; }
+.dsh-slot    { grid-area: slot; container: hz / inline-size; }
+.dsh-pm      { grid-area: pm; }
+.dsh-wait    { grid-area: wait; }
+.dsh-reorder { grid-area: reord; }
+
+/* Esqueletos de las tarjetas: la cifra ocupa el alto de su línea (48 · 112 × 0,86). */
+.dsh .ck-skel--value.dsh-skel-v { width: 72px; height: 48px; }
+.dsh .ck-skel--value.dsh-skel-xl { width: 168px; height: 96px; }
+.dsh .ck-skel--sub.dsh-skel-ctx { display: block; width: 144px; height: 14px; margin-top: var(--s-3); }
+.dsh-skel-chart { display: block; }
+
+/* "Try again" quieto: el texto queda alineado con el contenido de la tarjeta. */
+.dsh-retry { margin-top: var(--s-2); }
+.dsh-retry .fx-btn--quiet,
+.dsh .fx-metric-foot > .fx-btn--quiet:first-child { margin-left: calc(-1 * var(--s-3)); }
+
+/* La acción del pie se alinea con el borde derecho del contenido (como en la maqueta). */
+.dsh-foot-link { margin-right: calc(-1 * var(--s-2)); }
+
+/* ---- Hero: Active work orders (§4.4.1) ----------------------------------------- */
+.dsh-hero-body { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-top: var(--s-4); }
+.dsh-hero-stat { display: grid; justify-items: start; }
+.dsh-hero-stat .fx-metric-context { margin-top: var(--s-3); font-size: var(--t-16); color: var(--ink); }
+.dsh-hero-stat .dsh-delta { margin-top: var(--s-1); }
+/* Dos clases: .dsh-chart (margin 0) viene después y no debe pisar el margen. */
+.dsh-hero-body .dsh-chart-hero { flex: 1; min-height: 120px; margin-top: var(--s-4); }
+.dsh-hero-note { margin-top: var(--s-2); }
+
+/* Delta y "sin historia" (§4.4.1, §4.5): 12 px --ink-3, lo fuerte en --ink-2. Neutros. */
+.dsh-delta {
+  display: flex; align-items: center; gap: var(--s-2);
+  margin: 0;
+  font-size: var(--t-12); line-height: 1.3; color: var(--ink-3); white-space: nowrap;
+}
+.dsh-delta .fx-ico { width: 16px; height: 16px; color: var(--ink-2); stroke-width: 2.2; margin-right: calc(-1 * var(--s-1)); }
+.dsh-delta strong { font-weight: 600; color: var(--ink-2); }
+.fx-metric-foot .dsh-delta { min-height: 32px; }
+/* Sin historia (§4.5): una sola nota debajo de la fila 2, a 8 px de las tarjetas.
+   Va sobre el papel: --ink-2 para que una línea de la grilla no la baje de 4,5:1. */
+.dsh-notrend {
+  grid-column: 1 / -1;
+  margin: calc(var(--s-2) - var(--gap)) 0 0;
+  font-size: var(--t-12); line-height: 1.4; color: var(--ink-2);
+}
+.dsh-note-small { margin: 0; font-size: var(--t-12); line-height: 1.4; color: var(--ink-3); }
+
+/* ---- Gráficos (TrendChart) --------------------------------------------------------- */
+.dsh-chart { position: relative; min-width: 0; margin: 0; }
+/* El SVG va fuera del flujo: el tamaño de la figura lo da solo el layout. */
+.dsh-chart svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
+.dsh-chart:focus-visible { outline-offset: 4px; border-radius: var(--r-chip); }
+.dsh-c-area { fill: var(--chart-area); }
+.dsh-c-line { fill: none; stroke: var(--chart-line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.dsh-c-grid { stroke: var(--chart-grid); stroke-width: 1; shape-rendering: crispEdges; }
+.dsh-c-axis { stroke: var(--chart-axis); stroke-width: 1; shape-rendering: crispEdges; }
+.dsh-c-today { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+.dsh-c-ylab { font: 500 var(--t-12) var(--font-mono); fill: var(--ink-3); }
+.dsh-c-xlab { font: 500 var(--t-12) var(--font-ui); fill: var(--ink-3); }
+.dsh-c-val { font: 600 var(--t-14) var(--font-ui); fill: var(--ink); }
+.dsh-c-empty { font: 500 var(--t-14) var(--font-ui); fill: var(--ink-2); }
+.dsh-c-cross { stroke: var(--ink-3); stroke-width: 1; shape-rendering: crispEdges; }
+.dsh-c-hover { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+.dsh-c-hit { fill: transparent; cursor: crosshair; }
+.dsh-chart-tip {
+  position: absolute; z-index: 5; top: 0;
+  padding: var(--s-2) var(--s-3); border-radius: var(--r-ctl);
+  background: var(--inverse); color: var(--on-inverse);
+  font-size: var(--t-12); line-height: 1.35; white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 8px));
+}
+.dsh-chart-tip strong { display: block; font: 600 var(--t-14)/1.2 var(--font-ui); }
+.dsh-chart-spark { flex: 1; height: 60px; min-width: 96px; max-width: 240px; margin-left: auto; }
+
+/* ---- Parte de un todo (SplitBar) ----------------------------------------------------- */
+.dsh-split { flex: 1; display: grid; gap: var(--s-2); min-width: 0; padding-bottom: var(--s-1); }
+.dsh-split-bar { display: flex; gap: 2px; height: 8px; }
+.dsh-split-bar i { display: block; min-width: 12px; border-radius: 4px; }
+.dsh-mk--m1 { background: var(--mark-1); }
+.dsh-mk--m2 { background: var(--mark-2); }
+/* "Today": hueco, con borde interior (forma, no un tercer gris). */
+.dsh-mk--hollow { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line-ctl); }
+.dsh-split-legend { display: flex; flex-wrap: wrap; gap: 2px; font-size: var(--t-14); line-height: 1.3; color: var(--ink-2); white-space: nowrap; }
+.dsh-split-item { display: flex; align-items: center; gap: var(--s-2); min-width: 64px; }
+/* Entrada en 0 (sin segmento en la barra): su ancho natural, al final de la leyenda. */
+.dsh-split-item.is-zero { min-width: 0; }
+.dsh-split-legend strong { color: var(--ink); font-weight: 600; }
+.dsh-sw { display: block; flex: none; width: 8px; height: 8px; border-radius: 2px; }
+.dsh-split-extra { display: flex; align-items: center; padding-left: var(--s-2); color: var(--ink-3); }
+.dsh-split-btn {
+  min-height: 24px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.dsh-split-btn:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---- Hueco B: Defects without a work order (§4.4.2) -------------------------------- */
+.dsh-hz-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.dsh-hz-tks { display: grid; gap: var(--s-2); margin: var(--s-4) 0 0; padding: 0; list-style: none; }
+.dsh-hz-tks--skel .ck-skel-row { height: 36px; border-radius: var(--r-well); }
+/* Contexto y "View all N" en la misma línea (el link no suma una línea a la tarjeta). */
+.dsh-hz-ctx {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 0 var(--s-3); margin-top: var(--s-2);
+}
+.dsh-hz-ctx .fx-metric-context { margin-top: 0; }
+.dsh-hz-all { margin: -6px calc(-1 * var(--s-2)) -6px auto; }
+/* Ticket neutro: pozo de radio 12 con el talón vacío a la derecha. Las unidades son
+   de 3 a 5 dígitos: 64 px alcanzan (la maqueta reservaba 96 para "Trailer 7846"). */
+.dsh-hz-tk {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto auto;
+  grid-template-areas: "unit text age stub";
+  align-items: center; column-gap: var(--s-3);
+  min-height: 36px; padding-left: var(--s-3);
+  border-radius: var(--r-well); background: var(--surface-2);
+  line-height: 1.3;
+}
+.dsh-hz-tk.is-ro {
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  grid-template-areas: "unit text age";
+  padding-right: var(--s-3);
+}
+.dsh-hz-tk-unit { grid-area: unit; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.dsh-hz-tk-text {
+  grid-area: text; min-width: 0; padding-block: var(--s-1);
+  color: var(--ink); overflow-wrap: anywhere;
+}
+.dsh-hz-tk-age {
+  grid-area: age; font-family: var(--font-mono); font-size: var(--t-14); color: var(--ink-2);
+  white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums;
+}
+/* Talón vacío: punteado = falta la orden de trabajo. Al pasar, el borde se vuelve sólido. */
+.dsh-hz-stub {
+  grid-area: stub; align-self: stretch;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  min-height: 28px; margin: var(--s-1); padding: 0 var(--s-3) 0 var(--s-2);
+  border: 1.5px dashed var(--line-ctl); border-radius: var(--r-ctl);
+  background: var(--surface); color: var(--ink);
+  font: 600 var(--t-14)/1 var(--font-ui); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--d-1) var(--ease), border-color var(--d-1) var(--ease);
+}
+.dsh-hz-stub .fx-ico { width: 16px; height: 16px; stroke-width: 2.2; }
+.dsh-hz-stub:hover:not([aria-disabled="true"]) { border-style: solid; border-color: var(--ink); }
+.dsh-hz-stub:active:not([aria-disabled="true"]) { transform: translateY(1px); }
+:root[data-theme="dark"] .dsh-hz-stub:hover:not([aria-disabled="true"]) { background: var(--hover); }
+.dsh-hz-stub[aria-disabled="true"] { cursor: default; }
+.dsh-hz-stub[aria-busy="true"] { cursor: progress; color: var(--ink-2); }
+.dsh-hz-more {
+  display: none; align-self: flex-start; align-items: center; gap: var(--s-2);
+  min-height: 32px; margin: var(--s-2) 0 0 calc(-1 * var(--s-2)); padding: 0 var(--s-2);
+  border: 0; border-radius: var(--r-ctl); background: none;
+  font: 500 var(--t-14)/1.3 var(--font-ui); color: var(--ink-2); white-space: nowrap; cursor: pointer;
+  transition: background-color var(--d-1) var(--ease), color var(--d-1) var(--ease);
+}
+.dsh-hz-more .fx-ico { width: 16px; height: 16px; transition: transform var(--d-2) var(--ease); }
+.dsh-hz-more:hover { background: var(--hover); color: var(--ink); }
+.dsh-hz-more[aria-expanded="true"] .fx-ico { transform: rotate(180deg); }
+.dsh-hz-notes { display: grid; justify-items: start; gap: var(--s-2); margin-top: var(--s-3); }
+.dsh-hz-notes .fx-note--warn { padding: var(--s-2) var(--s-3); font-size: var(--t-12); }
+
+/* La tarjeta responde a su propio ancho: en una línea desde 400 · angosta < 400. */
+@container hz (max-width: 399px) {
+  /* Ticket en dos líneas (unidad y edad / defecto); 3 visibles y "Show 2 more".
+     El talón apila "+" sobre "WO" (una tira angosta): el defecto gana ~30 px y
+     entra en una línea, así la fila 1 no pasa de ~400 px a 1024 abierto. */
+  .dsh-hz-tk {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "unit age stub" "text text stub";
+    column-gap: var(--s-2);
+    row-gap: var(--s-1); padding: var(--s-2) var(--s-1) var(--s-2) var(--s-3);
+  }
+  .dsh-hz-tk.is-ro {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "unit age" "text text";
+    padding-right: var(--s-3);
+  }
+  .dsh-hz-tk-text { padding-block: 0; }
+  .dsh-hz-tk .dsh-hz-stub { flex-direction: column; gap: 0; margin: 0; padding: var(--s-1); }
+  .dsh-hz-tks { margin-top: var(--s-3); }
+  .dsh-hz-tks:not(.is-all) > li:nth-child(n+4) { display: none; }
+  .dsh-hz-more { display: inline-flex; margin-top: var(--s-1); }
+}
+
+/* ---- Banda roja (§4.6) ----------------------------------------------------------------- */
+.dsh-band {
+  position: relative; isolation: isolate; overflow: hidden;
+  padding: var(--s-6) var(--s-5) var(--s-5);
+  background: var(--band-bg); color: var(--band-ink);
+  border-radius: var(--r-cell);
+}
+/* Semitono que entra por la derecha; la máscara deja limpia la zona del texto. */
+.dsh-band::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background-image: radial-gradient(circle at center, var(--band-dot) 1.35px, transparent 1.9px);
+  background-size: 8px 8px;
+  -webkit-mask-image: linear-gradient(100deg, transparent 70%, black 94%);
+          mask-image: linear-gradient(100deg, transparent 70%, black 94%);
+}
+/* Cinta de barrera: borde superior rayado. */
+.dsh-band::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 8px;
+  background: repeating-linear-gradient(-45deg, var(--band-tape) 0 10px, transparent 10px 20px);
+}
+.dsh-band-mark {
+  position: absolute; z-index: -1; right: -40px; top: -72px; width: 300px; height: 300px;
+  color: var(--band-mark); pointer-events: none;
+}
+.dsh-band-mark .fx-ico { width: 100%; height: 100%; stroke-width: 1.15; }
+.dsh-band :focus-visible { outline-color: var(--band-focus); }
+.dsh-band-head { display: grid; justify-items: start; gap: var(--s-4); margin-bottom: var(--s-5); }
+.dsh-band-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3) var(--s-4); min-width: 0; }
+.dsh-band-h {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3);
+  margin: 0;
+  font-family: var(--font-display); font-weight: 700; font-size: var(--t-32);
+  line-height: 1.1; letter-spacing: -0.04em; color: var(--band-ink);
+}
+.dsh-band-arrow { flex: none; width: 44px; height: 22px; fill: none; stroke: currentColor; stroke-width: 3.2; stroke-linecap: square; }
+.dsh-band .dsh-band-pill { background: var(--band-bg); color: var(--band-ink); box-shadow: inset 0 0 0 1.5px currentColor; }
+.dsh-band-stats { display: flex; flex-wrap: wrap; gap: var(--s-4) var(--s-6); margin: 0; }
+.dsh-band-stats > div { display: flex; flex-direction: column; gap: var(--s-1); }
+.dsh-band-stats dt {
+  font-family: var(--font-mono); font-size: var(--t-12); font-weight: 500;
+  letter-spacing: 0.1em; text-transform: uppercase; color: var(--band-ink-2);
+}
+.dsh-band-stats dd {
+  margin: 0;
+  font-family: var(--font-display); font-weight: 700; font-size: var(--t-32);
+  line-height: 1; letter-spacing: -0.04em; color: var(--band-ink);
+}
+.dsh-band-stats dd small { font-size: var(--t-20); letter-spacing: -0.02em; }
+.dsh-band-note { margin: 0; font-size: var(--t-12); line-height: 1.4; color: var(--band-ink-2); }
+.dsh-band .dsh-band-more { color: var(--band-ink); }
+
+/* Franja neutra (sin feed real): nunca un rojo que después desaparece. */
+.dsh-strip {
+  flex-direction: row; align-items: center; flex-wrap: wrap;
+  gap: var(--s-3) var(--s-4);
+  min-height: 64px; padding: var(--s-3) var(--pad);
+}
+.dsh-strip-ico { color: var(--ink-3); }
+.dsh-strip-text { flex: 1 1 240px; display: grid; gap: 2px; min-width: 0; }
+.dsh-strip-t { margin: 0; font-size: var(--t-16); font-weight: 600; line-height: 1.3; color: var(--ink); }
+.dsh-strip-d { margin: 0; font-size: var(--t-14); line-height: 1.4; color: var(--ink-2); }
+.dsh-strip-skel { width: 160px; height: 12px; }
+.dsh-strip-action { margin-left: auto; }
+
+/* ---- Shop floor (§4.7) ------------------------------------------------------------------- */
+/* Layout automático, como la maqueta: los anchos son preferencias y la columna Work
+   se lleva lo que las demás dejan; así no aparece el scroll horizontal. */
+.dsh-shop table.dsh-shop-table { table-layout: auto; }
+.dsh-shop-table td { white-space: normal; overflow: visible; text-overflow: clip; }
+.dsh-shop-table .dsh-th-wo { width: 96px; }
+.dsh-shop-table .dsh-th-unit { width: 140px; }
+.dsh-shop-table .dsh-th-stage { width: 208px; }
+.dsh-shop-table .dsh-th-mech { width: 152px; }
+.dsh-shop-table .dsh-th-age { width: 80px; }
+.dsh-shop-table .dsh-th-prio { width: 112px; }
+.dsh-wo-btn { font-family: var(--font-mono); font-size: var(--t-14); font-weight: 600; white-space: nowrap; }
+.dsh-shop-sub { display: none; font-size: var(--t-14); font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+.dsh-unit { font-weight: 600; white-space: nowrap; }
+.dsh-work-title { display: block; font-weight: 500; line-height: 1.3; }
+.dsh-work-meta { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-1) var(--s-2); margin-top: var(--s-1); }
+.dsh-work-meta .ck-src { white-space: nowrap; }
+.dsh-pm-chip {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 6px;
+  border-radius: var(--r-chip); box-shadow: inset 0 0 0 1.5px var(--line-ctl);
+  font: 600 var(--t-12)/1 var(--font-mono); letter-spacing: 0.08em; color: var(--ink-2);
+}
+.dsh-td-stage, .dsh-td-mech, .dsh-td-prio { white-space: nowrap; }
+.dsh-shop-table td.dsh-td-age {
+  font-family: var(--font-mono); font-size: var(--t-14); white-space: nowrap;
+  text-align: right; font-variant-numeric: tabular-nums;
+}
+.dsh-empty-row td { padding: var(--s-6) var(--s-4); text-align: center; color: var(--ink-2); }
+.dsh-shop-table tbody tr.dsh-empty-row:hover { background: transparent; }
+.dsh-shop-foot-text { min-width: 0; }
+
+/* ---- Alerts (§4.8) ------------------------------------------------------------------------- */
+/* Subgrid: la hora y las acciones quedan en columna en todas las filas. Las
+   pistas de los bordes son auto: el padding de cada fila se suma a ellas. */
+.dsh-al-list {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
+  column-gap: var(--s-3);
+  margin: 0; padding: 0; list-style: none;
+}
+.dsh-al {
+  grid-column: 1 / -1;
+  display: grid; grid-template-columns: subgrid;
+  grid-template-areas: "led msg time actions";
+  align-items: center;
+  min-height: 52px; padding: var(--s-2) var(--s-4);
+  border-bottom: 1px solid var(--line);
+}
+.dsh-al:last-child { border-bottom: 0; }
+.dsh-al > .ck-led { grid-area: led; }
+.dsh-al-msg {
+  grid-area: msg; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-2);
+  min-width: 0; font-size: var(--t-14); line-height: 1.4; color: var(--ink);
+}
+.dsh-al-unit { font-weight: 600; }
+.dsh-al.is-acked .dsh-al-msg { color: var(--ink-2); }
+.dsh-al-time {
+  grid-area: time;
+  font-family: var(--font-mono); font-size: var(--t-12); color: var(--ink-3);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.dsh-al-actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: var(--s-2); }
+.dsh-al-empty { margin: 0; padding: var(--s-5) var(--pad); font-size: var(--t-14); color: var(--ink-2); }
+
+/* ---- Container queries sobre el ancho real del contenido (.fx-page = wrap) ------------------ */
+@container wrap (max-width: 1040px) {
+  .dsh-band-stats { column-gap: var(--s-5); }
+  .dsh-shop-table .dsh-th-unit { width: 124px; }
+  .dsh-shop-table .dsh-th-stage { width: 192px; }
+  .dsh-shop-table .dsh-th-mech { width: 132px; }
+  .dsh-shop-table .dsh-th-prio { width: 100px; }
+  .dsh-shop-table td,
+  .dsh-shop-table th { padding-left: var(--s-3); padding-right: var(--s-3); }
+}
+/* Fila 2 en tercios iguales. */
+@container wrap (max-width: 960px) {
+  .dsh-bento {
+    grid-template-areas:
+      "hero hero hero hero hero slot slot slot slot slot slot slot"
+      "pm   pm   pm   pm   wait wait wait wait reord reord reord reord";
+  }
+}
+@container wrap (max-width: 940px) {
+  .dsh-band-stats dd { font-size: var(--t-24); }
+  .dsh-band-mark { width: 200px; height: 200px; right: -64px; top: -88px; }
+}
+/* Tabla angosta: la unidad sube a la celda de la OT y se quitan los avatares. */
+@container wrap (max-width: 860px) {
+  .dsh-shop-table .dsh-th-unit,
+  .dsh-shop-table .dsh-td-unit { display: none; }
+  .dsh-shop-sub { display: block; }
+  .dsh-shop-table .fx-mech-av { display: none; }
+  .dsh-shop-table .dsh-th-wo { width: 120px; }
+  .dsh-shop-table .dsh-th-stage { width: 152px; }
+  .dsh-shop-table .dsh-th-mech { width: 116px; }
+  .dsh-shop-table .dsh-th-age { width: 64px; }
+  .dsh-shop-table .dsh-th-prio { width: 88px; }
+  .dsh-shop-table .dsh-th-work { width: 240px; }
+}
+/* 1024 con el sidebar abierto: dos columnas arriba y las tres tarjetas en una fila. */
+@container wrap (max-width: 760px) {
+  .dsh-bento {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-areas:
+      "hero hero hero slot slot slot"
+      "pm   pm   wait wait reord reord";
+  }
+  .dsh-shop-head { flex-direction: column; align-items: flex-start; }
+}
+/* Sin maqueta por debajo de 760: primero se va el mecánico, después la prioridad. */
+@container wrap (max-width: 640px) {
+  .dsh-shop-table .dsh-th-mech,
+  .dsh-shop-table .dsh-td-mech { display: none; }
+  .dsh-al-list { display: block; }
+  .dsh-al {
+    grid-template-columns: 8px minmax(0, 1fr) auto;
+    grid-template-areas: "led msg actions" ". time actions";
+    column-gap: var(--s-3); row-gap: 2px;
+  }
+}
+@container wrap (max-width: 560px) {
+  .dsh-bento { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "slot" "pm" "wait" "reord"; }
+  .dsh-slot { min-height: 240px; }
+  .dsh-hero { min-height: 320px; }
+  .dsh-shop-table .dsh-th-prio,
+  .dsh-shop-table .dsh-td-prio { display: none; }
+  .dsh-shop-table .dsh-th-wo { width: 96px; }
+  .dsh-shop-table .dsh-th-work { width: auto; }
+  .dsh-shop-table .dsh-th-stage { width: 48px; }   /* la etapa va solo con ícono (ShopFloor) */
+  .dsh-shop-table td,
+  .dsh-shop-table th { padding-left: var(--s-2); padding-right: var(--s-2); }
+  .dsh-band { padding: var(--s-6) var(--s-4) var(--s-4); }
+}
+
+/* ---- Puntero grueso y colores forzados ---------------------------------------------------- */
+@media (pointer: coarse) {
+  .dsh-hz-stub, .dsh-hz-more, .dsh-split-btn { min-height: 44px; }
+  .dsh-hz-stub { min-width: 44px; }
+  .dsh-hz-all { margin-block: -12px; }
+}
+@media (forced-colors: active) {
+  .dsh-band, .dsh-strip, .dsh-hz-tk { border: 1px solid CanvasText; }
+  .dsh-hz-stub { border: 1px dashed CanvasText; }
+  .dsh-mk { forced-color-adjust: none; }
+}

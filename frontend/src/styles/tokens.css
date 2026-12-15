@@ -1,0 +1,293 @@
+/* ==========================================================================
+   Rigsmith web · Rediseño "fusión" (maximalismo + bento) — tokens
+   --------------------------------------------------------------------------
+   Spec §1.2-1.4. Los colores salen tal cual de la maqueta aprobada
+   (propuestas/fusion/styles.css, líneas 63-216). Claro en :root y
+   :root[data-theme="light"]; oscuro en :root[data-theme="dark"], diseñado
+   aparte (no es el claro invertido).
+   Va después de index.css: lo pisa por cascada sin editarlo.
+   ========================================================================== */
+
+/* ---- Tokens comunes (§1.2) ------------------------------------------------ */
+:root {
+  --font-ui: var(--font);          /* Geist Variable (fontsource) */
+
+  /* Escala única de tipo: nada por debajo de 12 px. */
+  --t-12: 12px; --t-14: 14px; --t-16: 16px; --t-20: 20px; --t-24: 24px;
+  --t-32: 32px; --t-48: 48px; --t-56: 56px; --t-112: 112px;
+
+  /* Espaciado: 4 · 8 · 12 · 16 · 24 · 32 · 48 (+64 al pie de la página). */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px;
+
+  /* Radios: chip · control · pozo/ticket/flotante · celda · píldora. */
+  --r-chip: 6px; --r-ctl: 8px; --r-well: 12px; --r-cell: 20px; --r-pill: 999px;
+
+  --gap: 16px;                     /* hueco de la grilla bento */
+  --pad: 24px;                     /* relleno de celda */
+  --sb-w: 256px;                   /* sidebar abierto */
+  --sb-w-c: 80px;                  /* riel */
+  --gutter: 32px;                  /* margen lateral del contenido */
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);   /* ease-out único, sin rebote */
+  --d-1: 160ms;                    /* hover, color, panel del riel */
+  --d-2: 200ms;                    /* ancho del sidebar, paleta, media vuelta */
+
+  /* Escala de la app: sticky 50, dropdown 100, drawer 200, modal 300, toast 400. */
+  --z-sb: 20;
+  --z-pal: 250;                    /* sobre el drawer móvil, bajo las modales */
+  --z-tip: 450;                    /* el tooltip, sobre todo */
+
+  /* Donde se pegan las barras sticky: debajo de la topbar móvil (shell.css). */
+  --sticky-top: 0px;
+}
+@media (max-width: 1180px) {
+  :root { --gutter: 24px; }
+}
+@media (max-width: 760px) {
+  :root { --gutter: 16px; --sticky-top: 60px; }
+}
+
+/* ---- Claro (§1.3) ---------------------------------------------------------- */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f5f5f6;
+  --grid: rgba(24, 24, 27, 0.055);
+  --grid-major: rgba(24, 24, 27, 0.085);
+  --sb-bg: #ffffff;
+  --foot-bg: var(--sb-bg);
+  --surface: #ffffff;
+  --surface-2: #f1f1f3;
+  --surface-3: #e8e8eb;
+  --hover: #f1f1f3;
+  --ink: #18181b;
+  --ink-2: #484852;
+  --ink-3: #6b6b76;
+  --line: #ececef;
+  --line-2: #dcdce0;
+  --cell-border: #e2e2e6;
+  --line-ctl: #767680;
+  --seam: #767680;
+  --shadow-cell: 0 1px 2px rgba(24, 24, 27, 0.04);
+
+  --red: #e11900;
+  --red-ink: #c01500;
+  --on-red: #ffffff;
+  --band-bg: #e11900;
+  --band-dot: rgba(96, 8, 0, 0.30);
+  --band-tape: rgba(255, 255, 255, 0.94);
+  --band-ink: #ffffff;
+  --band-ink-2: #ffffff;
+  --band-mark: rgba(255, 255, 255, 0.11);
+  --band-focus: #ffffff;
+  --ticket-bg: #ffffff;
+  --ticket-shadow: #7a0e00;
+  --stub-bg: #ffffff;
+  --stub-hover: #f5f5f6;
+  --stub-ink-3: var(--ink-3);
+  --perf: #85858f;
+
+  --warn: #b45309;
+  --warn-bg: #fef3c7;
+  --warn-ink: #8a3c0b;
+  --warn-line: #d97706;
+  --sev2-bg: #b45309;
+  --sev2-ink: #ffffff;
+  --sev3-bg: #e11900;
+  --sev3-ink: #ffffff;
+  --ok: #047857;
+  --ok-bg: #dcfce7;
+  --ok-ink: #065f46;
+
+  --active-bg: #18181b;
+  --active-ink: #ffffff;
+  --progress-bg: #18181b;
+  --progress-ink: #ffffff;
+
+  --chart-line: #6b6b76;
+  --chart-area: rgba(107, 107, 118, 0.10);
+  --chart-grid: #ececef;
+  --chart-axis: #dcdce0;
+  --mark-1: #4a4a53;
+  --mark-2: #86868e;
+  --inverse: #18181b;
+  --on-inverse: #ffffff;
+
+  --tip-bg: #18181b;
+  --tip-ink: #ffffff;
+  --tip-line: transparent;
+  --focus: #18181b;
+  --scrim: rgba(24, 24, 27, 0.40);
+  --pop-bg: #ffffff;
+  --pop-line: #dcdce0;
+  --pop-shadow: 0 24px 60px -16px rgba(24, 24, 27, 0.32), 0 2px 8px rgba(24, 24, 27, 0.08);
+  --pal-foot: var(--surface-2);
+  --avatar-bg: var(--ink);
+  --avatar-ink: var(--surface);
+  --slot-line: #c9c9cf;
+}
+
+/* ---- Oscuro (§1.3): un escalón de luz por nivel, sin bordes de celda ------- */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #121316;
+  --grid: rgba(255, 255, 255, 0.016);
+  --grid-major: rgba(255, 255, 255, 0.032);
+  --sb-bg: #17181c;
+  --foot-bg: #1c1d21;
+  --surface: #1b1c20;
+  /* --surface-2 y --surface-3 de fusión (#24262b / #33353c) viven en el bloque
+     "Alcance fusión" de más abajo. En la raíz quedan los valores viejos: las
+     pantallas sin migrar los usan de pozo y de hover con --text-muted encima. */
+  --surface-2: #100f11;
+  --surface-3: #1e1e21;
+  --hover: #2c2e34;
+  --ink: #f4f4f5;
+  --ink-2: #b4b4bc;
+  --ink-3: #8f8f98;
+  --line: #26282d;
+  --line-2: #34363c;
+  --cell-border: transparent;
+  --line-ctl: #74757e;
+  --seam: #3a3c43;
+  --shadow-cell: none;
+
+  --red: #ff4438;
+  --red-ink: #ff6a52;
+  --on-red: #1a0806;
+  --band-bg: #581510;
+  --band-dot: rgba(255, 88, 70, 0.16);
+  --band-tape: rgba(255, 68, 56, 0.85);
+  --band-ink: #ffffff;
+  --band-ink-2: #f1d3cf;
+  --band-mark: rgba(255, 106, 82, 0.10);
+  --band-focus: #f4f4f5;
+  --ticket-bg: #24262b;
+  --ticket-shadow: #2a0b07;
+  --stub-bg: #292b31;
+  --stub-hover: #31333a;
+  --stub-ink-3: #a3a3ac;          /* el talón es elevado: su terciario sube un paso (≥ 4,5:1) */
+  --perf: #74757e;
+
+  --warn: #fbbf24;
+  --warn-bg: rgba(251, 191, 36, 0.13);
+  --warn-ink: #fcd34d;
+  --warn-line: rgba(251, 191, 36, 0.55);
+  --sev2-bg: #b45309;
+  --sev2-ink: #ffffff;
+  --sev3-bg: #ff4438;
+  --sev3-ink: #1a0806;
+  --ok: #34d399;
+  --ok-bg: rgba(52, 211, 153, 0.13);
+  --ok-ink: #6ee7b7;
+
+  --active-bg: #2c2e34;
+  --active-ink: #f4f4f5;
+  --progress-bg: #3a3c44;
+  --progress-ink: #ffffff;
+
+  --chart-line: #8f8f98;
+  --chart-area: rgba(143, 143, 152, 0.12);
+  --chart-grid: #26282d;
+  --chart-axis: #3a3c43;
+  --mark-1: #b4b4bc;
+  --mark-2: #6e6f78;
+  --inverse: #f4f4f5;
+  --on-inverse: #121316;
+
+  --tip-bg: #2c2e34;
+  --tip-ink: #f4f4f5;
+  --tip-line: #44464e;
+  --focus: #f4f4f5;
+  --scrim: rgba(6, 6, 8, 0.62);
+  --pop-bg: #24262b;
+  --pop-line: #34363c;
+  --pop-shadow: 0 28px 70px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --pal-foot: #1f2025;
+  --avatar-bg: #3a3c44;
+  --avatar-ink: #ffffff;
+  --slot-line: #3a3c43;
+}
+
+/* ---- Alias de las variables viejas (§1.4) ----------------------------------
+   :root[data-theme] (0,2,0), al final: gana en los dos temas sobre index.css. */
+
+/* Permanentes. */
+:root,
+:root[data-theme] {
+  --text: var(--ink);
+  --text-muted: var(--ink-3);
+  --border: var(--line);
+  --border-strong: var(--line-2);
+  --grain: 0;                      /* se va el ruido de body::after, en los dos temas */
+  --danger-ink: var(--red-ink);    /* ds/Button danger */
+  --gauge-danger: var(--red);      /* borde de ds/Button danger */
+}
+/* Oscuro: las pantallas sin migrar conservan su texto apagado (#a1a1aa da
+   ≥ 4,5:1 sobre sus pozos y hovers; --ink-3 no llega sobre #33353c). */
+:root[data-theme="dark"] {
+  --text-muted: #a1a1aa;
+}
+
+/* ---- Alcance fusión (oscuro) -----------------------------------------------
+   Las piezas fusionadas (página, sidebar, barra móvil, buscador, modales y
+   drawer de OT, que van en portal) usan los escalones de §1.3: pozo elevado
+   y chip un paso más claro. Fuera de este alcance rigen los valores viejos. */
+:root[data-theme="dark"] :is(.fx-page, .fx-sb, .fx-topbar, .fx-pal, .fx-modal, .wov-drawer) {
+  --surface-2: #24262b;
+  --surface-3: #33353c;
+  --text-muted: var(--ink-3);
+}
+
+/* ---- Puente de las pantallas sin migrar (§0.3) -------------------------------
+   Las filas de KPI (StatCluster y StatCard del DS) eran una placa siempre
+   oscura, también en claro. Ahora siguen el tema con los tokens de celda:
+   placa clara en claro, la escalera de superficies en oscuro y LED sin brillo.
+   El riel de marcas se oculta en fusion.css. Se va al migrar esas pantallas. */
+:root,
+:root[data-theme] {
+  --ck-plate-bg: var(--surface);
+  --ck-plate-gap: var(--line);
+  --ck-plate-edge: var(--cell-border);
+  --ck-plate-value: var(--ink);
+  --ck-plate-value-weight: 700;
+  --ck-plate-label: var(--ink-2);
+  --ck-plate-sub: var(--ink-2);
+  --ck-plate-tick-off: var(--line);
+  --ck-led-glow: none;
+  --ck-tone-neutral-led: var(--ink-3);
+  --ck-tone-danger: var(--red);
+  --ck-tone-accent: var(--red);
+  --ck-tone-ok: var(--ok);
+  --ck-tone-warn: var(--warn);
+  --ck-tone-info: var(--ink-2);
+}
+:root[data-theme="dark"] {
+  --ck-plate-value-weight: 600;
+}
+/* Primarios del Button del DS: tinta, no rojo (§1.14). Solo con el shell
+   montado (:has(.app)): Login y Onboarding quedan como están. En oscuro, placa
+   con borde de tinta, como .fx-btn--ink (sin bloque blanco). */
+:root:has(.app) {
+  --ck-btn-primary-bg: var(--ink);
+  --ck-btn-primary-fg: var(--surface);
+  --ck-btn-primary-shadow: none;
+}
+:root[data-theme="dark"]:has(.app) {
+  --ck-btn-primary-bg: var(--active-bg);
+  --ck-btn-primary-fg: var(--ink);
+  --ck-btn-primary-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+/* Transitorios: solo los usaba la cabina. Se borran en la fase C. */
+:root,
+:root[data-theme] {
+  --ink-muted: var(--ink-2);
+  --ink-faint: var(--ink-3);
+  --line-strong: var(--line-2);
+  --control: var(--line-ctl);
+  --panel: var(--surface);
+  --panel-hover: var(--hover);
+}

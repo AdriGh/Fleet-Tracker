@@ -1,576 +1,479 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+// Cold Chain (§5.3 del rediseño fusión): lecturas de reefers, la sección
+// "Faults → work orders" con tickets, la tabla con su detalle y la grilla de
+// 24 h. El color aparece solo cuando una lectura sale de su banda; rojo solo
+// para lo urgente.
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import '../styles/coldchain.css'
+import type { ReeferUnit } from '../api'
 import {
-  getReefer, getReeferHistory, reeferCommand, setReeferSetpoint,
-  type ReeferPoint, type ReeferUnit,
-} from '../api'
+  Btn, FaultTickets, FilterTile, FreshText, Icon, Led, PageHead, PanelState, Pill, RefreshButton,
+  RuleChip, SearchField, Segmented, type IconName,
+} from '../components/cockpit'
+import { fmtAgo, fmtInt } from '../cockpit/format'
+import { useNow } from '../cockpit/hooks'
+import { useNav, type NavIntent } from '../cockpit/nav'
+import { sourceLabel } from '../cockpit/reefer'
+import { useBridge } from '../cockpit/useBridge'
 import { usePerms } from '../perms'
-import { notifyErr, notifyOk } from '../toast'
-import { Button } from '../components/ds'
-import Skeleton from '../components/Skeleton'
-import StatCard from '../components/StatCard'
-import { StatCluster } from '../components/ds'
+import { WoDrawer } from './WorkOrdersPage'
+import { exportColdChainCsv } from './coldchain/exportCsv'
+import {
+  SORT_FIRST_DIR, TABLE_ID, ccStats, faultsByUnit, matchesFilter, matchesSearch, rowBtnId,
+  sortUnits, type CcFilter, type CcSort, type CcSortKey,
+} from './coldchain/model'
+import { ReeferTable } from './coldchain/ReeferTable'
+import { SparkGrid } from './coldchain/SparkGrid'
 
-const STROKE = {
-  fill: 'none' as const,
-  stroke: 'currentColor',
-  strokeWidth: 1.8,
-  strokeLinecap: 'round' as const,
-  strokeLinejoin: 'round' as const,
-}
-
-// Desviación return vs setpoint -> tono del valor.
-function devTone(u: ReeferUnit): string {
-  if (u.setpoint_f == null || u.return_f == null) return ''
-  const d = Math.abs(u.return_f - u.setpoint_f)
-  if (d <= 2) return 'ok'
-  if (d <= 5) return 'warn'
-  return 'danger'
-}
-
-// Fuel: alto = verde (ok), bajo = ámbar/rojo.
-function fuelTone(v: number | null): string {
-  if (v == null) return ''
-  if (v < 15) return 'danger'
-  if (v < 25) return 'warn'
-  return 'ok'
-}
-
-function fmtT(v: number | null): string {
-  return v == null ? '—' : `${v.toFixed(1)}°F`
-}
-
-function agoOf(iso: string): string {
-  if (!iso) return ''
-  const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000))
-  if (s < 60) return `${s}s ago`
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`
-  return `${Math.floor(s / 3600)}h ago`
-}
-
-function exportCsv(units: ReeferUnit[]) {
-  const header = ['Unit', 'Company', 'Setpoint F', 'Return F', 'Supply F',
-    'Ambient F', 'Run mode', 'State', 'Fuel %', 'Door', 'Alarms', 'Updated']
-  const rows = units.map((u) => [
-    u.unit, u.company, u.setpoint_f ?? '', u.return_f ?? '',
-    u.supply_f ?? '', u.ambient_f ?? '', u.run_mode, u.state,
-    u.fuel_pct ?? '', u.door,
-    u.alarms.map((a) => `${a.code} ${a.description}`).join(' | '),
-    u.updated,
-  ])
-  const csv = [header, ...rows]
-    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
-    .join('\n')
-  const url = URL.createObjectURL(
-    new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = 'cold-chain.csv'
-  a.click()
-  URL.revokeObjectURL(url)
-}
-
-// ----- Chart SVG 24 h (setpoint, return, supply) -------------------------
-function ReeferChart({ points }: { points: ReeferPoint[] }) {
-  const W = 660
-  const H = 170
-  const ML = 38
-  const MB = 22
-  const MT = 12
-
-  const vals = points.flatMap((p) =>
-    [p.setpoint_f, p.return_f, p.supply_f].filter(
-      (v): v is number => v != null))
-  if (!vals.length) {
-    return <p className="ud-muted">No temperature data in this window.</p>
-  }
-  const min = Math.floor(Math.min(...vals) - 2)
-  const max = Math.ceil(Math.max(...vals) + 2)
-  const x = (i: number) =>
-    ML + (i / Math.max(1, points.length - 1)) * (W - ML - 8)
-  const y = (v: number) =>
-    MT + (1 - (v - min) / Math.max(1, max - min)) * (H - MT - MB)
-  const line = (key: 'setpoint_f' | 'return_f' | 'supply_f') =>
-    points
-      .map((p, i) => (p[key] == null ? null : `${x(i)},${y(p[key]!)}`))
-      .filter(Boolean)
-      .join(' ')
-  const first = points[0]?.time
-  const last = points[points.length - 1]?.time
-  const hhmm = (iso?: string) =>
-    iso ? new Date(iso).toLocaleTimeString('en-US',
-      { hour: 'numeric', minute: '2-digit' }) : ''
-
-  return (
-    <div className="reefer-chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img"
-        aria-label="Reefer temperature, last 24 hours">
-        {[min, (min + max) / 2, max].map((v) => (
-          <g key={v}>
-            <line x1={ML} x2={W - 8} y1={y(v)} y2={y(v)}
-              className="rc-grid" />
-            <text x={ML - 6} y={y(v) + 3} className="rc-axis">
-              {Math.round(v)}°
-            </text>
-          </g>
-        ))}
-        <polyline points={line('setpoint_f')} className="rc-set" />
-        <polyline points={line('supply_f')} className="rc-supply" />
-        <polyline points={line('return_f')} className="rc-return" />
-        <text x={ML} y={H - 6} className="rc-axis">{hhmm(first)}</text>
-        <text x={W - 8} y={H - 6} className="rc-axis" textAnchor="end">
-          {hhmm(last)}
-        </text>
-      </svg>
-      <div className="rc-legend">
-        <span><i className="rc-dot rc-d-return" /> Return air</span>
-        <span><i className="rc-dot rc-d-supply" /> Supply air</span>
-        <span><i className="rc-dot rc-d-set" /> Setpoint</span>
-      </div>
-    </div>
-  )
-}
-
-function HistoryRow({ unitId }: { unitId: string }) {
-  const q = useQuery({
-    queryKey: ['reefer-history', unitId],
-    queryFn: () => getReeferHistory(unitId, 24),
-  })
-  if (q.isPending) return <Skeleton h={150} />
-  if (q.error || !q.data) {
-    return <p className="ud-muted">Could not load history.</p>
-  }
-  return <ReeferChart points={q.data.points} />
-}
-
-// ----- Sparkline 24 h por unidad (return air vs setpoint) ----------------
-// Usa el MISMO endpoint y la MISMA clave de caché que el chart de fila
-// (getReeferHistory / ['reefer-history', id]); no es una fuente nueva ni
-// inventada. Pinta la última ventana de 24 h de return air y la línea de
-// setpoint; el tono ahora/now sale de la desviación real del último punto.
-function Sparkline({ unit }: { unit: ReeferUnit }) {
-  const q = useQuery({
-    queryKey: ['reefer-history', unit.id],
-    queryFn: () => getReeferHistory(unit.id, 24),
-    staleTime: 60_000,
-  })
-  const W = 150
-  const H = 42
-
-  const pts = q.data?.points ?? []
-  const returns = pts
-    .map((p) => p.return_f)
-    .filter((v): v is number => v != null)
-  const setpoints = pts
-    .map((p) => p.setpoint_f)
-    .filter((v): v is number => v != null)
-  const lastReturn = returns.length ? returns[returns.length - 1] : unit.return_f
-  const setNow = setpoints.length
-    ? setpoints[setpoints.length - 1] : unit.setpoint_f
-
-  // Tono del valor actual = misma lógica de desviación que la tabla.
-  const tone = devTone(unit) || 'ok'
-  const alarmed = unit.alarms.some((a) => a.severity >= 3) || unit.door === 'Open'
-
-  let body: ReactNode
-  if (q.isPending) {
-    body = <Skeleton h={H} />
-  } else if (returns.length < 2) {
-    body = <div className="spark-na">No 24h history</div>
-  } else {
-    const all = [...returns, ...setpoints]
-    const min = Math.min(...all)
-    const max = Math.max(...all)
-    const span = Math.max(1, max - min)
-    const x = (i: number, n: number) => (i / Math.max(1, n - 1)) * W
-    const y = (v: number) => H - 3 - ((v - min) / span) * (H - 6)
-    const retLine = pts
-      .map((p, i) => (p.return_f == null
-        ? null : `${x(i, pts.length)},${y(p.return_f)}`))
-      .filter(Boolean)
-      .join(' ')
-    const setY = setNow != null ? y(setNow) : null
-    body = (
-      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none"
-        className="spark-svg" aria-hidden="true">
-        {setY != null && (
-          <line x1={0} x2={W} y1={setY} y2={setY} className="spk-set" />
-        )}
-        <polyline points={retLine}
-          className={`spk-line ${tone === 'ok' ? 'ok' : tone === 'warn' ? 'warn' : 'danger'}`} />
-      </svg>
-    )
-  }
-
-  return (
-    <div className={`spark${alarmed ? ' is-alarm' : ''}`}>
-      <div className="spark-top">
-        <div className="spark-id">
-          <strong>{unit.unit}</strong>
-          <small>{(unit.run_mode || unit.state || '—')}</small>
-        </div>
-        <span className={`spark-state st-${unit.state.toLowerCase() || 'na'}${alarmed ? ' alarm' : ''}`} />
-      </div>
-      {body}
-      <div className="spark-foot">
-        <span className={`now rt-${tone}`}>{fmtT(lastReturn)}</span>
-        <span className="set">set {fmtT(setNow)}</span>
-      </div>
-    </div>
-  )
-}
-
-// ----- Control remoto OEM (Carrier Lynx, two-way) ------------------------
-// Solo se renderiza para unidades 'lynx-' con tier >= Monitor and Control
-// (u.can_control) y rol con scope fleet.edit. El backend re-gatea ambos.
-function ReeferControl({ unit }: { unit: ReeferUnit }) {
-  const qc = useQueryClient()
-  const [sp, setSp] = useState(
-    unit.setpoint_f != null ? String(unit.setpoint_f) : '')
-  const refresh = () => qc.invalidateQueries({ queryKey: ['reefer'] })
-
-  const setpointM = useMutation({
-    mutationFn: () => setReeferSetpoint(unit.id, Number(sp)),
-    onSuccess: (r) => { notifyOk('Setpoint sent', r.detail); refresh() },
-    onError: (e) => notifyErr('Could not set setpoint', e),
-  })
-  const cmdM = useMutation({
-    mutationFn: (b: Parameters<typeof reeferCommand>[1]) =>
-      reeferCommand(unit.id, b),
-    onSuccess: (r) => { notifyOk('Command sent', r.detail); refresh() },
-    onError: (e) => notifyErr('Command failed', e),
-  })
-
-  const busy = setpointM.isPending || cmdM.isPending
-  const spNum = Number(sp)
-  const spInvalid = sp === '' || Number.isNaN(spNum)
-    || spNum < -30 || spNum > 90
-  const oem = unit.source === 'thermoking' ? 'THERMO KING' : 'LYNX'
-
-  return (
-    <div className="reefer-control" onClick={(e) => e.stopPropagation()}>
-      <div className="rctl-head">
-        <span className="rctl-badge">REMOTE CONTROL · {oem}</span>
-        <span className="rctl-sub">
-          Two-way OEM commands change the real reefer, not just an alert.
-        </span>
-      </div>
-      <div className="rctl-row">
-        <label className="rctl-field">
-          <span>Setpoint °F</span>
-          <input type="number" step={1} value={sp} disabled={busy}
-            onChange={(e) => setSp(e.target.value)} />
-        </label>
-        <button className="btn btn-primary rctl-btn"
-          disabled={busy || spInvalid} onClick={() => setpointM.mutate()}>
-          {setpointM.isPending ? 'Sending…' : 'Set setpoint'}
-        </button>
-        <span className="rctl-spacer" />
-        <button className="btn btn-ghost rctl-btn" disabled={busy}
-          onClick={() => cmdM.mutate({ command: 'mode', mode: 'Continuous' })}>
-          Continuous
-        </button>
-        <button className="btn btn-ghost rctl-btn" disabled={busy}
-          onClick={() => cmdM.mutate({ command: 'mode', mode: 'Start-Stop' })}>
-          Start-Stop
-        </button>
-        <button className="btn btn-ghost rctl-btn" disabled={busy}
-          onClick={() => cmdM.mutate({ command: 'defrost' })}>
-          Defrost
-        </button>
-      </div>
-    </div>
-  )
-}
+const FEED_TITLE = 'Reefer readings from your connected feed'
+const SEVERITY_ORDER: CcSort = { key: 'severity', dir: 'asc' }
+const NO_FAULTS: never[] = []
 
 export default function ReeferPage() {
+  const qc = useQueryClient()
+  const nav = useNav()
   const { can } = usePerms()
-  const q = useQuery({
-    queryKey: ['reefer'],
-    queryFn: getReefer,
-    refetchInterval: 60_000,
-  })
-  const [expanded, setExpanded] = useState<string | null>(null)
-  const data = q.data
+  const laneHeadId = useId()
+  const [openWo, setOpenWo] = useState<number | null>(null)
+  const bridge = useBridge({ paused: openWo != null })
+  const now = useNow(10_000)
+
+  const data = bridge.reefer.data
   const units = useMemo(() => data?.units ?? [], [data])
+  const source = bridge.source
 
-  const kpis = useMemo(() => {
-    const alarms = units.reduce((n, u) => n + u.alarms.length, 0)
-    const cooling = units.filter((u) => u.state === 'On').length
-    const fuels = units.map((u) => u.fuel_pct)
-      .filter((v): v is number => v != null)
-    const avgFuel = fuels.length
-      ? Math.round(fuels.reduce((a, b) => a + b, 0) / fuels.length) : null
-    // Desglose de alarmas activas a partir de datos reales (alarms[] + door):
-    // unidades con puerta abierta, con cualquier alarma severa (sev 3) y con
-    // combustible bajo (<15%). Alimenta el subtítulo del KPI "Active alarms".
-    const doorsOpen = units.filter((u) => u.door === 'Open').length
-    const critical = units.filter(
-      (u) => u.alarms.some((a) => a.severity >= 3)).length
-    const lowFuel = units.filter(
-      (u) => u.fuel_pct != null && u.fuel_pct < 15).length
-    return {
-      reporting: units.length, alarms, cooling, avgFuel,
-      doorsOpen, critical, lowFuel,
+  const [filter, setFilter] = useState<CcFilter>('all')
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<CcSort>(SEVERITY_ORDER)
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [allFaults, setAllFaults] = useState(false)
+  const [missing, setMissing] = useState<string | null>(null)
+  const [focusReq, setFocusReq] = useState<{ id: string; n: number } | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
+
+  const byUnit = faultsByUnit(bridge.faults)
+  const faultsOf = (unit: string) => byUnit.get(unit) ?? NO_FAULTS
+  const stats = ccStats(units, bridge.faults, now)
+  const shown = sortUnits(
+    units.filter((u) => matchesFilter(u, filter, faultsOf(u.unit), now) && matchesSearch(u, query)),
+    sort, now)
+
+  const focusUnit = (u: ReeferUnit) => {
+    if (!shown.some((x) => x.id === u.id)) {
+      setFilter('all')
+      setQuery('')
     }
-  }, [units])
+    setExpanded(u.id)
+    setFocusReq((r) => ({ id: u.id, n: (r?.n ?? 0) + 1 }))
+  }
 
-  // Subtítulo del KPI de alarmas: solo partes con conteo real (>0).
-  const alarmBreakdown = useMemo(() => {
-    const parts: string[] = []
-    if (kpis.critical) parts.push(`${kpis.critical} critical`)
-    if (kpis.doorsOpen) parts.push(`${kpis.doorsOpen} door-open`)
-    if (kpis.lowFuel) parts.push(`${kpis.lowFuel} low-fuel`)
-    return parts.length ? parts.join(' · ') : 'all in range'
-  }, [kpis])
+  // Intent {kind:'reefer-unit'}: al montar o mientras la pantalla ya está
+  // abierta (p. ej. desde el drawer), en cuanto hay datos.
+  const intent = nav.intent?.kind === 'reefer-unit' ? nav.intent : null
+  const [handled, setHandled] = useState<NavIntent | null>(null)
+  if (intent && intent !== handled && data) {
+    setHandled(intent)
+    setOpenWo(null)
+    const u = units.find((x) => x.unit === intent.unit)
+    if (u) {
+      setMissing(null)
+      setFilter('all')
+      setQuery('')
+      setExpanded(u.id)
+      setFocusReq((r) => ({ id: u.id, n: (r?.n ?? 0) + 1 }))
+    } else {
+      setMissing(intent.unit)
+    }
+  }
+  useEffect(() => {
+    if (handled && nav.intent === handled) nav.consumeIntent()
+  }, [handled, nav])
 
-  // ----- Empty state: falta el scope -----
+  // Expandir desde la grilla, el carril o un intent: scroll y foco en la fila.
+  // Si el intent llegó desde el drawer, se espera a que termine de cerrarse:
+  // al desmontarse, el drawer devuelve el foco a quien lo abrió.
+  useEffect(() => {
+    if (!focusReq) return
+    let raf = 0
+    let timer = 0
+    let waited = false
+    const start = performance.now()
+    const focusRow = () => {
+      const btn = document.getElementById(rowBtnId(focusReq.id))
+      if (!btn) return
+      btn.focus({ preventScroll: true })
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      btn.closest('tr')?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' })
+    }
+    const waitDrawer = () => {
+      if (document.querySelector('[role="dialog"]') && performance.now() - start < 2000) {
+        waited = true
+        raf = window.requestAnimationFrame(waitDrawer)
+      } else if (waited) {
+        timer = window.setTimeout(focusRow, 50)
+      } else {
+        focusRow()
+      }
+    }
+    waitDrawer()
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.clearTimeout(timer)
+    }
+  }, [focusReq])
+
+  const openWoFrom = (woId: number) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setOpenWo(woId)
+  }
+  const closeWo = () => {
+    setOpenWo(null)
+    void qc.invalidateQueries({ queryKey: ['workorders'] })
+    const el = opener.current
+    opener.current = null
+    if (el) {
+      window.setTimeout(() => {
+        if (el.isConnected && document.activeElement !== el) el.focus({ preventScroll: true })
+      }, 0)
+    }
+  }
+
+  const onSort = (key: CcSortKey) => setSort((s) => {
+    if (s.key !== key) return { key, dir: SORT_FIRST_DIR[key] }
+    if (s.dir === SORT_FIRST_DIR[key]) return { key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+    return SEVERITY_ORDER
+  })
+  const toggle = (id: string) => setExpanded((cur) => (cur === id ? null : id))
+  const toggleFilter = (f: CcFilter) => setFilter((cur) => (cur === f ? 'all' : f))
+  const showAll = () => {
+    setFilter('all')
+    setQuery('')
+  }
+
+  // ---- Rama conservada: el feed no está disponible ----------------------------
   if (data && !data.available) {
     return (
-      <div className="page page-wide">
-        <div className="page-head">
-          <div>
-            <h1>Cold Chain</h1>
-            <p className="page-sub">Reefer temperatures, alarms and history.</p>
-          </div>
-        </div>
-        <div className="card">
-          <div className="card-body map-setup">
-            <span className="map-setup-ico">
-              <svg viewBox="0 0 24 24" {...STROKE}>
-                <path d="M12 3s6 6.3 6 11a6 6 0 0 1-12 0c0-4.7 6-11 6-11z" />
-              </svg>
-            </span>
-            <h2>Connect trailer telemetry</h2>
-            <p>
-              The ELD token needs the scope below to read reefer data.
-              Edit the API token in your ELD dashboard and enable:
-            </p>
-            <div className="map-setup-scopes">
-              {(data.missing_scopes.length
-                ? data.missing_scopes
-                : ['Read Trailer Statistics']).map((s) => (
-                <code key={s}>{s}</code>
-              ))}
+      <div className="page page-wide fx-page cc">
+        <PageHead title="Cold Chain" />
+        <section className="fx-empty cc-setup" aria-labelledby={laneHeadId}>
+          <span className="cc-setup-ico" aria-hidden="true">
+            {/* Gota: no está en el set de íconos compartido. */}
+            <svg className="fx-ico" viewBox="0 0 24 24" width="24" height="24" fill="none"
+              stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3s6 6.3 6 11a6 6 0 0 1-12 0c0-4.7 6-11 6-11z" />
+            </svg>
+          </span>
+          <h2 id={laneHeadId} className="fx-empty-title">No reefer feed connected.</h2>
+          <p className="fx-empty-body">
+            Connect a reefer telematics source in Settings to see setpoint, return air and alarms here.
+          </p>
+          {data.missing_scopes.length > 0 && (
+            <div className="cc-setup-scopes">
+              {data.missing_scopes.map((s) => <code key={s} className="ck-code">{s}</code>)}
             </div>
-            <Button variant="primary" onClick={() => q.refetch()}>
-              Check again
-            </Button>
-          </div>
-        </div>
+          )}
+          <Btn onClick={() => { void bridge.refetchAll() }}>Check again</Btn>
+        </section>
       </div>
     )
   }
 
+  // ---- PageHead -------------------------------------------------------------------
+  const chip = source === 'live' ? (
+    <Pill tone="outline" title={FEED_TITLE} className="cc-source">
+      <Led tone="ok" />LIVE · {sourceLabel(data?.source)}
+    </Pill>
+  ) : source === 'simulator' ? (
+    <Pill tone="outline" title={FEED_TITLE} className="cc-source">
+      <Led tone="info" />SIMULATOR
+    </Pill>
+  ) : source === 'simulated' ? (
+    <Pill tone="neutral" title={FEED_TITLE} className="cc-source">DEMO DATA</Pill>
+  ) : undefined
+
+  // Subtítulo: frescura · reportando · fuera de rango.
+  const majorityStale = units.length > 0 && stats.stale * 2 > units.length
+  const sub = (
+    <>
+      <FreshText
+        updatedAt={bridge.reefer.dataUpdatedAt}
+        isError={bridge.reefer.isError}
+        staleAfterMs={majorityStale ? 0 : 180_000}
+      />
+      {data && (
+        <>
+          <span className="fx-sep" aria-hidden="true" />
+          <span><strong>{fmtInt(stats.fresh)}</strong> reporting</span>
+          <span className="fx-sep" aria-hidden="true" />
+          <span><strong>{fmtInt(stats.out)}</strong> out of range</span>
+        </>
+      )}
+    </>
+  )
+
+  const actions = (
+    <>
+      <RefreshButton onRefresh={bridge.refetchAll} label={bridge.reefer.isError ? 'Try again' : 'Refresh'} />
+      <Btn disabled={units.length === 0} onClick={() => exportColdChainCsv(units)}>
+        Export CSV
+      </Btn>
+    </>
+  )
+
+  // ---- Avisos -------------------------------------------------------------------------
+  const notes: ReactNode[] = []
+  if (source === 'simulated') {
+    notes.push(
+      <div key="simulated" className="fx-note cc-note">
+        <p>Demo data — connect a reefer feed to see your units. Work orders and remote control are off in demo.</p>
+        {can('settings.manage') && (
+          <button type="button" className="fx-link" onClick={() => nav.navigate('settings')}>
+            Open Settings <Icon name="arrowRight" size={16} />
+          </button>
+        )}
+      </div>,
+    )
+  }
+  if (source === 'simulator') {
+    notes.push(
+      <div key="simulator" className="fx-note cc-note">
+        <p>Simulator on — these units are simulated. With the rule on, their faults open real work orders.</p>
+      </div>,
+    )
+  }
+  if (data && data.missing_scopes.length > 0) {
+    notes.push(
+      <div key="scopes" className="fx-note fx-note--warn cc-note">
+        <p>The feed is missing permissions: {data.missing_scopes.join(', ')}. Some readings may be empty.</p>
+      </div>,
+    )
+  }
+  if (data && bridge.reefer.isError) {
+    notes.push(
+      <div key="stale" className="fx-note fx-note--warn cc-note" role="status">
+        <p>
+          Showing the last good reading from {fmtAgo(Math.max(0, now - bridge.reefer.dataUpdatedAt))} — couldn’t refresh.
+        </p>
+      </div>,
+    )
+  }
+  if (missing) {
+    notes.push(
+      <div key="missing" className="fx-note fx-note--warn cc-note" role="status">
+        <p>{missing} isn’t reporting right now.</p>
+        <button type="button" className="ck-iconbtn" aria-label="Dismiss" onClick={() => setMissing(null)}>
+          <Icon name="x" size={18} />
+        </button>
+      </div>,
+    )
+  }
+
+  // ---- Placa ----------------------------------------------------------------------------
+  const plateState = data ? 'ready' : bridge.reefer.isError ? 'error' : 'loading'
+  const rule = bridge.rule
+  const ruleSub = (rule.status === 'on' ? `Auto WO on · severity ≥ ${rule.minSeverity}`
+    : rule.status === 'off' ? 'Auto WO off' : 'Rule status unavailable')
+    + (bridge.woList.truncated ? ' · latest 200' : '')
+  const minFuel = stats.minFuel
+  // Tono: 'warn' pinta el ícono en ámbar; nunca rojo (no son lecturas).
+  type Tone = 'warn' | 'neutral'
+  const gauges: {
+    f: Exclude<CcFilter, 'all'>; label: string; icon: IconName; value: string; sub: string; tone: Tone
+  }[] = [
+    {
+      f: 'stale',
+      label: 'Reporting',
+      icon: 'clock',
+      value: `${fmtInt(stats.fresh)}/${fmtInt(stats.total)}`,
+      sub: stats.stale > 0 ? `${fmtInt(stats.stale)} stale > 15 min` : 'All fresh',
+      tone: stats.stale > 0 ? 'warn' : 'neutral',
+    },
+    {
+      f: 'out',
+      label: 'Out of range',
+      icon: 'coldchain',
+      value: fmtInt(stats.out),
+      sub: stats.out === 0 && stats.drifting === 0 ? 'All within ±2°' : `${fmtInt(stats.drifting)} drifting 2–5°`,
+      tone: stats.out > 0 ? 'warn' : 'neutral',
+    },
+    {
+      f: 'faults',
+      label: 'Open faults',
+      icon: 'defects',
+      value: fmtInt(stats.faults),
+      sub: stats.faults > 0
+        ? `${fmtInt(stats.immediate)} immediate · ${fmtInt(stats.check)} check · ${fmtInt(stats.okToRun)} OK to run`
+        : '—',
+      tone: stats.faults > 0 ? 'warn' : 'neutral',
+    },
+    {
+      f: 'nowo',
+      label: 'Faults with WO',
+      icon: 'workorders',
+      value: source === 'simulated' ? '—' : `${fmtInt(stats.linked)}/${fmtInt(stats.faults)}`,
+      sub: ruleSub,
+      tone: stats.pending > 0 ? 'warn' : 'neutral',
+    },
+    {
+      f: 'fuel',
+      label: 'Lowest fuel',
+      icon: 'arrowDown',
+      value: minFuel ? `${minFuel.pct}%` : '—',
+      sub: minFuel ? `${minFuel.unit} · ${fmtInt(stats.lowFuel)} below 25%` : '—',
+      tone: minFuel && minFuel.pct < 25 ? 'warn' : 'neutral',
+    },
+  ]
+
+  // ---- Carril -----------------------------------------------------------------------
+  const laneSub = source === 'simulated' ? 'Demo data: no work orders are created.'
+    : rule.status === 'on'
+      ? `A fault at or above severity ${rule.minSeverity} opens its own work order within one alert cycle (≤ 60 s). No duplicates while one is open for the same unit and fault.`
+      : rule.status === 'off' ? 'Auto work orders are off. Faults are logged without a work order.'
+        : 'Rule status unavailable.'
+  const showLane = bridge.enabled && !(data == null && bridge.reefer.isError)
+
+  // ---- Tabla ----------------------------------------------------------------------------
+  let table: ReactNode
+  if (!data && !bridge.reefer.isError) {
+    table = <PanelState status="loading" what="reefers" rows={8} />
+  } else if (!data) {
+    table = <PanelState status="error" what="reefers" onRetry={() => { void bridge.refetchAll() }} />
+  } else if (units.length === 0) {
+    table = (
+      <PanelState
+        status="empty"
+        what="reefers"
+        empty={{
+          title: data.live_empty && !data.demo
+            ? 'Your reefer feed is connected, but no units have reported yet.'
+            : 'No reefers reporting.',
+        }}
+      />
+    )
+  } else if (shown.length === 0) {
+    table = (
+      <PanelState
+        status="empty"
+        what="reefers"
+        empty={{
+          title: 'No reefers match this filter.',
+          action: <Btn kind="quiet" size="sm" onClick={showAll}>Show all</Btn>,
+        }}
+      />
+    )
+  } else {
+    table = (
+      <ReeferTable
+        units={shown}
+        data={data}
+        faultsOf={faultsOf}
+        sort={sort}
+        onSort={onSort}
+        expanded={expanded}
+        onToggle={toggle}
+        now={now}
+        canFleetEdit={can('fleet.edit')}
+        bridge={bridge}
+        onOpenWo={openWoFrom}
+      />
+    )
+  }
+
   return (
-    <div className="page page-wide">
-      {q.isFetching && <div className="loadbar" aria-hidden="true" />}
-      <div className="page-head">
-        <div>
-          <h1>Cold Chain</h1>
-          <p className="page-sub">
-            Reefer setpoints, temperatures, alarms and 24h history.
-          </p>
-        </div>
-        <div className="head-actions">
-          {data?.demo && (
-            <span className="nf-pill is-real" title={'No live reefer source '
-              + 'connected yet: simulated data to evaluate the dashboard'}>
-              DEMO DATA
-            </span>
-          )}
-          {data?.source === 'lynx' && (
-            <span className="nf-pill"
-              title="Live OEM reefer telemetry + control via Carrier Lynx">
-              LIVE · LYNX
-            </span>
-          )}
-          {data?.source === 'thermoking' && (
-            <span className="nf-pill"
-              title="Live OEM reefer telemetry + control via Thermo King TracKing">
-              LIVE · THERMO KING
-            </span>
-          )}
-          {data?.source === 'traccar' && (
-            <span className="nf-pill"
-              title="Live reefer telemetry from your Traccar server">
-              LIVE · TRACCAR
-            </span>
-          )}
-          <Button variant="ghost" onClick={() => q.refetch()}
-            loading={q.isFetching}>
-            {q.isFetching ? 'Refreshing…' : 'Refresh'}
-          </Button>
-          <Button variant="primary" disabled={!units.length}
-            onClick={() => exportCsv(units)}>
-            Export CSV
-          </Button>
+    <div className="page page-wide fx-page cc">
+      <PageHead title="Cold Chain" titleAside={chip} sub={sub} actions={actions} />
+
+      {notes.length > 0 && <div className="cc-notes">{notes}</div>}
+
+      <div className="cc-tilewrap">
+        <div className="cc-tiles" role="group" aria-label="Cold chain gauges">
+          {gauges.map((g) => (
+            <FilterTile
+              key={g.f}
+              label={g.label}
+              icon={g.icon}
+              warn={g.tone === 'warn'}
+              value={g.value}
+              context={g.sub}
+              state={plateState}
+              pressed={filter === g.f}
+              onClick={() => toggleFilter(g.f)}
+              controls={TABLE_ID}
+              ariaLabel={plateState === 'ready'
+                ? `${g.label}: ${g.value}.${g.sub !== '—' ? ` ${g.sub}.` : ''} Filters the reefer table.`
+                : `${g.label}. Filters the reefer table.`}
+            />
+          ))}
         </div>
       </div>
 
-      {data?.demo && (
-        <div className="banner warn">
-          <span>
-            <strong>Demo data.</strong> No live reefer source is
-            connected yet. Go direct with your OWN integration — never
-            through the ELD: the OEM cloud for real remote setpoint
-            control (<strong>Carrier Lynx</strong> or{' '}
-            <strong>Thermo King TracKing</strong>, via your dealer), or
-            aftermarket hardware (a tracker + temp probe like Teltonika
-            FMC130 + DS18B20) reporting to a self-hosted{' '}
-            <strong>Traccar</strong>. Set it in{' '}
-            <strong>Settings → Integrations → Cold chain</strong> (guides:
-            backend/LYNX_SETUP.md, THERMOKING_SETUP.md, REEFER_SETUP.md).
-            The dashboard, alerts and exports are already wired.
-          </span>
-        </div>
-      )}
-
-      {q.isPending ? (
-        <StatCluster className="kpi-row">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} h={86} />
-          ))}
-        </StatCluster>
-      ) : (
-        <StatCluster className="kpi-row">
-          <StatCard label="Reefers reporting" value={kpis.reporting}
-            tone="info" />
-          <StatCard label="Active alarms" value={kpis.alarms}
-            sub={alarmBreakdown}
-            tone={kpis.alarms ? 'danger' : 'ok'} />
-          <StatCard label="Cooling units on" value={kpis.cooling}
-            sub={`of ${kpis.reporting}`} tone="ok"
-            progress={kpis.reporting ? kpis.cooling / kpis.reporting : undefined} />
-          <StatCard label="Avg reefer fuel"
-            value={kpis.avgFuel != null ? `${kpis.avgFuel}%` : '—'}
-            tone={kpis.avgFuel != null && kpis.avgFuel < 25
-              ? 'warn' : 'default'} />
-        </StatCluster>
-      )}
-
-      <section className="card">
-        <div className="card-head">
-          <h2>Reefers</h2>
-          <span className="sub">
-            click a row for the 24h temperature chart
-          </span>
-        </div>
-        <div className="card-body">
-          {q.isPending ? (
-            <div className="skel-rows">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} h={38} />
-              ))}
+      {showLane && (
+        <section className="cc-lane" aria-labelledby={laneHeadId}>
+          <div className="fx-section-head cc-lane-head">
+            <div className="fx-section-title">
+              <h2 id={laneHeadId} className="fx-h2">Faults → work orders</h2>
+              <RuleChip rule={rule} tone="plain" />
+              {can('alerts.manage') && (
+                <button type="button" className="fx-link-quiet" onClick={() => nav.navigate('settings')}>
+                  Settings
+                </button>
+              )}
             </div>
-          ) : units.length === 0 ? (
-            <div className="empty mini"><p>No reefers reporting.</p></div>
-          ) : (
-            <div className="table-wrap">
-              <table className="defects-table reefer-table">
-                <thead>
-                  <tr>
-                    <th>Unit</th>
-                    <th className="num">Setpoint</th>
-                    <th className="num">Return</th>
-                    <th className="num">Supply</th>
-                    <th className="num">Ambient</th>
-                    <th>Mode</th>
-                    <th className="num">Fuel</th>
-                    <th>Door</th>
-                    <th>Alarms</th>
-                    <th>Updated</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {units.map((u) => (
-                    <>
-                      <tr key={u.id}
-                        className={expanded === u.id ? 'focused' : ''}
-                        onClick={() => setExpanded(
-                          expanded === u.id ? null : u.id)}>
-                        <td>
-                          <span className="reefer-unit">
-                            <span className={`reefer-state st-${u.state.toLowerCase() || 'na'}`} />
-                            <strong>{u.unit}</strong>
-                            {u.can_control && (
-                              <span className="reefer-ctrl-tag"
-                                title="Remote control available (Carrier Lynx)">
-                                CTRL
-                              </span>
-                            )}
-                          </span>
-                        </td>
-                        <td className="num mono">{fmtT(u.setpoint_f)}</td>
-                        <td className={`num mono rt-${devTone(u)}`}>
-                          {fmtT(u.return_f)}
-                        </td>
-                        <td className="num mono">{fmtT(u.supply_f)}</td>
-                        <td className="num mono">{fmtT(u.ambient_f)}</td>
-                        <td>{u.run_mode || '—'}</td>
-                        <td className={`num mono rt-${fuelTone(u.fuel_pct)}`}>
-                          {u.fuel_pct != null ? `${u.fuel_pct}%` : '—'}
-                        </td>
-                        <td>
-                          <span className={`reefer-door ${u.door === 'Open' ? 'open' : ''}`}>
-                            {u.door || '—'}
-                          </span>
-                        </td>
-                        <td>
-                          {u.alarms.length === 0 ? (
-                            <span className="muted">—</span>
-                          ) : (
-                            <span className="reefer-alarms">
-                              {u.alarms.map((a, i) => (
-                                <span key={i}
-                                  className={`reefer-alarm sev-${a.severity}`}
-                                  title={`${a.description}${a.operator_action ? ` · ${a.operator_action}` : ''}`}>
-                                  {a.code || '!'}
-                                </span>
-                              ))}
-                            </span>
-                          )}
-                        </td>
-                        <td className="muted">{agoOf(u.updated)}</td>
-                      </tr>
-                      {expanded === u.id && (
-                        <tr key={`${u.id}-chart`} className="reefer-chart-row">
-                          <td colSpan={10}>
-                            {u.can_control && can('fleet.edit') && (
-                              <ReeferControl unit={u} />
-                            )}
-                            <HistoryRow unitId={u.id} />
-                          </td>
-                        </tr>
-                      )}
-                    </>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* "Últimas 24 h · todas las unidades" — rejilla de sparklines que
-          rellena el espacio inferior. Cada tarjeta usa el endpoint real
-          getReeferHistory (misma caché que el chart de fila); sin datos
-          inventados. Solo se muestra con unidades reportando. */}
-      {!q.isPending && units.length > 0 && (
-        <section className="card">
-          <div className="card-head">
-            <h2>Last 24h · all units</h2>
-            <span className="sub">return air vs setpoint</span>
+            <button type="button" className="fx-link"
+              onClick={() => nav.navigate('workorders', { kind: 'wo-filter', origin: 'reefer' })}>
+              Work orders from reefer faults <Icon name="arrowRight" size={16} />
+            </button>
           </div>
-          <div className="card-body">
-            <div className="spark-grid">
-              {units.map((u) => (
-                <Sparkline key={u.id} unit={u} />
-              ))}
-            </div>
-          </div>
+          <p className="cc-lane-sub">{laneSub}</p>
+          <FaultTickets
+            bridge={bridge}
+            tone="plain"
+            max={allFaults ? undefined : 6}
+            showOperatorAction
+            onOpenWo={openWoFrom}
+            onShowUnit={(name) => {
+              const u = units.find((x) => x.unit === name)
+              if (u) focusUnit(u)
+            }}
+            overflow={() => (
+              <Btn kind="quiet" size="sm" onClick={() => setAllFaults(true)}>
+                Show all {fmtInt(bridge.faults.length)} faults
+              </Btn>
+            )}
+          />
         </section>
       )}
+
+      {data && units.length > 0 && (
+        <div className="ck-toolbar cc-toolbar">
+          <Segmented<CcFilter>
+            label="Reefer filter"
+            selectBelow={560}
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'all', label: 'All', count: stats.total },
+              { value: 'out', label: 'Out of range', count: stats.counts.out },
+              { value: 'faults', label: 'Faults', count: stats.counts.faults },
+              { value: 'nowo', label: 'Without WO', count: stats.counts.nowo },
+              { value: 'stale', label: 'Stale', count: stats.counts.stale },
+              { value: 'fuel', label: 'Low fuel', count: stats.counts.fuel },
+            ]}
+          />
+          <SearchField label="Search reefers" placeholder="Search unit or company" value={query} onChange={setQuery} />
+          <p className="fx-count cc-count" aria-live="polite">
+            <b>{fmtInt(shown.length)}</b> of {fmtInt(units.length)}
+          </p>
+        </div>
+      )}
+
+      <div className="ck-panel cc-table-panel">{table}</div>
+
+      {data && units.length > 0 && (
+        <SparkGrid units={sortUnits(units, SEVERITY_ORDER, now)} now={now} onOpen={focusUnit} />
+      )}
+
+      <WoDrawer woId={openWo} mechanics={bridge.woList.data?.mechanics ?? []} onClose={closeWo} />
     </div>
   )
 }

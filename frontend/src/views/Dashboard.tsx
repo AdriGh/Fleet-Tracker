@@ -1,865 +1,282 @@
-import { useMemo, useState } from 'react'
+// Dashboard del rediseño fusión (§4): cabecera, bento arriba (Active work
+// orders, defectos sin OT, PM & DOT, Waiting on parts, Parts to reorder),
+// setup (debajo del bento, para que la fila 2 entre a 1024), banda roja de
+// fallas de reefer (cold_chain), Shop floor y Alerts.
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ackAlertEvents,
-  generateLowStockRequests,
-  getReefer,
-  getTrends,
+  getMaintBoard,
+  getOrg,
+  getSetupStatus,
   listAlertEvents,
-  listFleet,
   listLowStock,
-  listOpenDefects,
-  listPM,
   listPurchaseOrders,
-  listWorkOrders,
-  missingDrivers,
-  monthSummary,
-  recentBlocks,
-  type FleetUnit,
-  type LowStockPart,
-  type PMUnit,
+  type AlertEvent,
   type WorkOrder,
 } from '../api'
-import { notifyOk, notifyErr } from '../toast'
 import { usePlan } from '../plan'
-import SafeDonut from '../components/SafeDonut'
-import Skeleton from '../components/Skeleton'
-import CountUp from '../components/CountUp'
-import TrendsChart from '../components/TrendsChart'
+import { useBridge } from '../cockpit/useBridge'
+import { useNow } from '../cockpit/hooks'
+import { fmtInt } from '../cockpit/format'
+import { usePaper } from '../components/shell/PaperContext'
+import { Btn, FreshText, Icon, PageHead, RefreshButton } from '../components/cockpit'
 import HelpCenter from '../components/HelpCenter'
-import InfoTip from '../components/InfoTip'
-import { getSetupStatus } from '../api'
-import { Button, StatCard, StatCluster } from '../components/ds'
+import { WoDrawer } from './workorders/WoDrawer'
+import { SetupStrip } from './dashboard/SetupStrip'
+import { ActiveCard } from './dashboard/ActiveCard'
+import { DefectsCard } from './dashboard/DefectsCard'
+import { PmDotCard } from './dashboard/PmDotCard'
+import { WaitingCard } from './dashboard/WaitingCard'
+import { ReorderCard } from './dashboard/ReorderCard'
+import { NoTrend } from './dashboard/NoTrend'
+import { useMissingHistory } from './dashboard/history'
+import { Band } from './dashboard/Band'
+import { ShopFloor } from './dashboard/ShopFloor'
+import { Alerts } from './dashboard/Alerts'
+import { dashCounts } from './dashboard/counts'
+import { useDefectIntake } from './dashboard/defectIntake'
+import {
+  LIVE_ID, SECTION, announce, focusEl, loadState, revealSection, shopView, titleId,
+  type SectionId, type ShopSeg,
+} from './dashboard/dashData'
+import '../styles/dashboard.css'
 
-const UPCOMING_MILES = 5500
+type Props = { onNavigate: (section: string) => void }
 
-// Etiquetas de estado de WO en el mini-tablero del dashboard. Mismo léxico
-// que WorkOrdersPage (STATUS_META) para no divergir.
-const WO_STATUS_META: Record<string, { label: string; cls: string }> = {
-  open: { label: 'Open', cls: 'is-open' },
-  assigned: { label: 'Assigned', cls: 'is-open' },
-  in_progress: { label: 'In progress', cls: 'is-prog' },
-  completed: { label: 'Completed', cls: 'is-done' },
-  invoiced: { label: 'Invoiced', cls: 'is-done' },
+const NO_EVENTS: AlertEvent[] = []
+const NO_WOS: WorkOrder[] = []
+const DRAWER_WAIT_FRAMES = 120   // ~2 s: lo que tarda vaul en desmontar el drawer
+
+type Opener = { el: HTMLElement | null; section: SectionId; woId: number }
+
+type Box = { t: number; b: number }
+
+/** Distancia de la línea más cercana (cada `step` px desde `o`) a la caja; < 0 si la cruza. */
+function lineClear(o: number, step: number, bx: Box): number {
+  let d = Infinity
+  for (let y = o + step * Math.floor((bx.t - o) / step) - step; y <= bx.b + step; y += step) {
+    d = Math.min(d, y + 1 <= bx.t ? bx.t - (y + 1) : y >= bx.b ? y - bx.b : -1)
+  }
+  return d
 }
 
-function money(n: number): string {
-  return n.toLocaleString('en-US', {
-    style: 'currency', currency: 'USD',
-    minimumFractionDigits: 0, maximumFractionDigits: 0,
-  })
+const better = (a: (number | boolean)[], b: (number | boolean)[]) => {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]
+  return false
 }
 
-type Props = {
-  onNavigate: (section: string) => void
-}
-
-const SHORTCUTS = [
-  {
-    id: 'dvir',
-    label: 'DVIR Reports',
-    desc: 'Build the daily inspection report.',
-    icon: (
-      <path d="M9 4h6a1 1 0 0 1 1 1v1h2a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h2V5a1 1 0 0 1 1-1zm0 9 2 2 4-4" />
-    ),
-  },
-  {
-    id: 'defectos',
-    label: 'Defects',
-    desc: 'Backlog of open defects by unit.',
-    icon: (
-      <path d="M10.3 3.5 1.8 18a1.5 1.5 0 0 0 1.3 2.2h17.8A1.5 1.5 0 0 0 22.2 18L13.7 3.5a1.5 1.5 0 0 0-2.6 0zM12 9v4m0 4h.01" />
-    ),
-  },
-  {
-    id: 'flota',
-    label: 'Fleet',
-    desc: 'Live unit inventory.',
-    icon: (
-      <path d="M2 6h11v9H2zM13 9h4l3 3v3h-7zM6.5 17.5h.01M17.5 17.5h.01" />
-    ),
-  },
-  {
-    id: 'pm',
-    label: 'PM Tracker',
-    desc: 'Preventive maintenance by mileage.',
-    icon: (
-      <path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8 7.2 20l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.5 2.5-2.3-.5-.5-2.3z" />
-    ),
-  },
-]
-
-const RULE_TONE: Record<string, string> = {
-  speeding: 'is-danger',
-  idle: 'is-warn',
-  low_fuel: 'is-warn',
-  low_def: 'is-warn',
-  no_gps: 'is-danger',
-  reefer_temp: 'is-danger',
-  reefer_fault_wo: 'is-warn',
-}
-
-function alertAgo(iso: string): string {
-  const diff = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000))
-  if (diff < 3600) return `${Math.max(1, Math.floor(diff / 60))}m`
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h`
-  return `${Math.floor(diff / 86400)}d`
+/**
+ * Papel cuadriculado (§1.11, opcional): corre la grilla en vertical para que
+ * ninguna línea mayor (cada 96 px) cruce el subtítulo ni "Shop floor", y si
+ * se puede tampoco "Dashboard". Mismo criterio que snapGrid de la maqueta.
+ */
+function useGridSnap(pageRef: RefObject<HTMLDivElement | null>) {
+  const { setGridY } = usePaper()
+  useEffect(() => {
+    const page = pageRef.current
+    const area = page?.closest<HTMLElement>('.main-area')
+    if (!page || !area) return
+    let raf = 0
+    const run = () => {
+      const top = area.getBoundingClientRect().top
+      const box = (sel: string): Box | null => {
+        const el = page.querySelector(sel)
+        if (!el) return null
+        const r = el.getBoundingClientRect()
+        return { t: r.top - top, b: r.bottom - top }
+      }
+      const h1 = box('.fx-h1')
+      const sub = box('.fx-sub')
+      const shop = box(`#${SECTION.shop} .fx-section-title`)
+      if (!h1 || !sub) return
+      let best: { o: number; score: (number | boolean)[] } | null = null
+      for (let o = 0; o < 96; o++) {
+        const hard = Math.min(lineClear(o, 96, sub), shop ? lineClear(o, 96, shop) : Infinity)
+        const score = [hard >= 2, lineClear(o, 96, h1) >= 2, lineClear(o, 24, sub) >= 0, Math.min(hard, 12)]
+        if (!best || better(score, best.score)) best = { o, score }
+      }
+      if (best) setGridY(best.o)
+    }
+    const queue = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(run) }
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(queue) : null
+    ro?.observe(page)
+    void document.fonts?.ready.then(queue)
+    queue()
+    return () => { cancelAnimationFrame(raf); ro?.disconnect(); setGridY(null) }
+  }, [pageRef, setGridY])
 }
 
 export default function Dashboard({ onNavigate }: Props) {
-  const qc = useQueryClient()
   const plan = usePlan()
-  const summaryQ = useQuery({ queryKey: ['month-summary'], queryFn: monthSummary })
-  const openQ = useQuery({ queryKey: ['open-defects'], queryFn: listOpenDefects })
-  const pmQ = useQuery({ queryKey: ['pm'], queryFn: listPM })
-  const fleetQ = useQuery({ queryKey: ['fleet'], queryFn: listFleet })
-  const trendsQ = useQuery({ queryKey: ['trends'], queryFn: getTrends })
-  const missingQ = useQuery({ queryKey: ['missing-drivers'], queryFn: missingDrivers })
-  const recentQ = useQuery({
-    queryKey: ['recent-blocks', 'created_at'],
-    queryFn: () => recentBlocks('created_at', 5),
-  })
-  const alertsQ = useQuery({
+  const coldChain = plan.has('cold_chain')
+  const qc = useQueryClient()
+  const pageRef = useRef<HTMLDivElement>(null)
+  const [openWo, setOpenWo] = useState<number | null>(null)
+  const [guidesOpen, setGuidesOpen] = useState(false)
+  const [seg, setSeg] = useState<ShopSeg>('all')
+  const opener = useRef<Opener | null>(null)
+
+  // OT, fallas y regla: useBridge (gating de plan adentro).
+  const bridge = useBridge({ paused: openWo != null })
+  const orgQ = useQuery({ queryKey: ['org'], queryFn: getOrg })
+  const pmQ = useQuery({ queryKey: ['maint', 'pm'], queryFn: () => getMaintBoard('pm') })
+  const dotQ = useQuery({ queryKey: ['maint', 'dot'], queryFn: () => getMaintBoard('dot') })
+  const lowQ = useQuery({ queryKey: ['low-stock'], queryFn: listLowStock })
+  const poQ = useQuery({ queryKey: ['purchase-orders', ''], queryFn: () => listPurchaseOrders('') })
+  const eventsQ = useQuery({
     queryKey: ['alert-events'],
     queryFn: () => listAlertEvents(8),
     refetchInterval: 60_000,
   })
-  // Reusa la MISMA caché que WorkOrdersPage (['workorders', status]) y
-  // ReeferPage (['reefer']): no son fuentes nuevas, solo lecturas extra.
-  const woQ = useQuery({
-    queryKey: ['workorders', 'open'],
-    queryFn: () => listWorkOrders('open'),
-  })
-  // v2.20: sin cadena de frío en el plan (Basic) no se pide: el backend daría
-  // 403 y el panel de reefers ya se omite cuando no hay datos.
-  const reeferQ = useQuery({
-    queryKey: ['reefer'], queryFn: getReefer,
-    enabled: plan.has('cold_chain'),
-  })
+  const setupQ = useQuery({ queryKey: ['setup-status'], queryFn: getSetupStatus })
 
-  // --- Cockpit de taller (Shop operations) ---
-  // Todas las WOs (no solo 'open'): "Needs parts" incluye assigned/in_progress
-  // que esperan partes, no solo abiertas. Las stats del backend son globales.
-  const woAllQ = useQuery({
-    queryKey: ['workorders', ''],
-    queryFn: () => listWorkOrders(''),
-  })
-  const lowStockQ = useQuery({ queryKey: ['low-stock'], queryFn: listLowStock })
-  const poQ = useQuery({
-    queryKey: ['purchase-orders', ''],
-    queryFn: () => listPurchaseOrders(''),
-  })
-  const [generating, setGenerating] = useState(false)
+  const now = useNow(60_000)
+  const today = new Date(now)
+  const c = dashCounts({ bridge, pm: pmQ, dot: dotQ, low: lowQ, po: poQ, now: today })
+  const wos = bridge.woList.data?.workorders
 
-  const alertEvents = alertsQ.data ?? []
-  const unacked = alertEvents.filter((e) => !e.acked).length
+  const refetchWos = () => { void qc.refetchQueries({ queryKey: ['workorders', ''], exact: true }) }
+  const intake = useDefectIntake({
+    wos,
+    isError: bridge.woList.isError,
+    error: bridge.woList.error,
+    truncated: bridge.woList.truncated,
+    refetch: refetchWos,
+  }, today)
 
-  async function ackAll() {
-    try {
-      const n = await ackAlertEvents()
-      qc.invalidateQueries({ queryKey: ['alert-events'] })
-      notifyOk('Alerts acknowledged', `${n} event${n === 1 ? '' : 's'}`)
-    } catch (e) {
-      notifyErr('Could not acknowledge', e)
+  const noHistory = useMissingHistory()
+
+  useGridSnap(pageRef)
+
+  // Refresh manual: todo lo de arriba. bridge.refetchAll() ya respeta el plan
+  // (sin cold_chain nunca pide ['reefer'] ni ['alerts-settings']).
+  const refetchAll = () => Promise.all([
+    bridge.refetchAll(),
+    pmQ.refetch(), dotQ.refetch(), lowQ.refetch(), poQ.refetch(), eventsQ.refetch(),
+    setupQ.refetch(), orgQ.refetch(),
+    qc.refetchQueries({ queryKey: ['defect-intake'], exact: true }),
+  ])
+
+  // ---- WoDrawer: abrir desde una sección y devolver el foco al cerrar ----
+  const openWoFrom = (section: SectionId, woId: number, el?: HTMLElement | null) => {
+    const active = document.activeElement
+    opener.current = {
+      el: el ?? (active instanceof HTMLElement && active !== document.body ? active : null),
+      section,
+      woId,
     }
+    setOpenWo(woId)
   }
-
-  const fetching =
-    summaryQ.isFetching || openQ.isFetching || pmQ.isFetching ||
-    fleetQ.isFetching || trendsQ.isFetching ||
-    woQ.isFetching || reeferQ.isFetching ||
-    woAllQ.isFetching || lowStockQ.isFetching || poQ.isFetching
-
-  async function generateReorders() {
-    setGenerating(true)
-    try {
-      const { created } = await generateLowStockRequests()
-      qc.invalidateQueries({ queryKey: ['parts-requests'] })
-      if (created > 0) {
-        notifyOk('Reorder requests created',
-          `${created} part${created === 1 ? '' : 's'} queued for purchasing`)
-        onNavigate('purchasing')
-      } else {
-        notifyOk('Nothing to reorder',
-          'Every low-stock part already has a pending request')
+  const closeWo = () => {
+    const from = opener.current
+    setOpenWo(null)
+    qc.invalidateQueries({ queryKey: ['workorders'] })
+    if (!from) return
+    // vaul devuelve el foco a quien lo tenía al abrir. Si ese nodo ya no está
+    // (la fila se re-renderizó o salió de la lista), va a la fila de esa WO o
+    // al título de la sección.
+    let frames = 0
+    const settle = () => {
+      if (document.querySelector('.wo-drawer') && frames++ < DRAWER_WAIT_FRAMES) {
+        requestAnimationFrame(settle)
+        return
       }
-    } catch (e) {
-      notifyErr('Could not generate requests', e)
-    } finally {
-      setGenerating(false)
+      const ae = document.activeElement
+      if (ae && ae !== document.body && ae.isConnected) return
+      const target = (from.el?.isConnected ? from.el : null)
+        ?? document.querySelector<HTMLElement>(`#${from.section} [data-wo="${from.woId}"]`)
+        ?? document.getElementById(titleId(from.section))
+      focusEl(target)
     }
+    requestAnimationFrame(settle)
   }
 
-  // --- Defectos abiertos ---
-  const openDefects = openQ.data ?? []
-  const unitsAffected = useMemo(
-    () => new Set(openDefects.map((d) => d.unit)).size,
-    [openDefects],
+  // ---- "Show in Shop floor" (Waiting on parts) ----
+  const showWaiting = () => {
+    setSeg('waiting')
+    revealSection(SECTION.shop, false)
+    // Dos frames: el segmentado ya se pintó con la opción nueva.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const root = document.getElementById(SECTION.shop)
+      root?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"], .ck-seg-select select')
+        ?.focus({ preventScroll: true })
+    }))
+    const n = wos ? shopView(wos, 'waiting', c, today).rows.length : 0
+    announce(`Shop floor: showing ${fmtInt(n)} waiting on parts.`)
+  }
+
+  const shopName = orgQ.isError ? '' : (orgQ.data?.shop?.name ?? '').trim()
+  const sub = (
+    <>
+      {shopName && <><strong>{shopName}</strong><span className="fx-sep" aria-hidden="true" /></>}
+      <FreshText updatedAt={bridge.woList.dataUpdatedAt} isError={bridge.woList.isError} />
+    </>
   )
 
-  // --- PM ---
-  const pmUnits: PMUnit[] = pmQ.data?.units ?? []
-  const pmStats = useMemo(() => {
-    let overdue = 0
-    let upcoming = 0
-    const attention: { unit: string; remaining: number }[] = []
-    for (const u of pmUnits) {
-      if (u.remaining == null) continue
-      if (u.remaining < 0) {
-        overdue++
-        attention.push({ unit: u.unit, remaining: u.remaining })
-      } else if (u.remaining < UPCOMING_MILES) {
-        upcoming++
-        attention.push({ unit: u.unit, remaining: u.remaining })
-      }
-    }
-    attention.sort((a, b) => a.remaining - b.remaining)
-    return { overdue, upcoming, attention: attention.slice(0, 6) }
-  }, [pmUnits])
-
-  // --- Flota ---
-  const fleet: FleetUnit[] = fleetQ.data ?? []
-  const fleetStats = useMemo(() => {
-    const active = fleet.filter((u) => !u.archived)
-    const by = { truck: 0, trailer: 0, chassis: 0 }
-    for (const u of active) {
-      if (u.unit_type === 'truck') by.truck++
-      else if (u.unit_type === 'chassis') by.chassis++
-      else by.trailer++
-    }
-    return { active: active.length, ...by }
-  }, [fleet])
-
-  // --- Work orders abiertas (mini-tablero) ---
-  // Top 6 por antigüedad (más viejas primero). El badge "from reefer fault"
-  // es real: lo marca el backend con source='reefer' al auto-abrir la WO.
-  const openWorkOrders: WorkOrder[] = useMemo(() => {
-    const list = woQ.data?.workorders ?? []
-    return [...list]
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-      .slice(0, 6)
-  }, [woQ.data])
-  const woStats = woQ.data?.stats
-
-  // --- Shop operations (cockpit) ---
-  // Stats globales del backend (no dependen del filtro). "Needs parts" =
-  // WOs con flag de espera de partes que aún no están facturadas.
-  const shopStats = woAllQ.data?.stats
-  const needsParts: WorkOrder[] = useMemo(() => {
-    const list = woAllQ.data?.workorders ?? []
-    return list
-      .filter((w) => w.waiting_parts && w.status !== 'invoiced')
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-  }, [woAllQ.data])
-  const lowStock: LowStockPart[] = lowStockQ.data ?? []
-  const poStats = poQ.data?.stats
-  const openPoCount = poStats ? poStats.draft + poStats.ordered : 0
-  const shopKpiLoading =
-    woAllQ.isPending || lowStockQ.isPending || poQ.isPending
-
-  // --- Cold chain (reefers en vivo) ---
-  // SOLO datos en vivo: si la respuesta es demo o no hay fuente real, se
-  // omite el panel (no se inyectan reefers ficticios en la app real).
-  // El panel se muestra con datos reales o con el SIMULADOR pedido a
-  // propósito (FLEET_DEMO=1). Nunca con el demo de fallback por falta de
-  // credenciales: ahí no hay que pintar datos falsos en el dashboard.
-  const reeferLive = !!reeferQ.data?.available
-    && (!reeferQ.data?.demo || !!reeferQ.data?.demo_explicit)
-  const reeferUnits = useMemo(() => {
-    if (!reeferLive) return []
-    const units = reeferQ.data?.units ?? []
-    // Alarmas primero (severidad alta), luego el resto; máximo 4 chips.
-    return [...units]
-      .sort((a, b) => {
-        const sa = Math.max(0, ...a.alarms.map((x) => Number(x.severity) || 0))
-        const sb = Math.max(0, ...b.alarms.map((x) => Number(x.severity) || 0))
-        return sb - sa
-      })
-      .slice(0, 4)
-  }, [reeferLive, reeferQ.data])
-
-  const summary = summaryQ.data
-  const missing = missingQ.data?.drivers ?? []
-  const recent = recentQ.data ?? []
-  const trends = trendsQ.data?.points ?? []
-
-  const kpiLoading = summaryQ.isPending || openQ.isPending || pmQ.isPending || fleetQ.isPending
-
-  // --- Centro de guías (v2.13, elemento 04 — permanente, vive ACÁ y no en
-  // el sidebar por decisión del founder). El strip muestra el progreso real
-  // de "Get set up"; completado, queda como acceso compacto a las guías.
-  const [guidesOpen, setGuidesOpen] = useState(false)
-  const setupQ = useQuery({ queryKey: ['setup-status'], queryFn: getSetupStatus })
-  const setup = setupQ.data
-  const setupNext = setup?.steps.find((s) => !s.done)
-
   return (
-    <div className="page page-wide">
-      {fetching && <div className="loadbar" aria-hidden="true" />}
-
-      <div className="page-head">
-        <div>
-          <h1>Dashboard</h1>
-          <p className="page-sub">
-            Shop operations and fleet compliance at a glance: parts, work
-            orders, purchasing, DVIR and maintenance.
-          </p>
-        </div>
-        <div className="head-actions">
-          <Button
-            variant="ghost"
-            onClick={() => {
-              summaryQ.refetch(); openQ.refetch(); pmQ.refetch()
-              fleetQ.refetch(); trendsQ.refetch(); missingQ.refetch()
-              woQ.refetch()
-              // refetch() ignora `enabled`: en Basic no se pide (403).
-              if (plan.has('cold_chain')) reeferQ.refetch()
-              woAllQ.refetch(); lowStockQ.refetch(); poQ.refetch()
-            }}
-            loading={fetching}
-            disabled={fetching}
-            title="Refresh"
-            icon={
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
-                stroke="currentColor" strokeWidth="2" strokeLinecap="round"
-                strokeLinejoin="round">
-                <path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16" />
-              </svg>
-            }
-          >
-            {fetching ? 'Refreshing…' : 'Refresh'}
-          </Button>
-        </div>
-      </div>
-
-      {/* Guías y setup (v2.13): progreso real mientras falte onboarding;
-          completado, acceso compacto y permanente a todos los tutoriales. */}
-      {setup && (
-        <section className={`card guides-strip ${setup.done >= setup.total ? 'is-done' : ''}`}>
-          <span className="guides-ico" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
-              width="17" height="17">
-              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z" />
-              <path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-2.5" />
-            </svg>
-          </span>
-          {setup.done < setup.total ? (
-            <>
-              <div className="guides-strip-main">
-                <strong>Get set up · {setup.done} of {setup.total}</strong>
-                <div className="hc-prog">
-                  <i style={{ width: `${(setup.done / setup.total) * 100}%` }} />
-                </div>
-              </div>
-              {setupNext && (
-                <button className="btn-link guides-next"
-                  onClick={() => onNavigate(setupNext.section)}>
-                  Next: {setupNext.label} →
-                </button>
-              )}
-            </>
-          ) : (
-            <div className="guides-strip-main">
-              <strong>Guides & tutorials</strong>
-              <span className="guides-sub">
-                Step-by-step walkthroughs of every flow, whenever you need them.
-              </span>
-            </div>
-          )}
-          <Button variant="ghost" onClick={() => setGuidesOpen(true)}>
-            All guides
-          </Button>
-        </section>
-      )}
-
-      {/* ===== Cockpit de taller (Shop operations) ===== */}
-      <div className="dash-band-label">
-        <span>Shop operations</span>
-        <span className="dash-band-rule" />
-        <button className="btn-link" onClick={() => onNavigate('workorders')}>
-          Work orders →
-        </button>
-      </div>
-
-      {shopKpiLoading ? (
-        <StatCluster className="kpi-row">
-          {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} h={86} />)}
-        </StatCluster>
-      ) : (
-        <StatCluster className="kpi-row">
-          <StatCard
-            label={<>Parts blocking WOs <InfoTip
-              text="Work orders that can't move because a part isn't in stock. Ordering it (Purchasing) unblocks them." /></>}
-            value={<CountUp value={shopStats?.waiting_parts ?? 0} />}
-            sub="work orders waiting"
-            tone={shopStats?.waiting_parts ? 'danger' : 'ok'}
-          />
-          <StatCard
-            label="Low stock parts"
-            value={<CountUp value={lowStock.length} />}
-            sub="at or below min"
-            tone={lowStock.length ? 'warn' : 'ok'}
-          />
-          <StatCard
-            label="Open POs"
-            value={<CountUp value={openPoCount} />}
-            sub={poStats ? `${money(poStats.open_value)} in flight` : '—'}
-            tone="info"
-          />
-          <StatCard
-            label="Shop spend (30d)"
-            value={shopStats ? money(shopStats.cost_30d) : '—'}
-            sub={shopStats ? `${shopStats.completed_30d} WOs completed` : ''}
-            tone="info"
-          />
-        </StatCluster>
-      )}
-
-      <div className="shop-actions">
-        {/* Needs parts — WOs bloqueadas esperando repuestos */}
-        <section className="card action-card is-danger">
-          <div className="card-head">
-            <h2>Needs parts</h2>
-            <span className="dash-count">{needsParts.length}</span>
-            <button className="btn-link" onClick={() => onNavigate('workorders')}>
-              View all →
-            </button>
-          </div>
-          <div className="card-body">
-            {woAllQ.isPending ? (
-              <div className="skel-rows">
-                {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} h={34} />)}
-              </div>
-            ) : needsParts.length === 0 ? (
-              <div className="empty mini"><p>No work orders are waiting on parts.</p></div>
-            ) : (
-              <ul className="dash-list action-list">
-                {needsParts.slice(0, 6).map((w) => {
-                  const st = WO_STATUS_META[w.status] ?? WO_STATUS_META.open
-                  return (
-                    <li key={w.id} className="dash-list-item"
-                      onClick={() => onNavigate('workorders')}>
-                      <span className="dash-wo-id">#{w.display_no}</span>
-                      <span className="dash-list-code">{w.unit}</span>
-                      <span className="dash-list-name" title={w.title}>{w.title}</span>
-                      <span className={`dash-wo-pill ${st.cls}`}>{st.label}</span>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
-        </section>
-
-        {/* Reorder now — partes en/bajo su mínimo → cola de compras */}
-        <section className="card action-card is-warn">
-          <div className="card-head">
-            <h2>Reorder now</h2>
-            <span className="dash-count">{lowStock.length}</span>
-            {lowStock.length > 0 && (
-              <button className="btn-link" onClick={generateReorders}
-                disabled={generating}>
-                {generating ? 'Generating…' : 'Generate requests →'}
-              </button>
-            )}
-          </div>
-          <div className="card-body">
-            {lowStockQ.isPending ? (
-              <div className="skel-rows">
-                {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} h={34} />)}
-              </div>
-            ) : lowStock.length === 0 ? (
-              <div className="empty mini"><p>Every part is above its reorder point.</p></div>
-            ) : (
-              <ul className="dash-list action-list">
-                {lowStock.slice(0, 6).map((p) => {
-                  const short = Math.max(0, p.reorder_point - p.on_hand)
-                  return (
-                    <li key={p.id} className="dash-list-item"
-                      onClick={() => onNavigate('parts')}>
-                      <span className="dash-list-code">{p.part_number}</span>
-                      <span className="dash-list-name" title={p.description}>
-                        {p.description || '—'}
-                      </span>
-                      <span className="reorder-qty">{p.on_hand}/{p.reorder_point}</span>
-                      <span className="dash-tag is-warn">
-                        {short > 0 ? `short ${short}` : 'at min'}
-                      </span>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
-        </section>
-      </div>
-
-      {/* ===== Flota & compliance ===== */}
-      <div className="dash-band-label">
-        <span>Fleet &amp; compliance</span>
-        <span className="dash-band-rule" />
-      </div>
-
-      {/* KPIs */}
-      {kpiLoading ? (
-        <StatCluster className="kpi-row">
-          {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} h={86} />)}
-        </StatCluster>
-      ) : (
-        <StatCluster className="kpi-row">
-          <StatCard
-            label={<>Fleet SAFE (month) <InfoTip
-              text="Share of this month's DVIRs with no defects reported. The donut below breaks it down." /></>}
-            value={summary?.fleet_safe_pct != null
-              ? <CountUp value={summary.fleet_safe_pct} format={(n) => `${n.toFixed(1)}%`} />
-              : '—'}
-            sub={summary?.n_blocks ? `${summary.n_blocks} days` : 'no data'}
-            tone={summary?.fleet_safe_pct != null && summary.fleet_safe_pct < 90 ? 'warn' : 'ok'}
-            progress={summary?.fleet_safe_pct != null ? summary.fleet_safe_pct / 100 : undefined}
-          />
-          <StatCard
-            label="Open defects"
-            value={<CountUp value={openDefects.length} />}
-            sub={`${unitsAffected} units`}
-            tone={openDefects.length ? 'danger' : 'ok'}
-          />
-          <StatCard
-            label="Overdue PMs"
-            value={<CountUp value={pmStats.overdue} />}
-            sub={`${pmStats.upcoming} upcoming`}
-            tone={pmStats.overdue ? 'danger' : 'ok'}
-          />
-          <StatCard
-            label="Active units"
-            value={<CountUp value={fleetStats.active} />}
-            sub={`${fleetStats.truck} trk · ${fleetStats.trailer} trl · ${fleetStats.chassis} chs`}
-            tone="info"
-          />
-          <StatCard
-            label="Missing DVIRs"
-            value={<CountUp value={missing.length} />}
-            sub="drivers this month"
-            tone={missing.length ? 'warn' : 'ok'}
-          />
-        </StatCluster>
-      )}
-
-      <div className="dash-grid">
-        {/* Tendencia */}
-        <section className="card dash-trend">
-          <div className="card-head">
-            <h2>Monthly trend</h2>
-            <span className="sub">incidents per day (NO DVIR + Unsafe)</span>
-          </div>
-          <div className="card-body">
-            {trendsQ.isPending ? (
-              <Skeleton className="skel-chart" h={200} />
-            ) : (
-              <TrendsChart points={trends} />
-            )}
-          </div>
-        </section>
-
-        {/* Donut SAFE */}
-        <section className="card dash-donut">
-          <div className="card-head">
-            <h2>Fleet SAFE this month</h2>
-          </div>
-          <div className="card-body">
-            {summaryQ.isPending ? (
-              <Skeleton className="skel-chart" h={180} />
-            ) : (
-              <SafeDonut
-                pct={summary?.fleet_safe_pct ?? null}
-                caption={summary?.month
-                  ? `${summary.n_blocks}-day average`
-                  : ''}
-              />
-            )}
-          </div>
-        </section>
-
-        {/* Requiere atención */}
-        <section className="card dash-attention">
-          <div className="card-head">
-            <h2>Needs attention</h2>
-            <button className="btn-link" onClick={() => onNavigate('pm')}>View PM →</button>
-          </div>
-          <div className="card-body">
-            {pmQ.isPending ? (
-              <div className="skel-rows">
-                {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} h={30} />)}
-              </div>
-            ) : pmStats.attention.length === 0 ? (
-              <div className="empty mini"><p>No overdue or upcoming PMs.</p></div>
-            ) : (
-              <ul className="dash-list">
-                {pmStats.attention.map((a) => (
-                  <li key={a.unit} className="dash-list-item" onClick={() => onNavigate('pm')}>
-                    <span className="dash-list-code">{a.unit}</span>
-                    <span className={`dash-tag ${a.remaining < 0 ? 'is-danger' : 'is-warn'}`}>
-                      {a.remaining < 0
-                        ? `${Math.abs(Math.round(a.remaining)).toLocaleString()} mi overdue`
-                        : `${Math.round(a.remaining).toLocaleString()} mi left`}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
-
-        {/* DVIR pendientes */}
-        <section className="card dash-missing">
-          <div className="card-head">
-            <h2>Top missing DVIRs</h2>
-            <button className="btn-link" onClick={() => onNavigate('dvir')}>View DVIR →</button>
-          </div>
-          <div className="card-body">
-            {missingQ.isPending ? (
-              <div className="skel-rows">
-                {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} h={30} />)}
-              </div>
-            ) : missing.length === 0 ? (
-              <div className="empty mini"><p>Nobody missing this month.</p></div>
-            ) : (
-              <ul className="dash-list">
-                {missing.slice(0, 6).map((d) => (
-                  <li key={d.driver} className="dash-list-item">
-                    <span className="dash-list-name">{d.driver}</span>
-                    <span className="dash-tag is-warn">{d.misses} {d.misses === 1 ? 'miss' : 'misses'}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
-
-        {/* Alertas de flota (G3) */}
-        <section className="card dash-alerts">
-          <div className="card-head">
-            <h2>Fleet alerts</h2>
-            {unacked > 0 ? (
-              <button className="btn-link" onClick={ackAll}>
-                Ack all ({unacked})
-              </button>
-            ) : (
-              <button className="btn-link"
-                onClick={() => onNavigate('settings')}>
-                Rules →
-              </button>
-            )}
-          </div>
-          <div className="card-body">
-            {alertsQ.isPending ? (
-              <div className="skel-rows">
-                {Array.from({ length: 3 }).map((_, i) => (
-                  <Skeleton key={i} h={30} />
-                ))}
-              </div>
-            ) : alertEvents.length === 0 ? (
-              <div className="empty mini">
-                <p>
-                  No alerts. Enable speeding, idle, fuel, DEF or GPS rules
-                  in Settings.
-                </p>
-              </div>
-            ) : (
-              <ul className="dash-list">
-                {alertEvents.map((e) => (
-                  <li key={e.id}
-                    className={`dash-list-item ${e.acked ? 'is-acked' : ''}`}>
-                    <span className={`dash-tag ${RULE_TONE[e.rule] ?? 'is-warn'}`}>
-                      {e.rule_label}
-                    </span>
-                    <span className="dash-list-name" title={e.message}>
-                      <strong>{e.unit}</strong> · {e.message}
-                    </span>
-                    <span className="dash-list-meta">{alertAgo(e.ts)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
-
-        {/* Actividad reciente */}
-        <section className="card dash-recent">
-          <div className="card-head">
-            <h2>Recent activity</h2>
-            <button className="btn-link" onClick={() => onNavigate('dvir')}>View all →</button>
-          </div>
-          <div className="card-body">
-            {recentQ.isPending ? (
-              <div className="skel-rows">
-                {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} h={34} />)}
-              </div>
-            ) : recent.length === 0 ? (
-              <div className="empty mini"><p>No reports generated yet.</p></div>
-            ) : (
-              <ul className="dash-list">
-                {recent.map((b) => (
-                  <li key={b.id} className="dash-list-item" onClick={() => onNavigate('dvir')}>
-                    <span className="dash-list-name">
-                      <strong>{b.company}</strong> · {b.date_label}
-                    </span>
-                    <span className="dash-list-meta">
-                      {b.n_reports} rep · {b.fleet_safe_pct.toFixed(0)}% safe
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
-      </div>
-
-      {/* Tablero inferior: WO abiertas (+ cold chain en vivo si lo hay).
-          Llena la banda vacía bajo el grid sin datos inventados. */}
-      <div className={`dash-ops ${reeferLive && reeferUnits.length ? 'has-cc' : ''}`}>
-        {/* Work orders abiertas */}
-        <section className="card dash-wo">
-          <div className="card-head">
-            <h2>Open work orders</h2>
-            {woStats ? (
-              <span className="dash-count">{woStats.open} open</span>
-            ) : null}
-            <button className="btn-link" onClick={() => onNavigate('workorders')}>
-              View all →
-            </button>
-          </div>
-          <div className="card-body">
-            {woQ.isPending ? (
-              <div className="skel-rows">
-                {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} h={34} />)}
-              </div>
-            ) : openWorkOrders.length === 0 ? (
-              <div className="empty mini"><p>No open work orders.</p></div>
-            ) : (
-              <table className="dash-wo-table">
-                <thead>
-                  <tr>
-                    <th>WO</th>
-                    <th>Unit</th>
-                    <th>Title</th>
-                    <th>Status</th>
-                    <th className="r">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {openWorkOrders.map((w) => {
-                    const st = WO_STATUS_META[w.status] ?? WO_STATUS_META.open
-                    return (
-                      <tr key={w.id} onClick={() => onNavigate('workorders')}>
-                        <td><span className="dash-wo-id">#{w.id}</span></td>
-                        <td><span className="dash-list-code">{w.unit}</span></td>
-                        <td className="dash-wo-title">
-                          <span className="dash-wo-title-txt" title={w.title}>
-                            {w.title}
-                          </span>
-                          {w.is_pm && <span className="dash-src-badge is-pm">PM</span>}
-                          {w.source === 'reefer' && (
-                            <span className="dash-src-badge">from reefer fault</span>
-                          )}
-                          {w.source === 'defect' && (
-                            <span className="dash-src-badge is-defect">from defect</span>
-                          )}
-                        </td>
-                        <td>
-                          <span className={`dash-wo-pill ${st.cls}`}>
-                            {st.label}
-                          </span>
-                          {w.waiting_parts && (
-                            <span className="dash-wo-pill is-parts" title="Waiting for parts">
-                              parts
-                            </span>
-                          )}
-                        </td>
-                        <td className="dash-wo-total">
-                          {w.total ? money(w.total) : '—'}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </section>
-
-        {/* Cold chain (solo con fuente de reefer EN VIVO) */}
-        {reeferLive && reeferUnits.length > 0 && (
-          <section className="card dash-cc">
-            <div className="card-head">
-              <h2>Cold chain</h2>
-              <span className="dash-count">{reeferUnits.length} live</span>
-              <button className="btn-link" onClick={() => onNavigate('coldchain')}>
-                Monitor →
-              </button>
-            </div>
-            <div className="card-body">
-              <div className="dash-cc-grid">
-                {reeferUnits.map((u) => {
-                  const sev = Math.max(0, ...u.alarms.map((x) => Number(x.severity) || 0))
-                  const alarm = sev >= 2
-                  return (
-                    <div key={u.id}
-                      className={`dash-cc-chip ${alarm ? 'is-alarm' : ''}`}
-                      onClick={() => onNavigate('coldchain')}>
-                      <div className="dash-cc-top">
-                        <span className="dash-list-code">{u.unit}</span>
-                        <span className="dash-cc-mode">
-                          {alarm ? 'Alarm' : (u.run_mode || u.state || 'Cool')}
-                        </span>
-                      </div>
-                      <div className="dash-cc-temps">
-                        <span className="dash-cc-temp">
-                          <span className="lab">Setpoint</span>
-                          <span className="val">
-                            {u.setpoint_f != null ? `${Math.round(u.setpoint_f)}°F` : '—'}
-                          </span>
-                        </span>
-                        <span className="dash-cc-temp">
-                          <span className="lab">Return</span>
-                          <span className={`val ${alarm ? 'ret' : ''}`}>
-                            {u.return_f != null ? `${Math.round(u.return_f)}°F` : '—'}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          </section>
+    <div ref={pageRef} className="page page-wide fx-page dsh">
+      <PageHead
+        title="Dashboard"
+        sub={sub}
+        actions={(
+          <>
+            <Btn icon={<Icon name="book" size={18} />} onClick={() => setGuidesOpen(true)}>Guides</Btn>
+            <RefreshButton onRefresh={refetchAll} />
+          </>
         )}
-      </div>
+      />
 
-      {/* Accesos rápidos */}
-      <div className="dash-shortcuts">
-        {SHORTCUTS.map((s) => (
-          <button key={s.id} className="dash-shortcut" onClick={() => onNavigate(s.id)}>
-            <span className="dash-shortcut-ico">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                {s.icon}
-              </svg>
-            </span>
-            <span className="dash-shortcut-text">
-              <strong>{s.label}</strong>
-              <span>{s.desc}</span>
-            </span>
-            <svg className="dash-shortcut-arrow" viewBox="0 0 24 24" fill="none"
-              stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M5 12h14M13 6l6 6-6 6" />
-            </svg>
-          </button>
-        ))}
-      </div>
+      <section className="dsh-bento" aria-labelledby="dsh-bento-title">
+        <h2 className="sr-only" id="dsh-bento-title">Shop status</h2>
+        <ActiveCard
+          counts={c}
+          wos={wos}
+          truncated={bridge.woList.truncated}
+          now={now}
+          onRetry={refetchWos}
+        />
+        <DefectsCard intake={intake} onOpenWo={(id, el) => openWoFrom(SECTION.defects, id, el)} />
+        <PmDotCard
+          counts={c}
+          onRetry={() => {
+            if (pmQ.isError) void pmQ.refetch()
+            if (dotQ.isError) void dotQ.refetch()
+          }}
+        />
+        <WaitingCard counts={c} onRetry={refetchWos} onShowInShop={showWaiting} />
+        <ReorderCard counts={c} onRetryLow={() => { void lowQ.refetch() }} />
+        <NoTrend metrics={noHistory} />
+      </section>
 
-      <HelpCenter open={guidesOpen} onClose={() => setGuidesOpen(false)}
-        onNavigate={onNavigate} />
+      <SetupStrip setup={setupQ.data} onNavigate={onNavigate} onGuides={() => setGuidesOpen(true)} />
+
+      <Band bridge={bridge} onOpenWo={(id) => openWoFrom(SECTION.band, id)} />
+
+      <ShopFloor
+        bridge={bridge}
+        counts={c}
+        coldChain={coldChain}
+        seg={seg}
+        onSeg={setSeg}
+        now={now}
+        openWo={openWo}
+        onOpen={(id, el) => openWoFrom(SECTION.shop, id, el)}
+        onRetry={refetchWos}
+      />
+
+      <Alerts
+        state={loadState(eventsQ)}
+        events={eventsQ.data ?? NO_EVENTS}
+        error={eventsQ.error}
+        wos={wos ?? NO_WOS}
+        onRetry={() => { void eventsQ.refetch() }}
+        onOpenWo={(id, el) => openWoFrom(SECTION.alerts, id, el)}
+      />
+
+      <div id={LIVE_ID} className="sr-only" aria-live="polite" />
+
+      <WoDrawer woId={openWo} mechanics={bridge.woList.data?.mechanics ?? []} onClose={closeWo} />
+      <HelpCenter open={guidesOpen} onClose={() => setGuidesOpen(false)} onNavigate={onNavigate} />
     </div>
   )
 }

@@ -5,6 +5,10 @@ import '@fontsource-variable/geist/index.css'
 import '@fontsource-variable/geist-mono/index.css'
 import '@fontsource-variable/space-grotesk/index.css'
 import './index.css'
+// Rediseño "fusión": tokens → CSS base → shell. Van después de index.css y lo pisan por cascada.
+import './styles/tokens.css'
+import './styles/fusion.css'
+import './styles/shell.css'
 import App from './App.tsx'
 import ErrorBoundary from './components/ErrorBoundary'
 

@@ -7,6 +7,32 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.24.0] - 2026-12-14
+
+Rediseño de la app web con el estilo que eligió el dueño: la fusión de
+"maximalismo" y "bento". Solo cambia el frontend; el backend no se toca.
+
+### Cambiado
+- **Shell.** Sidebar nuevo, con el logo sin recuadro, el buscador (Ctrl K /
+  ⌘K) y un pie compacto de 2×2: tema claro, tema oscuro, salir y colapsar.
+  Colapsado queda un riel de íconos, y la lupa abre el buscador al lado.
+  Fondo de papel cuadriculado. El claro y el oscuro se rediseñaron por
+  separado; el oscuro gana contraste y proporción.
+- **Dashboard.** Arriba, la sección bento: *Active work orders* con su curva
+  de 14 días (sale de las fechas de alta y cierre de las OT), *Defects
+  without a work order* con la antigüedad de cada defecto (hoy, 1–3 días y
+  más de 3 días) y el botón *+ WO*, *PM & DOT overdue*, *Waiting on parts* y
+  *Parts to reorder*. Debajo, la banda roja *Reefer faults → work orders*,
+  *Shop floor* con sus filtros y *Alerts*.
+- **Work Orders y Cold Chain** pasan al sistema nuevo sin cambiar su lógica:
+  tarjetas, tablas, chips de etapa y prioridad, cajones, modales y gráficos.
+- Las demás pantallas todavía no se migran. Un puente de estilos las deja
+  coherentes con el shell (KPI sin placa oscura, primarios de tinta y
+  títulos de 32 px) sin fallas nuevas de contraste.
+- *Waiting on parts*, *Parts to reorder* y *PM & DOT* todavía no muestran
+  curva ni comparación con la semana anterior: el backend no guarda esa
+  historia.
+
 ## [2.23.1] - 2026-12-02
 
 ### Corregido
