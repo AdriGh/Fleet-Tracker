@@ -130,12 +130,11 @@ def _groups(rows: list[Defect], status: str,
     return [_group_row(m, status) for m in buckets.values()]
 
 
-def _open_rows(session, unit: str | None = None) -> list[Defect]:
-    q = select(Defect).where(Defect.source == SOURCE,
+def _open_rows(session) -> list[Defect]:
+    return list(session.scalars(
+        select(Defect).where(Defect.source == SOURCE,
                              Defect.status == "open")
-    if unit is not None:
-        q = q.where(Defect.unit == unit)
-    return list(session.scalars(q.order_by(Defect.id)).all())
+        .order_by(Defect.id)).all())
 
 
 def _skip(exclude_units) -> set[str]:
@@ -194,9 +193,13 @@ def stats_groups(days: int, exclude_units=()) -> list[dict]:
 
 def unit_groups(unit: str) -> list[dict]:
     """Grupos abiertos de UNA unidad, el más nuevo primero ("Reported
-    problems" del móvil)."""
+    problems" del móvil). La unidad se compara normalizada, como en la web y
+    en Fleet: "TRACTOR 300" y "Tractor 300" son la misma y suman al mismo
+    ×N."""
+    key = engine.norm(unit)
     with SessionLocal() as session:
-        groups = _groups(_open_rows(session, unit=unit), "Open")
+        rows = [d for d in _open_rows(session) if engine.norm(d.unit) == key]
+        groups = _groups(rows, "Open")
     return sorted(groups, key=lambda g: g["id"], reverse=True)
 
 

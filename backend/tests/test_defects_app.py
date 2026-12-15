@@ -551,6 +551,26 @@ def test_rereports_are_one_group():
           "grupo ×2")
 
 
+def test_driver_view_groups_unit_spellings():
+    """"Reported problems" del chofer junta las grafías de la unidad como la
+    web y Fleet ("TRACTOR 260" es "Tractor 260"): el mismo ×N en los dos
+    lados."""
+    from app.core import engine
+
+    _walk("Tractor 260", lights="Left marker light out")
+    _walk("Tractor 260", lights="Left marker light out")
+    _walk("TRACTOR 260", lights="left marker light out")
+    web = [g for g in _get("/api/dvir/open-defects")["defects"]
+           if g["source"] == "walkaround"
+           and engine.norm(g["unit"]) == "TRACTOR260"]
+    assert [g["reports"] for g in web] == [3], web
+    for spelling in ("Tractor 260", "TRACTOR 260", "tractor260"):
+        mobile = app_defects.unit_groups(spelling)
+        assert [(g["ids"], g["reports"]) for g in mobile] == \
+            [(web[0]["ids"], 3)], (spelling, mobile)
+    print("OK la vista del chofer junta las grafías de la unidad como la web")
+
+
 def _close(ids, resolution="repaired", note="WO 1042: lamp replaced",
            role="mechanic"):
     return client.post("/api/defects/close", headers=_headers(role), json={
@@ -1049,8 +1069,10 @@ def test_count_before_deploy():
     finally:
         con.close()
     rows_n, units_n, texts_n = by_slug["default"]
-    assert (rows_n, units_n) == (mine["open_rows"], mine["units"]), by_slug
-    assert texts_n >= mine["open_groups"]
+    # "filas" da lo mismo; "unidades" y "textos" son topes (el SQL no junta
+    # "TRACTOR 260" con "Tractor 260", como dice el docstring).
+    assert rows_n == mine["open_rows"], by_slug
+    assert units_n >= mine["units"] and texts_n >= mine["open_groups"]
     print("OK conteo por taller antes de desplegar (función, script y SQL)")
 
 
@@ -1063,6 +1085,7 @@ if __name__ == "__main__":
     test_display_and_group_key()
     test_app_defect_everywhere()
     test_rereports_are_one_group()
+    test_driver_view_groups_unit_spellings()
     test_close_and_reopen()
     test_reopen_from_stats_restores_the_whole_close()
     test_crossed_changes_leave_one_event()
