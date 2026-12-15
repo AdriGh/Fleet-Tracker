@@ -678,6 +678,47 @@ def test_close_and_reopen():
           "lo devuelve")
 
 
+def test_reopen_from_stats_restores_the_whole_close():
+    """Un grupo 'Resolved' de defect-stats trae todas las filas de su
+    cierre, aunque alguna sea de antes de la ventana: reabrir con esos ids
+    lo devuelve entero (×N y primer reporte)."""
+    _walk("Tractor 240", lights="Left marker light out")
+    _backdate("Tractor 240", 20)
+    old_day = (date.today() - timedelta(days=20)).isoformat()
+    _walk("Tractor 240", lights="Left marker light out")
+    group = _app_rows(_get("/api/dvir/open-defects")["defects"],
+                      "Tractor 240")[0]
+    ids = group["ids"]
+    assert group["reports"] == 2 and group["opened_at"] == old_day
+    assert _close(ids).status_code == 200
+
+    def resolved(days: int) -> list[dict]:
+        rows = _get(f"/api/dvir/defect-stats?days={days}")["defects"]
+        return [d for d in _app_rows(rows, "Tractor 240")
+                if d["status"] == "Resolved"]
+
+    rows = resolved(7)
+    assert len(rows) == 1, rows
+    assert rows[0]["ids"] == ids and rows[0]["reports"] == 2
+    assert rows[0]["opened_at"] == old_day and rows[0]["block_date"] == TODAY
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": rows[0]["ids"], "note": "Lamp still out"})
+    assert r.status_code == 200 and r.json() == \
+        {"reopened": ids, "skipped": []}
+    back = _app_rows(_get("/api/dvir/open-defects")["defects"],
+                     "Tractor 240")
+    assert [(g["ids"], g["reports"], g["opened_at"]) for g in back] == \
+        [(ids, 2, old_day)]
+
+    # Un cierre sin reportes en la ventana no aparece en ella; en una
+    # ventana más larga, sí, entero.
+    _backdate("Tractor 240", 20)
+    assert _close(ids).status_code == 200
+    assert not resolved(7)
+    assert [g["ids"] for g in resolved(30)] == [ids]
+    print("OK reabrir desde defect-stats devuelve el cierre entero")
+
+
 def test_archived_unit_is_hidden():
     """Una unidad archivada en Fleet no aparece, tampoco con los defectos
     de la app (que no traen el id del ELD)."""
@@ -947,6 +988,7 @@ if __name__ == "__main__":
     test_app_defect_everywhere()
     test_rereports_are_one_group()
     test_close_and_reopen()
+    test_reopen_from_stats_restores_the_whole_close()
     test_archived_unit_is_hidden()
     test_archived_duplicate_keeps_live_unit()
     test_implicit_demo_rows_do_not_count()

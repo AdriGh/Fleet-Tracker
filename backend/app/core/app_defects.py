@@ -156,25 +156,39 @@ def open_groups(status: str = "Open", exclude_units=()) -> list[dict]:
 
 def stats_groups(days: int, exclude_units=()) -> list[dict]:
     """Grupos de la app para defect-stats (últimos `days` días): los
-    abiertos con algún reporte en la ventana, como 'Unsafe', y los cerrados
-    que se reportaron en la ventana, como 'Resolved' (un grupo por cierre,
-    con `resolution` y `resolved_at`). En un grupo cerrado, `reports` y
-    `opened_at` cuentan solo los reportes de la ventana."""
+    abiertos con algún reporte en la ventana, como 'Unsafe', y los cierres
+    con algún reporte en la ventana, como 'Resolved' (un grupo por cierre,
+    con `resolution` y `resolved_at`).
+
+    Un grupo trae siempre TODAS sus filas (`ids`, `reports` y
+    `opened_at`), aunque alguna se haya reportado antes de la ventana:
+    reabrir con los `ids` de un 'Resolved' deshace el cierre entero y el
+    grupo vuelve con su ×N y su primer reporte."""
     cutoff = date.today() - timedelta(days=days)
     skip = _skip(exclude_units)
+
+    def visible(rows) -> list[Defect]:
+        return [d for d in rows if engine.norm(d.unit) not in skip]
+
+    def in_window(groups) -> list[dict]:
+        return [g for g in groups if g["block_date"] >= cutoff.isoformat()]
+
     with SessionLocal() as session:
-        opened = [g for g in _groups(
-            [d for d in _open_rows(session)
-             if engine.norm(d.unit) not in skip], "Unsafe")
-            if g["block_date"] >= cutoff.isoformat()]
+        opened = in_window(_groups(visible(_open_rows(session)), "Unsafe"))
+        # Las filas de un cierre comparten resolved_at: primero los cierres
+        # con algún reporte en la ventana, después todas sus filas.
+        stamps = set(session.scalars(
+            select(Defect.resolved_at).where(Defect.source == SOURCE,
+                                             Defect.status == "resolved",
+                                             Defect.block_date >= cutoff)))
+        stamps.discard(None)
         closed_rows = session.scalars(
             select(Defect).where(Defect.source == SOURCE,
                                  Defect.status == "resolved",
-                                 Defect.block_date >= cutoff)
-            .order_by(Defect.id)).all()
-        closed = _groups([d for d in closed_rows
-                          if engine.norm(d.unit) not in skip],
-                         "Resolved", by_close=True)
+                                 Defect.resolved_at.in_(stamps))
+            .order_by(Defect.id)).all() if stamps else []
+        closed = in_window(_groups(visible(closed_rows), "Resolved",
+                                   by_close=True))
         return opened + closed
 
 
