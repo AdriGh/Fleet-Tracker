@@ -27,6 +27,7 @@ import type { DriverMe, DriverUnitView, DueStatus } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp, useReducedMotion, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
+import { usePullToRefresh } from '@/lib/usePullToRefresh'
 import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn'
 
 // Espacio duro: "500 mi", "79 days" y "Dec 14" no se parten al final de una
@@ -267,6 +268,7 @@ export function DriverHome() {
     reloadUnit()
   }, [reloadMe, reloadUnit])
   useRefreshOnReturn(refresh)
+  const pull = usePullToRefresh(refresh, q.loading || view.loading)
 
   // Sesión deslizante: el server manda un token renovado.
   useEffect(() => { void refreshToken(q.data?.d.token) }, [q.data, refreshToken])
@@ -381,7 +383,7 @@ export function DriverHome() {
   }
 
   return (
-    <Screen footer={
+    <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing} footer={
       <Button title="Start inspection" iconRight="arrowRight"
         onPress={() => router.push('/inspect')} />
     }>

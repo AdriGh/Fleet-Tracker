@@ -23,6 +23,7 @@ import { hintsOf, type FleetUnit } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
+import { usePullToRefresh } from '@/lib/usePullToRefresh'
 import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn'
 
 // Espacio duro: "500 mi" y "Dec 14" no se parten al final de una línea.
@@ -109,6 +110,7 @@ function StaffHome() {
     reloadPm()
   }, [reloadFleet, reloadTires, reloadPm])
   useRefreshOnReturn(refresh)
+  const pull = usePullToRefresh(refresh, fleet.loading || tires.loading || pm.loading)
 
   if (!unit) {
     return (
@@ -163,7 +165,7 @@ function StaffHome() {
   const sub = info ? [info.year, info.make, info.model].filter(Boolean).join(' ') : ''
 
   return (
-    <Screen footer={
+    <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing} footer={
       <Button title="Start inspection" iconRight="arrowRight"
         onPress={() => router.push('/inspect')} />
     }>
