@@ -41,3 +41,26 @@ Alembic no hace falta en dev.
 - **Pendiente de H6**: migrar los `*.local.json/csv` de config/PII restantes
   a tablas/`OrgSetting`, `org_id` NOT NULL + Row-Level Security en Postgres,
   y un script de migración de datos SQLite→Postgres.
+
+## Migraciones con relleno de datos: DVIR (fases 2a y 2b)
+
+`b5e1c7d3f9a2`, `c6f2d8e4a0b3` y `d7a3e9f5b1c4` no solo cambian el esquema:
+rellenan datos con `app/core/dvir_backfill.py` (un DVIR por cada walkaround
+enviado, el enlace de los defectos viejos de la app, opened_at, fotos
+bloqueadas, corridas abandonadas y el permiso `dvir.inspect` en las orgs con
+roles propios). Antes de correrlas en producción:
+
+- **Zona del server.** Las corridas viejas guardaron sus horas en la hora
+  local del proceso que las escribió, sin zona. El relleno las pasa a UTC
+  con la zona del proceso que migra; si no es la misma (por ejemplo, el
+  contenedor corre en UTC pero los datos los escribió un server con otra
+  zona), fijala con `FLEET_SERVER_TZ=<Area/City>` al correr la migración.
+- **Log.** La migración 2a escribe en el log cuántos DVIR creó, cuántos
+  defectos enlazó, los empates que repartió por orden (defecto, unidad,
+  chofer, día y corridas) y los defectos de la app que no encontraron
+  corrida. Conviene guardarlo.
+- **`--sql`.** En modo offline sale el SQL de lo que no necesita leer datos
+  (categorías, fotos bloqueadas, abandono, permiso); los DVIR y el enlace de
+  los defectos solo se rellenan en línea.
+- En el SQLite de desarrollo lo mismo lo hace `db._migrate_dvir` al
+  arrancar, una sola vez.
