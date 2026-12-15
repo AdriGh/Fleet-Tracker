@@ -6,8 +6,10 @@
 // Recarga cuando la pestaña vuelve a estar a la vista (desde otra pestaña o
 // con "Back to my unit" al terminar la inspección) y cuando la app vuelve al
 // frente con la pestaña a la vista (en web, al volver a la pestaña del
-// navegador). La primera vez no: la pantalla ya carga al montarse. useAsync
-// conserva los datos mientras recarga, así que nada parpadea.
+// navegador). Al montarse a la vista no: la pantalla ya carga sola. Si se
+// montó sin estar a la vista (la app abrió en otra pestaña), la primera vez
+// que se ve sí recarga, porque lo que cargó al montarse puede ser viejo.
+// useAsync conserva los datos mientras recarga, así que nada parpadea.
 import { useFocusEffect, useNavigation } from 'expo-router'
 import { useCallback, useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
@@ -15,11 +17,18 @@ import { AppState } from 'react-native'
 /** `refresh` tiene que ser estable (los `reload` de useAsync lo son). */
 export function useRefreshOnReturn(refresh: () => void): void {
   const navigation = useNavigation()
-  const shown = useRef(false)
+  // Si la próxima llamada de useFocusEffect es la del montaje. Esa llega
+  // siempre después de los efectos del montaje (expo-router espera a tener
+  // la navegación cargada), así que se decide acá con la pestaña de ese
+  // momento: montada a la vista, se saltea; montada atrás, recarga.
+  const skip = useRef(true)
+  useEffect(() => {
+    skip.current = navigation.isFocused()
+  }, [navigation])
 
   useFocusEffect(useCallback(() => {
-    if (shown.current) refresh()
-    shown.current = true
+    if (skip.current) skip.current = false
+    else refresh()
   }, [refresh]))
 
   useEffect(() => {
