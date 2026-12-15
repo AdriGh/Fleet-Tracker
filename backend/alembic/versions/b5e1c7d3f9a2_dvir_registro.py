@@ -19,7 +19,8 @@ lista en el log), las categorías del formulario por defecto y opened_at de
 todos los defectos. Las horas viejas de las corridas están en la hora del
 server: FLEET_SERVER_TZ fija esa zona si el proceso que migra no la tiene.
 Con --sql solo sale el SQL de las categorías: el resto necesita leer los
-datos.
+datos y se completa después con `python -m app.core.dvir_backfill` (el SQL
+lo dice en un comentario).
 
 Espejo para el SQLite de desarrollo en db._migrate_dvir. La bajada borra la
 tabla y las columnas: los walkarounds y los defectos quedan como estaban
@@ -31,7 +32,7 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-from app.core import dvir_backfill, fleet_time
+from app.core import dvir_backfill
 
 
 revision: str = 'b5e1c7d3f9a2'
@@ -110,15 +111,12 @@ def upgrade() -> None:
                                        nullable=False, server_default=""))
 
     if op.get_context().as_sql:
-        op.get_context().impl.static_output(
-            "-- fase 2a: el relleno de los DVIR, del enlace de los defectos "
-            "y de opened_at corre solo en línea (alembic upgrade sin --sql); "
-            "acá van solo las categorías de los pasos.")
+        op.get_context().impl.static_output(dvir_backfill.OFFLINE_NOTE)
         for stmt in dvir_backfill.category_stmts():
             op.execute(stmt)
         return
-    rep = dvir_backfill.backfill_2a(op.get_bind(), fleet_time.default_name(),
-                                    fleet_time.server_zone())
+    rep = dvir_backfill.backfill_2a(op.get_bind(),
+                                    server_tz=dvir_backfill.server_zone())
     for line in rep.lines():
         log.info("fase 2a: %s", line)
 

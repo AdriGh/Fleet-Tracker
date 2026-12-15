@@ -50,6 +50,10 @@ def upgrade() -> None:
     if op.get_context().as_sql:
         for stmt in dvir_backfill.lock_stmts():
             op.execute(stmt)
+        op.get_context().impl.static_output(
+            "-- fase 2b: el corte de 24 h es la hora en que se generó este "
+            "SQL; las corridas que venzan después las marca la app al "
+            "listar.")
         op.execute(dvir_backfill.abandon_stmt())
         return
     done = dvir_backfill.backfill_2b(op.get_bind())

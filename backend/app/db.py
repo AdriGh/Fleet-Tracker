@@ -1447,7 +1447,7 @@ def _migrate_dvir(conn) -> None:
     nueva ya nace con las columnas y no tiene nada que rellenar)."""
     import logging
 
-    from .core import dvir_backfill, fleet_time
+    from .core import dvir_backfill
 
     log = logging.getLogger("app.db")
 
@@ -1474,8 +1474,8 @@ def _migrate_dvir(conn) -> None:
                 f"ALTER TABLE {table} ADD COLUMN category "
                 "VARCHAR(40) NOT NULL DEFAULT ''")
     if first_2a:
-        rep = dvir_backfill.backfill_2a(conn, fleet_time.default_name(),
-                                        fleet_time.server_zone())
+        rep = dvir_backfill.backfill_2a(
+            conn, server_tz=dvir_backfill.server_zone())
         for line in rep.lines():
             log.info("relleno de la fase 2a: %s", line)
 

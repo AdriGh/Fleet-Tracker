@@ -5,20 +5,24 @@ Lo usan las migraciones de Alembic (b5e1c7d3f9a2, c6f2d8e4a0b3 y
 d7a3e9f5b1c4) y su espejo para el SQLite de desarrollo (db._migrate).
 Trabaja sobre una conexión abierta, con SQL Core y tablas declaradas acá:
 nada de los modelos del ORM ni de la sesión de la app (una segunda conexión
-bloquea el SQLite contra la transacción de la migración). Las constantes
-quedan fijas en este archivo: si la app cambia después, una migración vieja
-sigue haciendo lo mismo. Todo se puede correr más de una vez sin efecto.
+bloquea el SQLite contra la transacción de la migración). Las constantes y
+las cuentas de horas quedan fijas en este archivo, sin importar módulos de
+la app: si la app cambia después, una migración vieja sigue haciendo lo
+mismo. Todo se puede correr más de una vez sin efecto.
 
 Fase 2a (`backfill_2a`):
   - un `dvir` por cada walkaround enviado que no tiene uno (7.1 de la
     propuesta): las horas del server pasan a UTC con su zona (R6:
     FLEET_SERVER_TZ, o la del proceso) y el día de la flota sale de la zona
-    de cada org (o la de por defecto);
+    de cada org (o la de por defecto, la hora Central);
   - el enlace de los defectos viejos de la app con su DVIR, exacto por paso
-    (etiqueta + nota) y por llanta (posición). Solo si dos corridas siguen
+    (etiqueta + nota) y por llanta (posición), con la corrida que se envió
+    el día del defecto (o, si el envío cruzó la medianoche, la que se
+    arrancó antes y se envió al día siguiente). Solo si dos corridas siguen
     empatadas se reparte en orden (corridas por submitted_at, defectos por
-    id), y esos casos quedan en el reporte (R12), igual que los defectos que
-    no encontraron corrida;
+    id), y el reporte lista cada grupo entero con su reparto (R12), igual
+    que los defectos que no encontraron corrida y los DVIR a los que les
+    faltan defectos (quedan 'unsafe');
   - las categorías de los pasos del formulario por defecto y de los de
     llantas;
   - `opened_at` de los defectos que no lo tienen: el 00:00 del día de su
@@ -27,20 +31,25 @@ Fase 2b (`backfill_2b`): las fotos de las corridas enviadas quedan
 `locked`, y las corridas abiertas hace más de 24 h pasan a 'abandoned'.
 D8 (`grant_dvir_inspect`): en las orgs que personalizaron sus roles, el
 scope dvir.inspect para los roles que tienen maint.edit o fleet.edit.
+
+Con `alembic upgrade --sql` sale solo el SQL que no necesita leer datos; lo
+que falta de la 2a se completa después con `python -m app.core.dvir_backfill`
+(desde backend/, con el DATABASE_URL de esa base): ver `main`.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import logging
+import os
 import re
+import struct
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import sqlalchemy as sa
-
-from . import fleet_time, unit_layouts
 
 log = logging.getLogger("alembic.dvir_backfill")
 
@@ -51,6 +60,18 @@ DEFAULT_CATEGORIES = {
     "tires & wheels": "Tires",
     "coupling & air lines": "Air Lines",
 }
+# El tipo de unidad de cada layout de ejes (copia de core/unit_layouts.py):
+# el paso de llantas guarda el id del layout en su `value`.
+LAYOUT_KINDS = {
+    "tractor_6x4": "truck",
+    "tractor_6x4_wide": "truck",
+    "tractor_4x2": "truck",
+    "straight_truck": "truck",
+    "trailer_tandem": "trailer",
+    "reefer_tandem": "trailer",
+    "flatbed_tandem": "trailer",
+    "chassis_tandem": "trailer",
+}
 GRANT_ROLES = ("dispatcher", "safety", "mechanic", "viewer")
 SCOPE = "dvir.inspect"
 ABANDON_AFTER = timedelta(hours=24)
@@ -58,6 +79,70 @@ _MAX_READING = 2_147_483_647
 _CHUNK = 500
 # El detalle de un defecto de llanta: "Tires - 2LI: bad, …".
 _TIRE_DETAIL = re.compile(r"^Tires - ([0-9A-Z]{1,6}): bad")
+# Forma de un nombre de zona IANA (copia de core/fleet_time.py).
+_ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+)*")
+
+
+# ----- Horas (copias de core/fleet_time.py, fijas) ---------------------------
+
+def _rule_zone(rule: str, std_offset: int, abbr: str, key: str) -> ZoneInfo:
+    """Una zona armada con su regla POSIX, sin la base de zonas del sistema
+    (la imagen del server puede no traer los alias viejos): un TZif v2 sin
+    transiciones, con la regla al pie. Vale para las fechas en que esa
+    regla rige."""
+    counts = struct.pack(">6l", 0, 0, 0, 0, 1, len(abbr) + 1)
+    head = b"TZif2" + b"\x00" * 15 + counts
+    data = struct.pack(">lBB", std_offset, 0, 0) + abbr.encode() + b"\x00"
+    blob = head + data + head + data + b"\n" + rule.encode() + b"\n"
+    return ZoneInfo.from_file(io.BytesIO(blob), key=key)
+
+
+# La zona de las orgs que no configuraron la suya: la hora Central del
+# import del ELD a la fecha de la fase 2a (V2 A), con la regla de horario de
+# verano que rige desde 2007 (las corridas son de mucho después).
+DEFAULT_ZONE = _rule_zone("CST6CDT,M3.2.0,M11.1.0", -6 * 3600, "CST",
+                          "Central")
+
+
+def _zone(name) -> ZoneInfo | None:
+    """La zona de ese nombre, o None si no es una que exista (una
+    configuración vieja o rota usa la de por defecto: nunca tumba la
+    migración)."""
+    text = str(name or "").strip()
+    if (not text or len(text) > 64 or not _ZONE_NAME.fullmatch(text)
+            or text in ("localtime", "posixrules")):
+        return None
+    try:
+        return ZoneInfo(text)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+
+
+def server_zone() -> ZoneInfo | None:
+    """La zona del server para las horas viejas de las corridas (R6):
+    FLEET_SERVER_TZ si está, si no None (la zona local del proceso)."""
+    name = os.environ.get("FLEET_SERVER_TZ", "").strip()
+    return ZoneInfo(name) if name else None
+
+
+def _local_to_utc(value: datetime | None,
+                  tz: ZoneInfo | None) -> datetime | None:
+    """Una hora del server sin zona -> UTC sin zona (`tz` None = la zona
+    local del proceso)."""
+    if value is None:
+        return None
+    aware = value.astimezone() if tz is None else value.replace(tzinfo=tz)
+    return aware.astimezone(timezone.utc).replace(tzinfo=None,
+                                                  microsecond=0)
+
+
+def _fleet_day(utc_value: datetime, tz: ZoneInfo) -> date:
+    return utc_value.replace(tzinfo=timezone.utc).astimezone(tz).date()
+
+
+def _day_start_utc(day: date, tz: ZoneInfo) -> datetime:
+    start = datetime.combine(day, time.min).replace(tzinfo=tz)
+    return start.astimezone(timezone.utc).replace(tzinfo=None)
 
 _md = sa.MetaData()
 walkaround = sa.Table(
@@ -176,34 +261,50 @@ role_scope = sa.Table(
 )
 
 
+def _n(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
 @dataclass
 class Report:
     """Lo que hizo el relleno de la fase 2a (la migración lo muestra)."""
     server_tz: str = ""
     dvirs: int = 0
     linked: int = 0
-    # Defectos que se repartieron por orden porque dos o más corridas
-    # coincidían igual (R12): {defect_id, unit, driver, day, runs, run}.
+    # Los grupos que se repartieron por orden porque dos o más corridas
+    # coincidían igual (R12): {unit, driver, day, runs, defects}, con todos
+    # los defectos de ese texto (o esa llanta) en esas corridas y la corrida
+    # que le tocó a cada uno: si el orden se equivocó en uno, se ve con cuál
+    # quedó cambiado.
     ties: list[dict] = field(default_factory=list)
     # Defectos de la app que no coinciden con ninguna corrida enviada.
     unlinked: list[int] = field(default_factory=list)
+    # DVIR con menos defectos enlazados que los que reportó la corrida:
+    # quedan 'unsafe' (no se sabe si el que falta se cerró).
+    short: list[int] = field(default_factory=list)
     steps_categorized: int = 0
     opened_at_filled: int = 0
 
     def lines(self) -> list[str]:
+        tied = sum(len(t["defects"]) for t in self.ties)
         out = [
             f"zona del server para las horas viejas: {self.server_tz}",
             f"DVIR creados: {self.dvirs}; defectos enlazados: {self.linked}",
             f"pasos con categoría: {self.steps_categorized}; opened_at "
             f"completado: {self.opened_at_filled}",
-            f"repartidos por orden (empates, R12): {len(self.ties)}",
+            f"repartidos por orden (empates, R12): "
+            f"{_n(tied, 'defecto', 'defectos')} en "
+            f"{_n(len(self.ties), 'grupo', 'grupos')}",
         ]
         for t in self.ties:
-            out.append(
-                f"  defecto {t['defect_id']} ({t['unit']}, {t['driver']}, "
-                f"{t['day']}): corridas {t['runs']} -> {t['run']}")
+            pairs = ", ".join(f"defecto {d} -> {r}" for d, r in t["defects"])
+            out.append(f"  {t['unit']}, {t['driver']}, {t['day']}: "
+                       f"corridas {t['runs']}; {pairs}")
         out.append(f"defectos de la app sin corrida: {len(self.unlinked)}"
                    + (f" {self.unlinked}" if self.unlinked else ""))
+        out.append(f"DVIR con defectos sin enlazar (quedan 'unsafe'): "
+                   f"{len(self.short)}"
+                   + (f" {self.short}" if self.short else ""))
         return out
 
 
@@ -227,16 +328,13 @@ def _settings(conn, key: str) -> dict[int, object]:
 
 def org_zones(conn) -> dict[int, ZoneInfo]:
     """La zona de la flota de cada org que la configuró (fleet_tz en
-    org_config). Las que no están usan la de por defecto."""
+    org_config). Las que no están, o tienen una que no existe, usan la de
+    por defecto."""
     out: dict[int, ZoneInfo] = {}
     for org_id, data in _settings(conn, "org_config").items():
-        name = data.get("fleet_tz") if isinstance(data, dict) else ""
-        try:
-            clean = fleet_time.clean_name(name)
-        except ValueError:
-            clean = ""
-        if clean:
-            out[org_id] = ZoneInfo(clean)
+        zone = _zone(data.get("fleet_tz") if isinstance(data, dict) else "")
+        if zone is not None:
+            out[org_id] = zone
     return out
 
 
@@ -384,12 +482,12 @@ def _new_dvir(run: dict, steps: list[dict], photos: dict[int, int],
               roles: dict[int, str], zone: ZoneInfo,
               server_tz: ZoneInfo | None, company: str) -> dict:
     signed_local = run["submitted_at"] or run["started_at"]
-    signed_at = fleet_time.local_to_utc(signed_local, server_tz)
+    signed_at = _local_to_utc(signed_local, server_tz)
     kind = "truck"
     for st in steps:
-        lay = unit_layouts.LAYOUTS.get(st["value"] or "")
-        if st["type"] == "tires" and lay:
-            kind = "trailer" if lay["kind"] == "trailer" else "truck"
+        lay_kind = LAYOUT_KINDS.get(st["value"] or "")
+        if st["type"] == "tires" and lay_kind:
+            kind = "trailer" if lay_kind == "trailer" else "truck"
             break
     signs = [st for st in steps if st["type"] == "sign"]
     has = [photos.get(st["id"], 0) > 0 for st in signs]
@@ -413,8 +511,8 @@ def _new_dvir(run: dict, steps: list[dict], photos: dict[int, int],
         "status": "unsafe" if count else "safe",
         "driver_declared": "", "defects_count": count,
         "signed_at": signed_at,
-        "fleet_day": fleet_time.fleet_day(signed_at, zone),
-        "started_at": fleet_time.local_to_utc(run["started_at"], server_tz),
+        "fleet_day": _fleet_day(signed_at, zone),
+        "started_at": _local_to_utc(run["started_at"], server_tz),
         "odometer": odometer, "prev_dvir_id": None, "prev_reviewed": None,
         "merged_into": None, "raw_status": "", "withdrawn": False,
         "created_at": signed_at,
@@ -425,19 +523,85 @@ def _local_day(value: datetime | None) -> date | None:
     return value.date() if value is not None else None
 
 
-def backfill_2a(conn, default_tz: str,
+def _pool(cands: list[dict], day: date | None, kind: str,
+          key: str) -> list[tuple[dict, dict]]:
+    """Las corridas que pueden ser la del defecto de ese día, cada una con
+    su lugar libre para ese texto (o esa llanta). El submit viejo fechaba el
+    defecto al empezar a guardar y la corrida al terminar: primero las que
+    se enviaron ese día; si ninguna, las que se arrancaron antes y se
+    enviaron al día siguiente (un envío que cruzó la medianoche)."""
+    if day is None:
+        return []
+
+    def free(cand: dict) -> dict | None:
+        return next((s for s in cand["slots"]
+                     if s["kind"] == kind and s["key"] == key), None)
+
+    same = [(c, s) for c in cands if c["day"] == day
+            for s in [free(c)] if s is not None]
+    if same:
+        return same
+    after = day + timedelta(days=1)
+    return [(c, s) for c in cands
+            if c["day"] == after
+            and (c["started"] is None or c["started"] <= day)
+            for s in [free(c)] if s is not None]
+
+
+def _tie_groups(tied: list[tuple[int, list[int], tuple]],
+                assigned: dict[tuple, list[int]], order: dict[int, int],
+                info: dict[int, tuple]) -> list[dict]:
+    """Los empates (R12) como grupos enteros: las corridas que empataron
+    para un mismo texto (o llanta) y TODOS los defectos de ese texto que
+    quedaron en ellas, cada uno con su corrida. Dos empates que comparten
+    una corrida y un texto son el mismo grupo."""
+    parent: dict[tuple, tuple] = {}
+
+    def find(node: tuple) -> tuple:
+        while parent.setdefault(node, node) != node:
+            node = parent[node]
+        return node
+
+    for _d, runs, slot in tied:
+        root = find((runs[0], slot))
+        for r in runs[1:]:
+            other = find((r, slot))
+            if other != root:
+                parent[other] = root
+    groups: dict[tuple, dict] = {}
+    for d_id, runs, slot in tied:
+        g = groups.setdefault(find((runs[0], slot)),
+                              {"slot": slot, "runs": set(), "first": d_id})
+        g["runs"].update(runs)
+        g["first"] = min(g["first"], d_id)
+    out = []
+    for g in groups.values():
+        runs = sorted(g["runs"], key=order.__getitem__)
+        pairs = sorted((d, r) for r in runs
+                       for d in assigned.get((r, g["slot"]), []))
+        unit, driver, day = info[g["first"]]
+        out.append({"unit": unit, "driver": driver,
+                    "day": day.isoformat() if day else "",
+                    "runs": runs, "defects": pairs})
+    return sorted(out, key=lambda g: g["defects"][0][0])
+
+
+def backfill_2a(conn, default_tz: ZoneInfo | str | None = None,
                 server_tz: ZoneInfo | None = None) -> Report:
     """El relleno de la fase 2a sobre `conn` (dentro de su transacción).
-    `default_tz`: la zona de las orgs que no configuraron la suya.
-    `server_tz`: la zona en que el server guardó las horas de las corridas
-    (None = la del proceso)."""
+    `default_tz`: la zona de las orgs que no configuraron la suya (None =
+    DEFAULT_ZONE, la de la fecha de la fase 2a). `server_tz`: la zona en
+    que el server guardó las horas de las corridas (None = la del
+    proceso)."""
     rep = Report(server_tz=(server_tz.key if server_tz is not None
                             else "local del proceso"))
     rep.steps_categorized = sum(conn.execute(stmt).rowcount or 0
                                 for stmt in category_stmts())
 
     zones = org_zones(conn)
-    fallback = ZoneInfo(default_tz)
+    fallback = (DEFAULT_ZONE if default_tz is None
+                else default_tz if isinstance(default_tz, ZoneInfo)
+                else ZoneInfo(default_tz))
     companies = _single_companies(conn)
     runs = _load_runs(conn)
     run_ids = [r["id"] for r in runs]
@@ -472,9 +636,12 @@ def backfill_2a(conn, default_tz: str,
         sa.select(defect.c.walkaround_step_id, defect.c.tire_pos)
         .where(defect.c.walkaround_step_id.is_not(None))).all()}
     by_key: dict[tuple, list[dict]] = {}
+    order: dict[int, int] = {}
     for r in runs:
+        order[r["id"]] = len(order)
         by_key.setdefault((r["org_id"], r["unit"], r["driver"]), []).append({
             "run": r, "day": _local_day(r["submitted_at"]),
+            "started": _local_day(r["started_at"]),
             "slots": [s for s in _slots(steps[r["id"]], bad_tires)
                       if (s["step_id"], s["tire_pos"]) not in taken],
         })
@@ -484,36 +651,30 @@ def backfill_2a(conn, default_tz: str,
         .where(defect.c.source == "walkaround", defect.c.dvir_id.is_(None))
         .order_by(defect.c.id)).all()
     updates = []
+    tied: list[tuple[int, list[int], tuple]] = []
+    assigned: dict[tuple, list[int]] = {}
+    info: dict[int, tuple] = {}
     for d_id, org_id, unit, driver, day, detail in pending:
         kind, key = _defect_key(detail)
-        # El submit viejo fechaba el defecto al empezar a guardarlo y la
-        # corrida al terminar: el envío cae ese día o, si cruzó la
-        # medianoche, el siguiente.
-        days = {day, day + timedelta(days=1)} if day else set()
-        matches = []
-        for cand in by_key.get((org_id, unit, driver), []):
-            if cand["day"] not in days:
-                continue
-            slot = next((s for s in cand["slots"]
-                         if s["kind"] == kind and s["key"] == key), None)
-            if slot is not None:
-                matches.append((cand, slot))
+        matches = _pool(by_key.get((org_id, unit, driver), []), day, kind,
+                        key)
         if not matches:
             rep.unlinked.append(d_id)
             continue
         cand, slot = matches[0]
+        run_id = cand["run"]["id"]
+        info[d_id] = (unit, driver, day)
+        assigned.setdefault((run_id, (kind, key)), []).append(d_id)
         if len(matches) > 1:
-            rep.ties.append({
-                "defect_id": d_id, "unit": unit, "driver": driver,
-                "day": day.isoformat() if day else "",
-                "runs": [c["run"]["id"] for c, _s in matches],
-                "run": cand["run"]["id"]})
+            tied.append((d_id, [c["run"]["id"] for c, _s in matches],
+                         (kind, key)))
         cand["slots"].remove(slot)
-        dvir_id = have[cand["run"]["id"]]
+        dvir_id = have[run_id]
         updates.append({
             "b_id": d_id, "b_dvir": dvir_id, "b_step": slot["step_id"],
             "b_cat": slot["category"], "b_pos": slot["tire_pos"],
             "b_opened": signed_at_of.get(dvir_id)})
+    rep.ties = _tie_groups(tied, assigned, order, info)
     if updates:
         conn.execute(
             defect.update().where(defect.c.id == sa.bindparam("b_id"))
@@ -527,7 +688,7 @@ def backfill_2a(conn, default_tz: str,
 
     # 3) Estado de los DVIR con defectos: 'resolved' si se enlazaron todos
     #    y ninguno sigue abierto (cierres de la fase 1).
-    _refresh_status(conn, [have[r["id"]] for r in runs])
+    rep.short = _refresh_status(conn, [have[r["id"]] for r in runs])
 
     # 4) opened_at de los defectos que no lo tienen (importados y de la app
     #    sin corrida): el comienzo del día de su bloque en la zona de la
@@ -537,7 +698,7 @@ def backfill_2a(conn, default_tz: str,
         .where(defect.c.opened_at.is_(None),
                defect.c.block_date.is_not(None))).all()
     for org_id, day in pairs:
-        start = fleet_time.day_start_utc(day, zones.get(org_id, fallback))
+        start = _day_start_utc(day, zones.get(org_id, fallback))
         org_cond = (defect.c.org_id.is_(None) if org_id is None
                     else defect.c.org_id == org_id)
         rep.opened_at_filled += conn.execute(
@@ -547,8 +708,11 @@ def backfill_2a(conn, default_tz: str,
     return rep
 
 
-def _refresh_status(conn, dvir_ids: list[int]) -> None:
+def _refresh_status(conn, dvir_ids: list[int]) -> list[int]:
+    """Recalcula el estado de esos DVIR. Devuelve los que tienen menos
+    defectos enlazados que los que reportó su corrida."""
     ids = sorted(set(dvir_ids))
+    short: list[int] = []
     for part in _chunks(ids):
         counts = {i: (int(n), int(o)) for i, n, o in conn.execute(
             sa.select(defect.c.dvir_id, sa.func.count(defect.c.id),
@@ -561,10 +725,13 @@ def _refresh_status(conn, dvir_ids: list[int]) -> None:
                           dvir.c.defects_count)
                 .where(dvir.c.id.in_(part))).all():
             linked, still_open = counts.get(d_id, (0, 0))
+            if result == "defects" and linked < (count or 0):
+                short.append(d_id)
             new = status_for(result, linked, still_open, count or 0)
             if new != status:
                 conn.execute(dvir.update().where(dvir.c.id == d_id)
                              .values(status=new))
+    return sorted(short)
 
 
 # ----- Fase 2b ----------------------------------------------------------------
@@ -603,7 +770,10 @@ def lock_stmts() -> list:
 
 def abandon_stmt(now: datetime | None = None):
     """Las corridas abiertas hace más de 24 h pasan a 'abandoned' (V3).
-    `started_at` es la hora del server sin zona, como `now`."""
+    `started_at` es la hora del server sin zona, como `now`. En el SQL de
+    --sql el corte queda fijo a la hora en que se generó: nunca abandona una
+    corrida de menos de 24 h al aplicarlo, y las que venzan después las
+    marca la app al listar."""
     cutoff = (now or datetime.now()) - ABANDON_AFTER
     return (walkaround.update()
             .where(walkaround.c.status == "in_progress",
@@ -646,3 +816,47 @@ def revoke_stmt():
 
 def grant_dvir_inspect(conn) -> int:
     return conn.execute(grant_stmt()).rowcount or 0
+
+
+# ----- Después de un `alembic upgrade --sql` ---------------------------------
+
+OFFLINE_NOTE = (
+    "-- fase 2a: el relleno de los DVIR, del enlace de los defectos y de "
+    "opened_at necesita leer los datos y no sale en este SQL. Después de "
+    "aplicarlo, correr una vez, desde backend/ y con el DATABASE_URL de "
+    "esta base: python -m app.core.dvir_backfill (se puede repetir sin "
+    "efecto; FLEET_SERVER_TZ fija la zona de las horas viejas si hace "
+    "falta).")
+
+
+def fill_after_offline_sql(conn) -> tuple[Report, int]:
+    """Lo que el SQL de --sql no trae: el relleno de la 2a y, con los
+    defectos ya enlazados, las fotos de esos defectos que quedan bloqueadas
+    (el SQL las bloqueó antes del enlace). Todo se puede repetir."""
+    rep = backfill_2a(conn, server_tz=server_zone())
+    locked = sum(conn.execute(stmt).rowcount or 0 for stmt in lock_stmts())
+    return rep, locked
+
+
+def main() -> int:
+    """`python -m app.core.dvir_backfill`, desde backend/: completa la base
+    a la que se le aplicó a mano el SQL de `alembic upgrade --sql` (ya en
+    d7a3e9f5b1c4 o después). Usa el mismo DATABASE_URL que la app y
+    Alembic, en una sola transacción."""
+    from .. import config
+
+    engine = sa.create_engine(config.DATABASE_URL,
+                              poolclass=sa.pool.NullPool)
+    try:
+        with engine.begin() as conn:
+            rep, locked = fill_after_offline_sql(conn)
+    finally:
+        engine.dispose()
+    for line in rep.lines():
+        print(f"fase 2a: {line}")
+    print(f"fase 2b: {locked} fotos bloqueadas")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
