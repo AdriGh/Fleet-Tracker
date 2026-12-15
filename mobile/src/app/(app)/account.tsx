@@ -143,7 +143,7 @@ export default function Account() {
             <Cell>
               <Txt>
                 Invite your drivers: make a code and send it from your phone
-                with WhatsApp or a text.
+                in a chat or a text message.
               </Txt>
               <Button size="md" icon="plus" title="Invite drivers"
                 onPress={() => router.push('/drivers')} />

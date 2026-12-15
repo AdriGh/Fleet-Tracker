@@ -7,10 +7,11 @@
 // Estilo fusión (spec §4.4 y §4.5): el personal elige la unidad en una lista
 // con buscador; con la unidad elegida ve el número en grande, el bento
 // Next PM · Open defects, la celda de llantas y "Start inspection" fijo en la
-// ActionBar. Rojo solo en el PM vencido y en las llantas malas.
+// ActionBar. Rojo solo en el PM vencido y en las llantas malas; los defectos
+// abiertos van en tinta (ya están en el taller: la cifra alcanza).
 import { router } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { Platform, Pressable, View } from 'react-native'
+import { View } from 'react-native'
 
 import { DriverHome } from '@/components/DriverHome'
 import { Bento, type BentoItem } from '@/components/myunit/Bento'
@@ -20,60 +21,35 @@ import {
 } from '@/components/ui'
 import { hintsOf, type FleetUnit } from '@/lib/api'
 import { useSession } from '@/lib/session'
-import { lines, makeStyles, sp } from '@/lib/theme'
+import { makeStyles, sp } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
 
-const NATIVE = Platform.OS !== 'web'
 // Espacio duro: "500 mi" y "Dec 14" no se parten al final de una línea.
 const NB = '\u00a0'
-
-// Solo web: el anillo de foco de la fila va por dentro (data-focus-inset en
-// la hoja de estilo de theme.ts), como en ListRow.
-const INSET_FOCUS = (Platform.OS === 'web' ? { dataSet: { focusInset: 'true' } } : {}) as object
-// Solo nativo: el contenido de la fila no se lee aparte; el botón ya lleva
-// el nombre completo ("Unit 305, …").
-const HIDE_INNER = NATIVE
-  ? { importantForAccessibility: 'no-hide-descendants', accessibilityElementsHidden: true } as const
-  : {}
 
 const shortDay = (iso: string) =>
   new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).replace(/ /g, NB)
 
-const useStyles = makeStyles((t) => ({
+const useStyles = makeStyles(() => ({
   top: { marginBottom: sp[3] },
-  pressed: { backgroundColor: t.c.hover },
-  ringIn: {
-    outlineWidth: lines.focus, outlineStyle: 'solid', outlineColor: t.c.focus, outlineOffset: -2,
-  },
   none: { minHeight: 56, justifyContent: 'center', padding: sp[4] },
 }))
 
-/** Una unidad de la lista: la fila de lista del sistema con su chevron, pero
- * con rol de botón. Elegirla cambia lo que muestra esta misma pantalla (no
- * navega), y el banco la busca como botón: ListRow con chevron sería un
- * enlace (pedido a base en PEDIDOS.md). */
+/** Una unidad de la lista: fila con chevron pero con rol de botón. Elegirla
+ * cambia lo que muestra esta misma pantalla (no navega), y el banco la busca
+ * como botón. El número va en cifras tabulares, para que 212, 305 y 4127 se
+ * alineen. */
 function UnitRow({ u, onPick, last }: {
   u: FleetUnit
   onPick: (unit: string) => void
   last: boolean
 }) {
-  const st = useStyles()
-  // Anillo de foco nativo (teclado o D-pad), con estado; en web va por CSS.
-  const [focus, setFocus] = useState(false)
   const meta = [u.make, u.model].filter(Boolean).join(' ') || u.unit_type
   return (
-    <Pressable accessibilityRole="button"
+    <ListRow role="button" title={u.unit} titleTabular meta={meta || undefined}
+      leading={u.kind === 'trailer' ? 'trailer' : 'fleet'} chevron last={last}
       accessibilityLabel={meta ? `Unit ${u.unit}, ${meta}` : `Unit ${u.unit}`}
-      onPress={() => onPick(u.unit)}
-      onFocus={NATIVE ? () => setFocus(true) : undefined}
-      onBlur={NATIVE ? () => setFocus(false) : undefined}
-      {...INSET_FOCUS}
-      style={({ pressed }) => [pressed ? st.pressed : null, focus ? st.ringIn : null]}>
-      <View {...HIDE_INNER}>
-        <ListRow title={u.unit} meta={meta || undefined}
-          leading={u.kind === 'trailer' ? 'trailer' : 'fleet'} chevron last={last} />
-      </View>
-    </Pressable>
+      onPress={() => onPick(u.unit)} />
   )
 }
 
@@ -150,18 +126,27 @@ function StaffHome() {
     }
     : {
       label: 'Next PM', icon: 'pm', tone: 'muted',
-      value: pmLoading ? 'Loading…' : 'No PM data for this unit yet.',
+      value: pmLoading ? 'Loading…' : pm.error ? 'Couldn’t load' : 'No PM data for this unit yet.',
       context: pmUnit?.pm_type || undefined,
     }
   // Defectos abiertos: ya llegan en /api/fleet (sin llamadas nuevas). Si la
   // unidad no está en la flota, no se sabe: la métrica no se muestra.
   const defectsItem: BentoItem | null = info
     ? info.open_defects > 0
-      ? { label: 'Open defects', icon: 'defects', value: `${info.open_defects} open`, tone: 'warn' }
+      ? { label: 'Open defects', icon: 'defects', value: `${info.open_defects} open`, tone: 'ink' }
       : { label: 'Open defects', icon: 'defects', value: 'None', tone: 'muted' }
     : fleetLoading
       ? { label: 'Open defects', icon: 'defects', value: 'Loading…', tone: 'muted' }
-      : null
+      : fleet.error
+        ? { label: 'Open defects', icon: 'defects', value: 'Couldn’t load', tone: 'muted' }
+        : null
+  // Si el PM o la flota no cargaron, el porqué y "Try again" van debajo del
+  // bento (la métrica solo dice "Couldn't load"). Reintenta solo lo que falló.
+  const loadError = pm.error || fleet.error
+  const retryLoad = () => {
+    if (pm.error) pm.reload()
+    if (fleet.error) fleet.reload()
+  }
   const sub = info ? [info.year, info.make, info.model].filter(Boolean).join(' ') : ''
 
   return (
@@ -178,6 +163,10 @@ function StaffHome() {
       </View>
 
       <Bento items={defectsItem ? [pmItem, defectsItem] : [pmItem]} />
+      {loadError ? (
+        <ErrorState message={loadError} onRetry={retryLoad}
+          retrying={pm.loading || fleet.loading} />
+      ) : null}
 
       {tires.error
         ? <ErrorState message={tires.error} onRetry={tires.reload} retrying={tires.loading} />

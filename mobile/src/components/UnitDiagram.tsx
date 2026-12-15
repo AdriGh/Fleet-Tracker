@@ -86,8 +86,26 @@ const useStyles = makeStyles(() => ({
     flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center',
     columnGap: sp[4], rowGap: sp[1],
   },
+  legendCol: { gap: sp[1] },
   item: { flexDirection: 'row', alignItems: 'center', gap: 6 },
 }))
+
+/** Leyenda del diagrama: en fila, debajo del dibujo, o en columna, al lado
+ * (el mapa compacto del paso de llantas). */
+export function DiagramLegend({ column }: { column?: boolean }) {
+  const { c } = useTheme()
+  const st = useStyles()
+  return (
+    <View style={column ? st.legendCol : st.legend}>
+      {LEGEND.map((l) => (
+        <View key={l.label} style={st.item}>
+          <Icon name={l.icon} size={16} color={l.color(c)} />
+          <Txt v="meta">{l.label}</Txt>
+        </View>
+      ))}
+    </View>
+  )
+}
 
 export function UnitDiagram({
   layout, tires = {}, zones = {}, selected, onSelect, width = 260,
@@ -190,16 +208,7 @@ export function UnitDiagram({
           ) : null}
         </Svg>
       </View>
-      {legend ? (
-        <View style={st.legend}>
-          {LEGEND.map((l) => (
-            <View key={l.label} style={st.item}>
-              <Icon name={l.icon} size={16} color={l.color(c)} />
-              <Txt v="meta">{l.label}</Txt>
-            </View>
-          ))}
-        </View>
-      ) : null}
+      {legend ? <DiagramLegend /> : null}
     </View>
   )
 }

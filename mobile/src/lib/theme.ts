@@ -7,9 +7,9 @@
 // (incluido null) -> claro. No hace falta un proveedor propio: el esquema del
 // sistema es global (app.json: userInterfaceStyle "automatic") y cada
 // componente que lo lee con useTheme() se vuelve a pintar cuando cambia.
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import {
-  AccessibilityInfo, Appearance, Easing, Platform, StyleSheet, useColorScheme,
+  AccessibilityInfo, Easing, Platform, StyleSheet, useColorScheme,
   type ImageStyle, type TextStyle, type ViewStyle,
 } from 'react-native'
 
@@ -45,8 +45,10 @@ export interface Palette {
   readonly activeInk: string
   readonly progressBg: string
   readonly progressInk: string
+  /** Botón de tinta (el primario): fondo, texto y borde. */
   readonly inverse: string
   readonly onInverse: string
+  readonly inverseLine: string
   readonly focus: string
   readonly scrim: string
   readonly slotLine: string
@@ -96,6 +98,7 @@ const LIGHT_C: Palette = {
   progressInk: '#ffffff',
   inverse: '#18181b',
   onInverse: '#ffffff',
+  inverseLine: '#18181b',
   focus: '#18181b',
   scrim: 'rgba(24, 24, 27, 0.40)',
   slotLine: '#c9c9cf',
@@ -112,7 +115,9 @@ const LIGHT_C: Palette = {
 
 // El oscuro se diseña aparte (spec §1.3): un escalón de luz por nivel, sin
 // bordes de celda ni sombras, selección con placa y barra, texto rojo en
-// redInk y nada de rojo o ámbar grande de fondo.
+// redInk y nada de rojo o ámbar grande de fondo. El botón de tinta no es un
+// bloque blanco (sería lo más brillante de la pantalla): es la placa
+// surface3 con borde y texto de tinta, como .fx-btn--ink de la web en oscuro.
 const DARK_C: Palette = {
   bg: '#121316',
   bar: '#17181c',
@@ -143,8 +148,9 @@ const DARK_C: Palette = {
   activeInk: '#f4f4f5',
   progressBg: '#3a3c44',
   progressInk: '#ffffff',
-  inverse: '#f4f4f5',
-  onInverse: '#121316',
+  inverse: '#33353c',
+  onInverse: '#f4f4f5',
+  inverseLine: '#f4f4f5',
   focus: '#f4f4f5',
   scrim: 'rgba(6, 6, 8, 0.62)',
   slotLine: '#3a3c43',
@@ -285,33 +291,50 @@ export function makeStyles<S extends NamedStyles>(fn: (t: Theme) => S): () => Re
   }
 }
 
-// Último valor conocido de "reducir movimiento", para que cada montaje nuevo
-// arranque con él y no con false.
-let reduceKnown = false
+// "Reducir movimiento": un solo valor para toda la app y una sola
+// suscripción a AccessibilityInfo, que se abre con el primer componente que
+// lo lee y se cierra con el último. Así cada montaje nuevo arranca con el
+// valor conocido. En web arranca ya con prefers-reduced-motion, sin esperar
+// a la promesa (sin un cuadro con movimiento al abrir).
+let reduceNow = Platform.OS === 'web'
+  && !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+const reduceListeners = new Set<() => void>()
+let reduceSub: { remove: () => void } | null = null
+
+function setReduce(v: boolean) {
+  if (v === reduceNow) return
+  reduceNow = v
+  for (const fn of reduceListeners) fn()
+}
+
+function subscribeReduce(fn: () => void): () => void {
+  reduceListeners.add(fn)
+  if (!reduceSub) {
+    reduceSub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce)
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduce, () => {})
+  }
+  return () => {
+    reduceListeners.delete(fn)
+    if (reduceListeners.size === 0 && reduceSub) {
+      reduceSub.remove()
+      reduceSub = null
+    }
+  }
+}
+
+const reduceSnapshot = () => reduceNow
 
 /** "Reducir movimiento" del sistema (AccessibilityInfo + 'reduceMotionChanged').
  * Anda en iOS, Android y web (en web lee prefers-reduced-motion). */
 export function useReducedMotion(): boolean {
-  const [on, setOn] = useState(reduceKnown)
-  useEffect(() => {
-    let alive = true
-    const set = (v: boolean) => {
-      reduceKnown = v
-      if (alive) setOn(v)
-    }
-    AccessibilityInfo.isReduceMotionEnabled().then(set, () => {})
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', set)
-    return () => {
-      alive = false
-      sub.remove()
-    }
-  }, [])
-  return on
+  return useSyncExternalStore(subscribeReduce, reduceSnapshot, reduceSnapshot)
 }
 
 /** CSS de web (spec §2.6): fondo de html/body, color-scheme, :focus-visible y
  * reduced-motion. Lo inserta una sola vez el _layout raíz. Las filas
- * (ListRow) llevan data-focus-inset y su anillo va por dentro. */
+ * (ListRow) llevan data-focus-inset y su anillo va por dentro. El
+ * scroll-margin deja lugar al anillo (2 + 2) cuando Tab lleva un control al
+ * borde de una zona con scroll (la tira de chips, por ejemplo). */
 export function webChromeCss(): string {
   const l = LIGHT_C
   const d = DARK_C
@@ -321,6 +344,7 @@ export function webChromeCss(): string {
     ':focus { outline: none; }',
     `:focus-visible { outline: 2px solid ${l.focus}; outline-offset: 2px; }`,
     '[data-focus-inset]:focus-visible { outline-offset: -2px; }',
+    '[tabindex], a, button, input, textarea, select { scroll-margin: 8px; }',
     '@media (prefers-color-scheme: dark) {',
     `  html, body, #root { background-color: ${d.bg}; }`,
     `  :focus-visible { outline-color: ${d.focus}; }`,
@@ -330,51 +354,3 @@ export function webChromeCss(): string {
     '}',
   ].join('\n')
 }
-
-// --- Puente de transición: se borra en la fase C ---
-// Las pantallas que todavía no migraron (myunit, inspect y resto, fase B)
-// leen `colors.x` en StyleSheet.create al nivel del módulo. Si estos alias
-// quedaran con los valores oscuros de antes (como pedía la spec §2.7), en
-// claro su texto #f4f4f5 caería sobre el papel y las celdas blancas nuevas y
-// no se leería. Por eso el puente toma el esquema del sistema UNA vez, al
-// cargar la app, y apunta cada clave vieja al token nuevo de ese esquema.
-// Límites, a propósito: no sigue un cambio de tema en vivo (lo no migrado se
-// actualiza al reabrir la app) y no toca los hex sueltos de esas pantallas.
-// Las claves y su forma (#rrggbb, que TireInspector concatena con alfa)
-// siguen iguales. `radius` y `space` quedan con los valores de hoy. No se
-// crean alias nuevos: cada grupo pasa a useTheme()/makeStyles al migrar y C
-// borra este bloque cuando `grep -rn "colors\.\|radius\.\|space\." src` da
-// vacío fuera de este archivo.
-function legacyColors(c: Palette) {
-  return {
-    bg: c.bg,
-    surface: c.surface,
-    surface2: c.surface2,
-    surface3: c.surface3,
-    text: c.ink,
-    muted: c.ink2,
-    border: c.line,
-    borderStrong: c.lineCtl,
-    accent: c.ink, // la selección ahora es de tinta, nunca roja (spec §0.2)
-    accentSoft: c.hover,
-    good: c.ok,
-    fair: c.warn,
-    bad: c.red,
-    info: c.ink2, // el azul se va del sistema
-    chassis: c.dgLine,
-    has: c.dgReported,
-    hasStroke: c.dgReportedLine,
-    danger: c.redInk,
-  }
-}
-
-/** @deprecated Puente de transición hasta C: claves de antes con los tokens
- * del esquema del sistema al abrir la app. Usar useTheme() o makeStyles(). */
-export const colors: Readonly<ReturnType<typeof legacyColors>> =
-  legacyColors(palettes[Appearance.getColorScheme() === 'dark' ? 'dark' : 'light'])
-
-/** @deprecated Hasta C. Usar `radii`. */
-export const radius = { sm: 10, md: 14, lg: 18 } as const
-
-/** @deprecated Hasta C. Usar `sp`. */
-export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const

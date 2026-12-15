@@ -9,7 +9,9 @@
 // grande, el bento PM · DOT, la celda de llantas, lo del taller y los
 // problemas reportados en listas, y "Start inspection" fijo en la ActionBar.
 // El rojo va solo en lo vencido y en las llantas malas: lo ya reportado
-// espera al taller y no es rojo.
+// espera al taller y no es rojo. Lo que vence pronto va en tinta: la cifra ya
+// dice cuánto falta, y el ámbar queda para lo que espera (repuestos, la
+// aprobación del taller).
 import { router } from 'expo-router'
 import { useEffect, useRef } from 'react'
 import { ScrollView, View, type ScrollViewInstance } from 'react-native'
@@ -18,11 +20,11 @@ import { Bento } from '@/components/myunit/Bento'
 import { TiresCell } from '@/components/myunit/TiresCell'
 import {
   Button, Cell, Chip, EmptyState, ErrorState, Icon, ListRow, LoadingState, Notice, Screen,
-  ScreenHeader, SectionHeader, StatusCard, Txt, type Status,
+  ScreenHeader, SectionHeader, StatusCard, Txt, type IconName, type Status,
 } from '@/components/ui'
 import type { DriverMe, DriverUnitView, DueStatus } from '@/lib/api'
 import { useSession } from '@/lib/session'
-import { makeStyles, sp, useTheme } from '@/lib/theme'
+import { makeStyles, sp, useReducedMotion, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
 
 // Espacio duro: "500 mi", "79 days" y "Dec 14" no se parten al final de una
@@ -39,7 +41,7 @@ function day(iso: string): string {
     .replace(/ /g, NB)
 }
 
-type MetricTone = 'ink' | 'urgent' | 'warn' | 'muted'
+type MetricTone = 'ink' | 'urgent' | 'muted'
 
 function pmLine(pm: DueStatus | null): { text: string; tone: MetricTone } {
   if (!pm || pm.status === 'never') {
@@ -49,8 +51,7 @@ function pmLine(pm: DueStatus | null): { text: string; tone: MetricTone } {
     return { text: 'Waiting for a mileage reading', tone: 'muted' }
   }
   if (pm.to_due < 0) return { text: `Overdue by ${mi(pm.to_due)}`, tone: 'urgent' }
-  return { text: `Due in ${mi(pm.to_due)}`,
-    tone: pm.status === 'upcoming' ? 'warn' : 'ink' }
+  return { text: `Due in ${mi(pm.to_due)}`, tone: 'ink' }
 }
 
 function dotLine(dot: DueStatus | null): { text: string; tone: MetricTone } {
@@ -70,10 +71,13 @@ const WO_STATUS: Record<string, string> = {
 }
 
 /** Chip de la orden: los mismos textos de hoy; esperar repuestos es ámbar
- * (espera) y "In progress" la placa de avance. */
-function woStatus(w: DriverUnitView['work_orders'][number]): { status: Status; label: string } {
+ * (espera), "In progress" la placa de avance y "Assigned" lleva su ícono
+ * (una persona), distinto del de "Waiting". */
+function woStatus(w: DriverUnitView['work_orders'][number]):
+  { status: Status; label: string; icon?: IconName } {
   if (w.waiting_parts) return { status: 'warn', label: 'Waiting on parts' }
   if (w.status === 'in_progress') return { status: 'progress', label: WO_STATUS.in_progress }
+  if (w.status === 'assigned') return { status: 'neutral', label: WO_STATUS.assigned, icon: 'stAssigned' }
   return { status: 'neutral', label: WO_STATUS[w.status] ?? w.status }
 }
 
@@ -81,9 +85,11 @@ const useStyles = makeStyles(() => ({
   // Cabecera de la pantalla (talleres, unidad, chips y aviso): 24 hasta la
   // primera celda.
   top: { gap: sp[3], marginBottom: sp[3] },
-  // Talleres: fila con scroll que llega a los bordes de la pantalla.
-  shops: { flexGrow: 0, marginHorizontal: -sp[4] },
-  shopsRow: { paddingHorizontal: sp[4], gap: sp[2] },
+  // Talleres: fila con scroll que llega a los bordes de la pantalla; 4 arriba
+  // y abajo (que el margen negativo devuelve) para que el anillo de foco no
+  // se recorte.
+  shops: { flexGrow: 0, marginHorizontal: -sp[4], marginVertical: -sp[1] },
+  shopsRow: { paddingHorizontal: sp[4], paddingVertical: sp[1], gap: sp[2] },
   units: { flexDirection: 'row', flexWrap: 'wrap', gap: sp[2] },
   note: { flexDirection: 'row', alignItems: 'flex-start', gap: sp[2], padding: sp[4] },
   noteIcon: { paddingTop: 2 },
@@ -112,7 +118,7 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
         <Cell pad={0} gap={0}>
           <SectionHeader inset title="At the shop" />
           {view.work_orders.map((w, i) => (
-            <ListRow key={w.id} title={w.title}
+            <ListRow key={w.id} title={w.title} titleLines={2}
               meta={w.service_date ? day(w.service_date) : undefined}
               status={woStatus(w)} last={i === view.work_orders.length - 1} />
           ))}
@@ -123,7 +129,7 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
         <Cell pad={0} gap={0}>
           <SectionHeader inset title="Reported problems" detail={`${view.open_defects} open`} />
           {view.defects.slice(0, 5).map((d) => (
-            <ListRow key={d.id} plain title={d.detail} trailing={day(d.date)}
+            <ListRow key={d.id} plain title={d.detail} titleLines={2} trailing={day(d.date)}
               accessibilityLabel={`${d.detail}, ${day(d.date)}`} />
           ))}
           <View style={st.note}>
@@ -146,29 +152,37 @@ function ShopBar({ me, shopId, onPick }: {
   onPick: (id: number) => void
 }) {
   const st = useStyles()
+  const reduce = useReducedMotion()
   // El taller elegido siempre a la vista: si su chip queda fuera de la fila
-  // (el tercero de tres, por ejemplo), la fila se corre hasta él, sin
-  // animación. Hoy los chips se parten en renglones y se ven todos.
+  // (el tercero de tres, por ejemplo), la fila se corre lo justo hasta él,
+  // sin animación. Con Tab (o el D-pad), lo mismo con el chip enfocado.
   const row = useRef<ScrollViewInstance | null>(null)
-  const box = useRef({ view: 0, right: 0 })
-  const reveal = () => {
-    const over = box.current.right + sp[4] - box.current.view
-    if (box.current.view > 0 && box.current.right > 0 && over > 0) {
-      row.current?.scrollTo({ x: over, animated: false })
-    }
+  const box = useRef<{ view: number; x: number; spots: Record<number, { x: number; w: number }> }>(
+    { view: 0, x: 0, spots: {} })
+  const reveal = (id: number | null, animated: boolean) => {
+    const b = box.current
+    const s = id == null ? undefined : b.spots[id]
+    if (!s || !b.view) return
+    const left = s.x - sp[4]
+    const right = s.x + s.w + sp[4] - b.view
+    if (left < b.x) row.current?.scrollTo({ x: Math.max(0, left), animated })
+    else if (right > b.x) row.current?.scrollTo({ x: right, animated })
   }
   if (me.shops.length < 2) return null
   return (
     <ScrollView ref={row} horizontal showsHorizontalScrollIndicator={false} style={st.shops}
       contentContainerStyle={st.shopsRow} accessibilityRole="tablist" accessibilityLabel="Shops"
-      onLayout={(e) => { box.current.view = e.nativeEvent.layout.width; reveal() }}>
+      scrollEventThrottle={16}
+      onScroll={(e) => { box.current.x = e.nativeEvent.contentOffset.x }}
+      onLayout={(e) => { box.current.view = e.nativeEvent.layout.width; reveal(shopId, false) }}>
       {me.shops.map((s) => (
-        <View key={s.id} onLayout={s.id === shopId ? (e) => {
+        <View key={s.id} onLayout={(e) => {
           const l = e.nativeEvent.layout
-          box.current.right = l.x + l.width
-          reveal()
-        } : undefined}>
+          box.current.spots[s.id] = { x: l.x, w: l.width }
+          if (s.id === shopId) reveal(s.id, false)
+        }}>
           <Chip label={s.name} selected={s.id === shopId} onPress={() => onPick(s.id)}
+            onFocus={() => reveal(s.id, !reduce)}
             meta={!s.available ? 'not on plan' : s.status !== 'active' ? 'waiting' : undefined} />
         </View>
       ))}

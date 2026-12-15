@@ -8,7 +8,7 @@
 // Fusión (spec §5): cada fase es un Screen con su ActionBar fija (los
 // botones siempre a mano) y la interfaz dice qué se manda y cuándo: las
 // fotos suben al sacarlas; los defectos llegan al taller recién al firmar y
-// enviar.
+// enviar. Lo dice ya el inicio, antes de arrancar.
 import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
 import { View, type HostInstance } from 'react-native'
@@ -19,8 +19,8 @@ import {
   EMPTY_TIRE, TireInspector, ratedCount, type TireDraft, type TireDrafts,
 } from '@/components/TireInspector'
 import {
-  Button, Cell, EmptyState, Field, FinalScreen, ListRow, Notice, ProgressSteps, Screen,
-  ScreenHeader, Segmented, type IconName,
+  Button, Cell, EmptyState, Field, FinalScreen, Icon, ListRow, Metric, Notice, ProgressSteps,
+  Screen, ScreenHeader, Segmented, Txt, type IconName,
 } from '@/components/ui'
 import {
   hintsOf, type StepResult, type UnitHints, type WalkStep, type WalkaroundRun,
@@ -28,7 +28,7 @@ import {
 import type { TireRating } from '@/lib/geometry'
 import { takePhoto } from '@/lib/photos'
 import { useSession } from '@/lib/session'
-import { makeStyles, sp } from '@/lib/theme'
+import { makeStyles, sp, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
 
 // `uris` son las fotos de este teléfono, solo para las miniaturas: no se
@@ -38,14 +38,22 @@ type StepState = {
 }
 const EMPTY: StepState = { verdict: '', value: '', note: '', photos: 0, uris: [] }
 
-// El banco de capturas reconoce el tipo de paso por estos textos: no cambian.
+// El banco de capturas reconoce el tipo de paso por el principio de estos
+// textos: ese principio no cambia. La de llantas dice el recorrido: calificar
+// cada una y pasar con "Next tire".
 const HINT: Record<WalkStep['type'], string> = {
   photo: 'Take a photo of this zone, then mark it.',
   check: 'Inspect and mark it. Add a photo if something looks off.',
   read: 'Enter the reading from the dash.',
   sign: 'Sign with your finger to close the inspection.',
-  tires: 'Walk the unit tire by tire: tap one on the diagram or use Next.',
+  tires: 'Walk the unit tire by tire: rate each one, then tap Next tire.',
 }
+
+// Qué se manda y cuándo, en el inicio (spec §5.1).
+const FACTS: { icon: IconName; text: string }[] = [
+  { icon: 'camera', text: 'Photos upload as you take them.' },
+  { icon: 'defects', text: 'Defects go to the shop when you sign off.' },
+]
 
 // La forma (check, x) va con el texto: el veredicto no depende del color.
 const VERDICTS: { value: 'ok' | 'defect'; label: string; icon: IconName; tone: 'ok' | 'urgent' }[] = [
@@ -53,11 +61,13 @@ const VERDICTS: { value: 'ok' | 'defect'; label: string; icon: IconName; tone: '
   { value: 'defect', label: 'Defect', icon: 'x', tone: 'urgent' },
 ]
 
-// Estado de cada fila de la revisión: ícono, tono y la palabra para el lector.
+// Estado de cada fila de la revisión: ícono, tono y la palabra, que va a la
+// vista al principio de la línea de abajo (el estado no depende del ícono).
+// Un defecto lleva el triángulo de defectos, no el octógono de los errores.
 type Lead = { icon: IconName; tone: 'ok' | 'urgent' | 'missing'; word: string }
 const LEAD_OK: Lead = { icon: 'check', tone: 'ok', word: 'OK' }
-const LEAD_DEFECT: Lead = { icon: 'alert', tone: 'urgent', word: 'defect' }
-const LEAD_NONE: Lead = { icon: 'circleDashed', tone: 'missing', word: 'not checked' }
+const LEAD_DEFECT: Lead = { icon: 'defects', tone: 'urgent', word: 'Defect' }
+const LEAD_NONE: Lead = { icon: 'circleDashed', tone: 'missing', word: 'Not checked' }
 
 interface UnitInfo { company: string; label: string; hints: UnitHints }
 
@@ -68,6 +78,10 @@ const useStyles = makeStyles(() => ({
   // así se ve aunque el paso sea largo.
   foot: { flex: 1, gap: sp[2] },
   footRow: { flexDirection: 'row', gap: sp[2] },
+  facts: { gap: sp[2] },
+  fact: { flexDirection: 'row', alignItems: 'flex-start', gap: sp[2] },
+  factIcon: { paddingTop: 2 },
+  grow: { flex: 1 },
   body: { gap: sp[4] },
   note: { minHeight: 96 },
   sign: { gap: sp[2] },
@@ -75,6 +89,7 @@ const useStyles = makeStyles(() => ({
 }))
 
 export default function Inspect() {
+  const t = useTheme()
   const sx = useStyles()
   const { api, unit, session, isDriver } = useSession()
   // El chofer no ve la flota (403): sus unidades salen de /api/me.
@@ -215,8 +230,19 @@ export default function Inspect() {
         <Button title="Start walkaround" onPress={begin} loading={busy}
           disabled={!isDriver && !driver.trim()} />
       }>
-        <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround"
-          sub={`Unit ${unit}${info?.label ? ` · ${info.label}` : ''}`} />
+        <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
+        <Cell>
+          <Metric label="Unit" icon={info?.hints.kind === 'trailer' ? 'trailer' : 'fleet'}
+            value={unit} context={info?.label || undefined} />
+          <View style={sx.facts}>
+            {FACTS.map((f) => (
+              <View key={f.text} style={sx.fact}>
+                <View style={sx.factIcon}><Icon name={f.icon} size={16} color={t.c.ink2} /></View>
+                <Txt v="meta" style={sx.grow}>{f.text}</Txt>
+              </View>
+            ))}
+          </View>
+        </Cell>
         {!isDriver && (
           <Field label="Driver" value={driver} onChangeText={setDriver}
             autoCapitalize="words" textContentType="name" />
@@ -230,11 +256,13 @@ export default function Inspect() {
   if (phase === 'review') {
     const walk = run.layout.walk
     let defects = 0
+    // Cada fila dice su estado con palabras: "OK · 1 photo", "Defect · nota",
+    // "10/10 rated · 1 bad", "Not checked". Las llantas van en OK solo con
+    // todas calificadas; a medias, punteadas ("3/10 rated").
     const rows = run.steps.map((s) => {
       const state = st(s.id)
       let lead = LEAD_NONE
       let meta = ''
-      let red = false
       if (s.type === 'tires') {
         const d = tiresOf(s.id)
         const nBad = walk.filter((p) => d[p]?.rating === 'bad').length
@@ -242,32 +270,30 @@ export default function Inspect() {
         const rated = ratedCount(walk, d)
         defects += nBad
         if (nBad) lead = LEAD_DEFECT
-        else if (rated) lead = LEAD_OK
-        meta = `${rated}/${walk.length}${nBad ? ` · ${nBad} bad` : ''}${nFair ? ` · ${nFair} fair` : ''}`
+        else if (rated === walk.length) lead = LEAD_OK
+        meta = rated
+          ? `${rated}/${walk.length} rated${nBad ? ` · ${nBad} bad` : ''}${nFair ? ` · ${nFair} fair` : ''}`
+          : LEAD_NONE.word
       } else if (s.type === 'read') {
-        if (state.value) {
-          lead = LEAD_OK
-          meta = `${Number(state.value).toLocaleString('en-US')} mi`
-        }
+        if (state.value) lead = LEAD_OK
+        meta = state.value ? `${Number(state.value).toLocaleString('en-US')} mi` : 'Not entered'
       } else if (s.type === 'sign') {
-        if (state.photos || strokes[s.id]?.length) {
-          lead = LEAD_OK
-          meta = 'Signed'
-        }
+        const signed = !!(state.photos || strokes[s.id]?.length)
+        if (signed) lead = LEAD_OK
+        meta = signed ? 'Signed' : 'Not signed'
       } else {
         // La nota se manda con el paso aunque quede en OK: se muestra igual,
         // en rojo solo si es un defecto.
         const photos = state.photos ? plural(state.photos, 'photo') : ''
-        meta = [state.note.trim(), photos].filter(Boolean).join(' · ')
         if (state.verdict === 'defect') {
           defects += 1
           lead = LEAD_DEFECT
-          red = true
         } else if (state.verdict === 'ok') {
           lead = LEAD_OK
         }
+        meta = [lead.word, state.note.trim(), photos].filter(Boolean).join(' · ')
       }
-      return { s, lead, meta, red }
+      return { s, lead, meta }
     })
     return (
       <Screen key="review" footer={
@@ -281,15 +307,15 @@ export default function Inspect() {
       }>
         <ScreenHeader eyebrow={`${run.unit} · review`} title="Review & submit" />
         <Cell pad={0} gap={0}>
-          {rows.map(({ s: step, lead, meta, red }, i) => (
+          {rows.map(({ s: step, lead, meta }, i) => (
             <ListRow key={step.id} title={step.label} leading={lead.icon} leadingTone={lead.tone}
-              meta={meta || undefined} metaTone={red ? 'red' : 'ink2'}
-              accessibilityLabel={[step.label, lead.word, meta].filter(Boolean).join(', ')}
+              meta={meta} metaTone={lead === LEAD_DEFECT ? 'red' : 'ink2'}
+              accessibilityLabel={`${step.label}, ${meta}`}
               last={i === rows.length - 1} />
           ))}
         </Cell>
         {defects > 0 && (
-          <Notice tone="urgent">
+          <Notice tone="urgent" icon="defects">
             {`${plural(defects, 'defect')} will be reported to the shop.`}
           </Notice>
         )}
@@ -327,6 +353,18 @@ export default function Inspect() {
   const photoEmpty = step.type === 'photo' ? 'Take photo (required)'
     : step.type === 'tires' ? 'Photo of a damaged tire (optional)'
       : 'Add photo (optional)'
+  const photoWell = (
+    <PhotoWell empty={photoEmpty} count={state.photos} uris={state.uris}
+      onPress={() => addPhoto(step)} disabled={busy} busy={busy} />
+  )
+  // Llantas opcionales sin terminar: avanzar es saltearlas, no la acción
+  // principal (lo es "Next tire", en tinta): el botón va en outline y lo dice.
+  // Mismo onPress y misma validación que "Next".
+  const walk = run.layout.walk
+  const ratedNow = step.type === 'tires' ? ratedCount(walk, tiresOf(step.id)) : 0
+  const skip = step.type === 'tires' && !step.required && ratedNow < walk.length
+  const advance = skip ? (ratedNow === 0 ? 'Skip tires' : 'Skip the rest')
+    : last ? 'Review' : 'Next'
   return (
     <Screen key={`step-${idx}`} footer={
       <View style={sx.foot}>
@@ -334,7 +372,7 @@ export default function Inspect() {
         <View style={sx.footRow}>
           <Button kind="outline" title={idx > 0 ? 'Back' : 'Cancel'}
             onPress={() => (idx > 0 ? setPhase(idx - 1) : setPhase('start'))} />
-          <Button title={last ? 'Review' : 'Next'}
+          <Button kind={skip ? 'outline' : 'ink'} title={advance}
             onPress={() => next(step, idx)} loading={busy} disabled={!canAdvance(step)} />
         </View>
       </View>
@@ -352,10 +390,9 @@ export default function Inspect() {
             onRestGood={() => restGood(step.id)} />
         )}
 
-        {(step.type === 'photo' || step.type === 'check' || step.type === 'tires') && (
-          <PhotoWell empty={photoEmpty} count={state.photos} uris={state.uris}
-            onPress={() => addPhoto(step)} disabled={busy} busy={busy} />
-        )}
+        {/* En un paso de foto, la foto va primero. En un chequeo se marca
+            primero y la foto es opcional (lo dice la pista). */}
+        {step.type === 'photo' && photoWell}
 
         {(step.type === 'photo' || step.type === 'check') && (
           <>
@@ -368,6 +405,8 @@ export default function Inspect() {
             )}
           </>
         )}
+
+        {(step.type === 'check' || step.type === 'tires') && photoWell}
 
         {step.type === 'read' && (
           <Field size="xl" label="Odometer (mi)" keyboardType="number-pad" inputMode="numeric"

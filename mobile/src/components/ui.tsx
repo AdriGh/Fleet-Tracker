@@ -18,7 +18,7 @@ import {
 import {
   AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable,
   ScrollView, Text, TextInput, View,
-  type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle,
+  type StyleProp, type TextInputProps, type TextProps, type ViewStyle,
 } from 'react-native'
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context'
 
@@ -83,12 +83,20 @@ const useStyles = makeStyles((t) => {
     },
     btnLg: { minHeight: sizes.button, paddingHorizontal: 20, paddingVertical: 10 },
     btnMd: { minHeight: sizes.buttonSm, paddingHorizontal: sp[4], paddingVertical: sp[2] },
-    btnInk: { backgroundColor: c.inverse },
+    btnInk: { backgroundColor: c.inverse, borderWidth: lines.ctl, borderColor: c.inverseLine },
     btnOutline: { backgroundColor: c.surface, borderWidth: lines.ctl, borderColor: c.lineCtl },
     btnQuiet: { backgroundColor: 'transparent' },
     btnDanger: { backgroundColor: c.surface, borderWidth: lines.ctl, borderColor: c.red },
-    btnOff: { backgroundColor: c.surface3, borderColor: c.surface3 },
-    pressInk: { opacity: 0.88 },
+    // Deshabilitado: el de tinta pasa a una placa apagada (sin el borde claro
+    // en oscuro); los de borde conservan su fondo y bajan el borde a line2.
+    // Ninguno pesa más que uno activo.
+    offInk: t.dark
+      ? { backgroundColor: c.surface2, borderColor: c.line2 }
+      : { backgroundColor: c.surface3, borderColor: c.surface3 },
+    offLine: { borderColor: c.line2 },
+    // Tinta presionada: en claro baja la opacidad; en oscuro la placa pasa a
+    // hover, como la web.
+    pressInk: t.dark ? { backgroundColor: c.hover } : { opacity: 0.88 },
     pressDanger: { backgroundColor: c.redTint },
     shift: { transform: [{ translateY: 1 }] },
     flex2: { flex: 2 },
@@ -144,6 +152,7 @@ const useStyles = makeStyles((t) => {
       borderColor: c.lineCtl, backgroundColor: 'transparent', overflow: 'hidden',
     },
     pickOn: { backgroundColor: c.activeBg, borderColor: c.activeBg },
+    pickCenter: { justifyContent: 'center' },
     pickText: { ...t.text.rowTitle, flexShrink: 1 },
 
     // Segmented y ProgressSteps
@@ -223,12 +232,15 @@ const useStyles = makeStyles((t) => {
   }
 })
 
-/** Anillo de foco nativo, con estado. En web no hace nada: va por CSS. */
-function useFocusRing() {
+/** Anillo de foco nativo, con estado. En web no hace nada: va por CSS.
+ * `extra` corre al recibir el foco en todas las plataformas. */
+function useFocusRing(extra?: () => void) {
   const [on, setOn] = useState(false)
   return {
     on: NATIVE && on,
-    handlers: NATIVE ? { onFocus: () => setOn(true), onBlur: () => setOn(false) } : {},
+    handlers: NATIVE
+      ? { onFocus: () => { setOn(true); extra?.() }, onBlur: () => setOn(false) }
+      : extra ? { onFocus: extra } : {},
   }
 }
 
@@ -334,32 +346,13 @@ export function ScreenHeader({ eyebrow, title, hero, sub, right }: {
   )
 }
 
-/** @deprecated hasta C: usar ScreenHeader o Txt v="mono". */
-export function Eyebrow({ children }: { children: ReactNode }) {
-  return <Txt v="mono">{children}</Txt>
-}
-
-/** @deprecated hasta C: usar ScreenHeader. */
-export function Title({ children }: { children: ReactNode }) {
-  return <Txt v="title" accessibilityRole="header">{children}</Txt>
-}
-
-/** @deprecated hasta C: usar Txt. `muted` -> ink2. */
-export function Body({ children, muted = false, style }: {
-  children: ReactNode
-  muted?: boolean
-  style?: StyleProp<TextStyle>
-}) {
-  return <Txt v="body" tone={muted ? 'ink2' : undefined} style={style}>{children}</Txt>
-}
-
 // --- Button ---
 /** Botón (spec §3.4). `ink` es la acción principal (una por pantalla);
  * `outline` las secundarias; `quiet` las terciarias; `danger` solo lo
  * destructivo. No hay botones de relleno rojo. */
 export function Button({
-  title, onPress, kind, size = 'lg', icon, iconRight, loading = false, disabled = false,
-  full, accessibilityLabel, accessibilityHint, testID, variant,
+  title, onPress, kind = 'ink', size = 'lg', icon, iconRight, loading = false, disabled = false,
+  full, accessibilityLabel, accessibilityHint, testID,
 }: {
   title: string
   onPress: () => void
@@ -374,17 +367,15 @@ export function Button({
   accessibilityLabel?: string
   accessibilityHint?: string
   testID?: string
-  /** @deprecated hasta C: 'primary' -> 'ink', 'ghost' -> 'outline'. */
-  variant?: 'primary' | 'ghost'
 }) {
   const t = useTheme()
   const st = useStyles()
   const reduce = useReducedMotion()
   const inBar = useContext(InActionBar)
   const ring = useFocusRing()
-  const k: ButtonKind = kind ?? (variant === 'ghost' ? 'outline' : 'ink')
+  const k = kind
   const off = disabled || loading
-  const fg = disabled ? t.c.ink2
+  const fg = disabled ? (k === 'ink' ? t.c.ink2 : t.c.ink3)
     : k === 'ink' ? t.c.onInverse
       : k === 'quiet' ? t.c.ink2
         : k === 'danger' ? t.c.redInk
@@ -411,7 +402,7 @@ export function Button({
       {...ring.handlers}
       style={({ pressed }) => [
         st.btn, size === 'md' ? st.btnMd : st.btnLg, kindStyle,
-        disabled && st.btnOff,
+        disabled && (k === 'ink' ? st.offInk : st.offLine),
         pressed && !off && [pressStyle, st.shift],
         inBar && (k === 'ink' ? st.flex2 : st.grow),
         full === true && st.selfStretch,
@@ -446,11 +437,9 @@ export function Cell({ children, pad = 16, gap = 12, style }: {
   )
 }
 
-/** @deprecated hasta C: usar Cell. */
-export const Card = Cell
-
 /** Métrica: etiqueta, 8, cifra, 8 y contexto (spec §3.5). `urgent` lleva
- * además el ícono alert; `muted` baja a h3 en ink2 ("No PM on record yet"). */
+ * además el ícono alert; `muted` es "no hay dato" ("No PM on record yet"):
+ * bodyL en ink2, para que no compita con una cifra de verdad. */
 export function Metric({ label, icon, value, tone = 'ink', size = 'lg', context, footer }: {
   label: string
   icon?: IconName
@@ -463,7 +452,7 @@ export function Metric({ label, icon, value, tone = 'ink', size = 'lg', context,
   const t = useTheme()
   const st = useStyles()
   const muted = tone === 'muted'
-  const v: TextVariant = muted ? 'h3' : size === 'md' ? 'metricSm' : 'metric'
+  const v: TextVariant = muted ? 'bodyL' : size === 'md' ? 'metricSm' : 'metric'
   const color = tone === 'urgent' ? (t.dark ? t.c.redInk : t.c.red)
     : tone === 'warn' ? t.c.warnInk
       : tone === 'ok' ? t.c.okInk
@@ -511,20 +500,29 @@ export function KeyValue({ label, value, tabular, compact, last }: {
 // --- ListRow y SectionHeader ---
 /** Fila de lista (spec §3.6): 56 o más (64 con meta), divisor con sangría
  * de 16 (52 con ícono). Sin onPress no es interactiva. Con onPress es un
- * botón, o un enlace si lleva `chevron` (navega). */
+ * botón, o un enlace si lleva `chevron` (navega); `role` manda sobre esa
+ * regla (una fila con chevron que no navega es un botón). `disabled` la
+ * apaga como al botón: no responde, el título baja a ink2 y se anuncia. */
 export function ListRow({
-  title, plain, meta, metaTone = 'ink2', leading, leadingTone = 'ink2', status, trailing,
-  onPress, chevron, selected, accessibilityLabel, accessibilityHint, last,
+  title, plain, titleTabular, titleLines, meta, metaTone = 'ink2', metaTabular, leading,
+  leadingTone = 'ink2', status, trailing, onPress, role, disabled, chevron, selected,
+  accessibilityLabel, accessibilityHint, last,
 }: {
   title: string
   plain?: boolean
+  titleTabular?: boolean
+  /** Tope de líneas del título (numberOfLines). */
+  titleLines?: number
   meta?: string
   metaTone?: 'ink2' | 'red'
+  metaTabular?: boolean
   leading?: IconName
   leadingTone?: 'ink2' | 'ok' | 'warn' | 'urgent' | 'missing'
-  status?: { status: Status; label: string }
+  status?: { status: Status; label: string; icon?: IconName }
   trailing?: string
   onPress?: () => void
+  role?: 'button' | 'link'
+  disabled?: boolean
   chevron?: boolean
   selected?: boolean
   accessibilityLabel?: string
@@ -545,14 +543,21 @@ export function ListRow({
       {leading ? <Icon name={leading} size={24} color={leadColor} /> : null}
       <View style={st.rowMain}>
         <View style={st.rowText}>
-          <Txt v="rowTitle" style={plain ? st.rowPlain : undefined}>{title}</Txt>
-          {meta ? <Txt v="meta" tone={metaTone === 'red' ? 'red' : 'ink2'}>{meta}</Txt> : null}
+          <Txt v="rowTitle" tabular={titleTabular} numberOfLines={titleLines}
+            style={[plain ? st.rowPlain : null, disabled ? { color: t.c.ink2 } : null]}>
+            {title}
+          </Txt>
+          {meta ? (
+            <Txt v="meta" tone={metaTone === 'red' ? 'red' : 'ink2'} tabular={metaTabular}>
+              {meta}
+            </Txt>
+          ) : null}
         </View>
-        {status ? <StatusChip status={status.status} label={status.label} /> : null}
+        {status ? <StatusChip status={status.status} label={status.label} icon={status.icon} /> : null}
       </View>
       {trailing ? <Txt v="meta" tabular>{trailing}</Txt> : null}
       {selected ? <Icon name="check" color={t.c.ink} /> : null}
-      {chevron ? <Icon name="chevronRight" color={t.c.ink2} /> : null}
+      {chevron ? <Icon name="chevronRight" color={disabled ? t.c.ink3 : t.c.ink2} /> : null}
       {last ? null : <View style={[st.rowDivider, leading ? st.rowDividerIcon : null]} />}
     </>
   )
@@ -566,14 +571,16 @@ export function ListRow({
   }
   return (
     <Pressable
-      accessibilityRole={chevron ? 'link' : 'button'}
+      accessibilityRole={role ?? (chevron ? 'link' : 'button')}
       accessibilityLabel={name}
       accessibilityHint={accessibilityHint}
       aria-selected={selected}
+      aria-disabled={disabled || undefined}
+      disabled={disabled}
       onPress={onPress}
       {...ring.handlers}
       {...INSET_FOCUS}
-      style={({ pressed }) => [base, pressed && st.pressHover, ring.on && st.ringIn]}>
+      style={({ pressed }) => [base, pressed && !disabled && st.pressHover, ring.on && st.ringIn]}>
       {inner}
     </Pressable>
   )
@@ -643,8 +650,13 @@ const CHIP_GLYPH: Partial<Record<Status, IconName>> = {
 
 /** Chip elegible (48 o más). Elegido: en claro, placa de tinta; en oscuro,
  * placa un escalón más clara y barra de tinta abajo. El contenedor de una
- * fila de chips lleva accessibilityRole "tablist" (o "radiogroup") y nombre. */
-export function Chip({ label, selected, onPress, role = 'tab', icon, status, meta, accessibilityLabel }: {
+ * fila de chips lleva accessibilityRole "tablist" (o "radiogroup") y nombre.
+ * `onFocus` corre en las tres plataformas (la fila con scroll lo usa para
+ * traer a la vista el chip enfocado); `align="center"` es para grillas. */
+export function Chip({
+  label, selected, onPress, role = 'tab', icon, status, meta, accessibilityLabel, onFocus,
+  align = 'start',
+}: {
   label: string
   selected: boolean
   onPress: () => void
@@ -653,10 +665,12 @@ export function Chip({ label, selected, onPress, role = 'tab', icon, status, met
   status?: Status
   meta?: string
   accessibilityLabel?: string
+  onFocus?: () => void
+  align?: 'start' | 'center'
 }) {
   const t = useTheme()
   const st = useStyles()
-  const ring = useFocusRing()
+  const ring = useFocusRing(onFocus)
   const plate = selected && !t.dark
   const fg = selected ? t.c.activeInk : t.c.ink
   const glyph = status ? CHIP_GLYPH[status] : undefined
@@ -675,8 +689,8 @@ export function Chip({ label, selected, onPress, role = 'tab', icon, status, met
       aria-selected={role !== 'radio' && !pressedRole ? selected : undefined}
       aria-pressed={pressedRole ? selected : undefined}
       onPress={onPress} {...ring.handlers}
-      style={({ pressed }) => [st.pick, selected && st.pickOn, pressed && !selected && st.pressHover,
-        ring.on && st.ring]}>
+      style={({ pressed }) => [st.pick, align === 'center' && st.pickCenter, selected && st.pickOn,
+        pressed && !selected && st.pressHover, ring.on && st.ring]}>
       {icon ? <Icon name={icon} color={fg} /> : null}
       <Text style={[st.pickText, { color: fg }]}>
         {label}
@@ -701,8 +715,9 @@ type SegOptionData<V extends string> = {
 }
 
 /** Control segmentado: grupo de radios (spec §3.8). Elegida sin tono, placa
- * de tinta (más la barra en oscuro); con tono, tinte, borde de 2 e ícono de
- * forma (check, minus, x), que no depende del color. */
+ * de tinta (más la barra en oscuro); con tono, tinte, borde de 2, barra de 3
+ * abajo del color del tono (el mismo lenguaje de "elegido" que la placa) e
+ * ícono de forma (check, minus, x), que no depende del color. */
 export function Segmented<V extends string>({ label, showLabel, options, value, onChange, size = 'lg' }: {
   label: string
   showLabel?: boolean
@@ -741,6 +756,7 @@ function SegOption<V extends string>({ option: o, checked, size, onPress }: {
         : checked ? t.c.activeInk
           : o.disabled ? t.c.ink3 : t.c.ink
   const toneStyle = tone === 'ok' ? st.segOk : tone === 'warn' ? st.segWarn : tone === 'urgent' ? st.segUrgent : null
+  const toneBar = tone === 'ok' ? t.c.ok : tone === 'warn' ? t.c.warn : tone === 'urgent' ? t.c.red : null
   const ic = tone ? TONE_GLYPH[tone] : o.icon
   return (
     <Pressable accessibilityRole="radio" accessibilityLabel={o.accessibilityLabel}
@@ -751,6 +767,7 @@ function SegOption<V extends string>({ option: o, checked, size, onPress }: {
       {ic ? <Icon name={ic} color={checked ? fg : t.c.ink2} /> : null}
       <Text style={[st.segText, { color: fg }]}>{o.label}</Text>
       {checked && !tone && t.dark ? <View style={st.selBar} /> : null}
+      {toneBar ? <View style={[st.selBar, { backgroundColor: toneBar }]} /> : null}
     </Pressable>
   )
 }
@@ -816,7 +833,7 @@ export function Field({ label, hint, error, size = 'md', hideLabel, style, onFoc
           props.multiline ? st.inputMulti : null, error ? st.inputError : null,
           focused ? st.inputFocus : null, style]}
       />
-      {error ? <ErrorText>{error}</ErrorText> : hint ? <Txt v="meta">{hint}</Txt> : null}
+      {error ? <FieldError>{error}</FieldError> : hint ? <Txt v="meta">{hint}</Txt> : null}
     </View>
   )
 }
@@ -835,14 +852,17 @@ function noticeLook(t: Theme, tone: NoticeTone): { bg: string; border: string; f
 }
 
 /** Aviso con tono (spec §3.10). warn y urgent se anuncian; urgent además es
- * una alerta. `onDismiss` agrega "OK" (quiet); `action`, un botón outline. */
-export function Notice({ tone = 'info', title, children, icon, action, onDismiss }: {
+ * una alerta. `live` anuncia también info y ok (una confirmación que aparece
+ * lejos del botón tocado). `onDismiss` agrega "OK" (quiet); `action`, un
+ * botón outline. */
+export function Notice({ tone = 'info', title, children, icon, action, onDismiss, live }: {
   tone?: NoticeTone
   title?: string
   children: ReactNode
   icon?: IconName
   action?: { label: string; onPress: () => void }
   onDismiss?: () => void
+  live?: boolean
 }) {
   const t = useTheme()
   const st = useStyles()
@@ -851,7 +871,7 @@ export function Notice({ tone = 'info', title, children, icon, action, onDismiss
   return (
     <View style={[st.notice, { backgroundColor: k.bg, borderColor: k.border }]}
       accessibilityRole={tone === 'urgent' ? 'alert' : undefined}
-      accessibilityLiveRegion={tone === 'warn' || tone === 'urgent' ? 'polite' : undefined}>
+      accessibilityLiveRegion={live || tone === 'warn' || tone === 'urgent' ? 'polite' : undefined}>
       <View style={st.noticeRow}>
         <Icon name={icon ?? k.icon} color={k.glyph} />
         <View style={st.noticeText}>
@@ -955,9 +975,9 @@ export function ErrorState({ message, onRetry, retrying, retryLabel = 'Try again
   )
 }
 
-/** @deprecated hasta C: usar Notice tone="urgent" o ErrorState. Texto redInk
- * con ícono, que se anuncia al aparecer. */
-export function ErrorText({ children }: { children: ReactNode }) {
+/** Error de un Field: texto redInk con ícono, que se anuncia al aparecer.
+ * Las pantallas usan Notice tone="urgent" o ErrorState. */
+function FieldError({ children }: { children: ReactNode }) {
   const t = useTheme()
   const st = useStyles()
   if (children == null || children === false || children === '') return null
@@ -1017,9 +1037,10 @@ export function StatusCard({ eyebrow, title, body, status, lines: facts, action,
   )
 }
 
-/** Pantalla final (spec §3.11): la marca de 72 arriba a la izquierda, el
- * título (que se anuncia una vez al montarse), la nota, los datos en una
- * celda y los botones en la ActionBar. */
+/** Pantalla final (spec §3.11): la marca de 72 arriba a la izquierda (check;
+ * con defectos, el triángulo de defectos), el título (que se anuncia una vez
+ * al montarse), la nota, los datos en una celda y los botones en la
+ * ActionBar. */
 export function FinalScreen({ status, title, note, facts, primary, secondary }: {
   status: 'ok' | 'urgent'
   title: string
@@ -1042,7 +1063,7 @@ export function FinalScreen({ status, title, note, facts, primary, secondary }: 
       </>
     }>
       <View style={[st.finalMark, { backgroundColor: ok ? t.c.okBg : t.c.redTint }]}>
-        <Icon name={ok ? 'check' : 'alert'} size={36} color={ok ? t.c.okInk : t.c.redInk} />
+        <Icon name={ok ? 'check' : 'defects'} size={36} color={ok ? t.c.okInk : t.c.redInk} />
       </View>
       <View>
         <Txt v="title" accessibilityRole="header">{title}</Txt>

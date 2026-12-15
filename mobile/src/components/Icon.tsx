@@ -141,6 +141,9 @@ const HIDDEN: HiddenProps = Platform.OS === 'web'
   ? { 'aria-hidden': true }
   : { accessible: false, importantForAccessibility: 'no-hide-descendants', accessibilityElementsHidden: true }
 
+// Un ícono no se encoge en una fila flex: mide siempre lo que dice `size`.
+const NO_SHRINK = { flexShrink: 0 } as const
+
 export function Icon({ name, size = 20, color, strokeWidth = 1.8 }: {
   name: IconName
   size?: number
@@ -152,7 +155,7 @@ export function Icon({ name, size = 20, color, strokeWidth = 1.8 }: {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={col}
       strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round"
-      pointerEvents="none" {...HIDDEN}>
+      pointerEvents="none" style={NO_SHRINK} {...HIDDEN}>
       {P[name].map((p, i) => ('d' in p
         ? <Path key={i} d={p.d} fill={p.fill ? col : 'none'} stroke={p.fill ? 'none' : col} />
         : <Circle key={i} cx={p.cx} cy={p.cy} r={p.r} strokeDasharray={p.dash} />))}

@@ -1,6 +1,6 @@
 // Personal del taller: invitar choferes desde el teléfono (v2.23). Genera
 // el código de un chofer del roster y lo manda con la hoja de compartir del
-// teléfono (WhatsApp, mensajes, email…), comparte el código del taller y
+// teléfono (chat, mensajes, email…), comparte el código del taller y
 // aprueba o rechaza pedidos. Lo mismo que Settings → Driver app en la web
 // (allá además: QR, desconectar y códigos sin usar). Pide permiso de roster
 // (tms.edit) y plan Fleet o Premium: el backend corta igual.
@@ -44,7 +44,7 @@ async function shareMessage(message: string): Promise<string> {
     if (Platform.OS === 'web' && globalThis.navigator?.clipboard) {
       try {
         await globalThis.navigator.clipboard.writeText(message)
-        return 'Message copied. Paste it in WhatsApp or a text.'
+        return 'Message copied. Paste it in a chat or a text message.'
       } catch {
         /* sin permiso para copiar: abajo */
       }
@@ -74,11 +74,11 @@ function RosterSearch({ names, label, placeholder, onPick, busy }: {
         <Field label={label} hideLabel placeholder={placeholder} value={q} onChangeText={setQ}
           autoCapitalize="none" autoCorrect={false} inputMode="search" returnKeyType="search" />
       </View>
-      {/* Mientras se hace un código, otro toque no hace nada (antes, la fila
-          quedaba deshabilitada; ListRow no tiene `disabled`: PEDIDOS.md). */}
+      {/* Elegir un chofer hace su código (no navega): rol de botón. Mientras
+          se hace uno, las filas quedan deshabilitadas y se anuncian así. */}
       {shown.map((n, i) => (
-        <ListRow key={n} title={n} chevron last={i === shown.length - 1}
-          onPress={() => { if (!busy) onPick(n) }} />
+        <ListRow key={n} role="button" title={n} chevron disabled={busy}
+          last={i === shown.length - 1} onPress={() => onPick(n)} />
       ))}
       {hits.length === 0 && (
         <View style={st.noMatch}>
@@ -157,7 +157,9 @@ export default function Drivers() {
         <LoadingState label="Loading…" />
       ) : (
         <>
-          {msg ? <Notice>{msg}</Notice> : null}
+          {/* La confirmación aparece lejos del botón tocado: región viva (en
+              web; en iOS y Android además la anuncia el efecto de arriba). */}
+          {msg ? <Notice live>{msg}</Notice> : null}
           {error ? <Notice tone="urgent">{error}</Notice> : null}
 
           {made ? (
@@ -223,7 +225,7 @@ export default function Drivers() {
                 detail={String(data.requests.length)} />
               {data.requests.map((r: DriverInviteRow, i) => (
                 <View key={r.id}>
-                  <ListRow title={r.name} last
+                  <ListRow title={r.name} last metaTabular
                     meta={`${r.phone}${r.phone_verified ? '' : ' · number not verified'}`} />
                   {approving === r.id ? (
                     <RosterSearch names={names} busy={busy}
