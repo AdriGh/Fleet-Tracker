@@ -32,8 +32,10 @@ Fusión DVIR + walkaround, fases 2a y 2b:
     condicional toma la corrida y un reenvío devuelve el mismo resultado,
     con el mismo `dvir_id`;
   - sin la foto de cada firma obligatoria no se envía, y start() agrega la
-    firma a la copia de un formulario que no tiene ninguna;
+    firma a la copia de un formulario que no tiene ninguna (o hace
+    obligatoria la que era opcional);
   - el defecto de un paso nace como "<categoría> - <etiqueta>: <nota>";
+    solo los pasos de revisar y de foto tienen OK o Defect;
   - las fotos de la corrida quedan bloqueadas al enviarla (evidence.locked);
   - solo quien la arrancó la envía, la cancela o le sube fotos, y una
     corrida abierta más de 24 h pasa a 'abandoned' (se marca al listar, al
@@ -229,7 +231,9 @@ def start(unit: str, driver: str, company: str = "", kind: str = "",
 
     Fase 2a:
       - si el formulario no tiene un paso de firma obligatorio, la copia
-        suma uno al final (sin firma no hay DVIR);
+        suma uno al final (sin firma no hay DVIR); si tiene firmas, todas
+        opcionales (un formulario de antes), en la copia la última pasa a
+        obligatoria, sin sumar otra;
       - `roster_name` (D8, "Entered by"): el personal del taller elige el
         chofer del roster del taller (tms_driver); tiene que existir, y la
         corrida queda a su nombre (y con su empresa si no viene otra). Sin
@@ -256,10 +260,14 @@ def start(unit: str, driver: str, company: str = "", kind: str = "",
             "No active workflow. Build one in Driver Workflows first.")
     abandon_stale()
     layout_id = unit_layouts.layout_for(unit, kind, unit_type, subtype)["id"]
-    steps = list(wf["steps"])
-    if not any(st["type"] == "sign" and st["required"] for st in steps):
-        steps.append({**workflows.SIGN_STEP,
-                      "pos": max(st["pos"] for st in steps) + 1})
+    steps = [dict(st) for st in wf["steps"]]
+    signs = [st for st in steps if st["type"] == "sign"]
+    if not any(st["required"] for st in signs):
+        if signs:
+            signs[-1]["required"] = True
+        else:
+            steps.append({**workflows.SIGN_STEP,
+                          "pos": max(st["pos"] for st in steps) + 1})
     with SessionLocal() as session:
         run = Walkaround(unit=unit[:64], driver=driver[:128],
                          company=company[:64],
@@ -382,6 +390,15 @@ def _clean_tires(st: WalkaroundStep, raw: list | None, n: int) -> list[dict]:
     return [rated[p] for p in order if p in rated]
 
 
+def _verdict(st: WalkaroundStep, r: dict) -> str:
+    """El veredicto que vale para un paso: solo los de revisar ('check') y
+    de foto ('photo') tienen OK o Defect. En la firma y en la lectura se
+    ignora (no dan defectos: la foto de la firma no pasa a un defecto)."""
+    if st.type not in ("check", "photo"):
+        return ""
+    return str(r.get("verdict", "")).strip()
+
+
 def _validate(steps: list[WalkaroundStep], by_id: dict[int, dict],
               photo_counts: dict[int, int]) -> dict[int, list[dict]]:
     """Fail-first: el primer paso inválido corta el submit entero con el
@@ -390,7 +407,7 @@ def _validate(steps: list[WalkaroundStep], by_id: dict[int, dict],
     tires_by_step: dict[int, list[dict]] = {}
     for st in steps:
         r = by_id.get(st.id, {})
-        verdict = str(r.get("verdict", "")).strip()
+        verdict = _verdict(st, r)
         value = str(r.get("value", "")).strip()
         n = st.pos + 1
         if st.type == "tires":
@@ -438,12 +455,16 @@ def _step_detail(st: WalkaroundStep) -> tuple[str, str]:
     """(detalle, categoría) del defecto de un paso. Con categoría (la del
     paso, o la del formulario por defecto en las corridas de antes de la
     fase 2a): "<categoría> - <etiqueta>: <nota>", que la web ubica en el
-    diagrama. Sin categoría queda como antes: "<etiqueta> — <nota>"."""
+    diagrama. Sin categoría queda como antes: "<etiqueta> — <nota>".
+    Sin ';' (la web parte el detalle en ítems por ';', como en las notas de
+    las llantas): el paso guarda la nota tal como se escribió."""
     category = workflows.step_category(st.type, st.label, st.category or "")
+    label = (st.label or "").replace(";", ",")
+    note = (st.note or "").replace(";", ",")
     if category:
-        detail = f"{category} - {st.label}"
-        return (f"{detail}: {st.note}" if st.note else detail), category
-    return (f"{st.label} — {st.note}" if st.note else st.label), ""
+        detail = f"{category} - {label}"
+        return (f"{detail}: {note}" if note else detail), category
+    return (f"{label} — {note}" if note else label), ""
 
 
 def _signed(steps: list[WalkaroundStep], photo_counts: dict[int, int]) -> bool:
@@ -464,6 +485,98 @@ def _replay(session, run: Walkaround) -> dict:
     return out
 
 
+def _after_conflict(session, run: Walkaround) -> dict:
+    """El envío chocó con el índice único de dvir.walkaround_id: la corrida
+    ya tiene un DVIR. Se deshace todo, la toma de la corrida incluida, y se
+    mira cómo quedó: si otro envío la terminó, su resultado; si sigue
+    abierta, 409 (ese DVIR no se pisa ni se duplica)."""
+    session.rollback()
+    session.refresh(run)
+    if run.status == "submitted":
+        return _replay(session, run)
+    if run.status != "in_progress":
+        raise _closed(run.status)
+    raise RunError("This walkaround already has a DVIR.", 409)
+
+
+def _materialize(session, run: Walkaround, steps: list[WalkaroundStep],
+                 tires_by_step: dict[int, list[dict]],
+                 photo_counts: dict[int, int], *, unit_kind: str,
+                 company: str, tz, now: datetime,
+                 actor_id: int | None) -> None:
+    """El DVIR de la corrida, sus defectos y las fotos bloqueadas, dentro
+    de la transacción del envío (el caller hace el commit)."""
+    reading = next((v for v in (_reading(st.value) for st in steps
+                                if st.type == "read") if v), None)
+    dv = dvirs.new_for_run(
+        session, run, unit_kind=unit_kind,
+        signed=_signed(steps, photo_counts), odometer=reading,
+        company=company, tz=tz, actor_id=actor_id)
+
+    # Materializar defectos: una fila REAL en `defect` por paso fallado.
+    # Denormalizada como las importadas (company/fecha/driver/unit) para
+    # que fluya por Defects → WO sin caso especial. block_id NULL +
+    # source 'walkaround' = su certificado de origen. Desde la fase 2a
+    # cuelga de su DVIR y la fecha es el día de la flota (fleet_tz), no
+    # el del server.
+    day = dv.fleet_day
+    label = f"{day.month}.{day.day}"
+    created: list[int] = []
+
+    def _defect(detail: str, step: WalkaroundStep, category: str,
+                tire_pos: str = "") -> Defect:
+        d = Defect(org_id=run.org_id, block_id=None, source="walkaround",
+                   company=run.company, block_date=day,
+                   date_label=label, driver=run.driver, unit=run.unit,
+                   unit_kind=unit_kind,
+                   dvir_type="Pre-trip (walkaround)", status="open",
+                   detail=detail, mechanic="", mechanic_notes="",
+                   dvir_id=dv.id, walkaround_step_id=step.id,
+                   category=category, tire_pos=tire_pos,
+                   opened_at=dv.signed_at)
+        session.add(d)
+        session.flush()
+        created.append(d.id)
+        return d
+
+    for st in steps:
+        if st.type == "tires":
+            # Historial por llanta + un defecto por cada 'bad'. Las
+            # fotos del paso siguen al primer defecto de llanta.
+            photos_moved = False
+            for t in tires_by_step.get(st.id, []):
+                session.add(WalkaroundTire(
+                    walkaround_id=run.id, step_id=st.id, unit=run.unit,
+                    position=t["pos"], rating=t["rating"],
+                    tread_32nds=t["tread"], note=t["note"],
+                    recorded_at=now))
+                if t["rating"] != "bad":
+                    continue
+                d = _defect(_tire_defect_detail(t), st,
+                            workflows.TIRES_CATEGORY, t["pos"])
+                if not photos_moved:
+                    evidence.reparent("walkstep", st.id, "defect", d.id,
+                                      session=session)
+                    photos_moved = True
+            continue
+        if st.verdict != "defect":
+            continue
+        detail, category = _step_detail(st)
+        d = _defect(detail, st, category)
+        # Misma sesión: una segunda sesión de escritura deadlockea
+        # SQLite contra la transacción abierta de este submit.
+        evidence.reparent("walkstep", st.id, "defect", d.id,
+                          session=session)
+
+    dvirs.finish(dv, len(created))
+    # Fase 2b: las fotos de la corrida (firma y pasos OK incluidos, y
+    # las que pasaron a sus defectos) quedan como parte del DVIR.
+    evidence.lock_run_photos(session, [s.id for s in steps], created)
+    run.status = "submitted"
+    run.submitted_at = now
+    run.defects_created = len(created)
+
+
 def submit(run_id: int, results: list[dict],
            actor_id: int | None = None) -> dict:
     """Valida y materializa la corrida. Devuelve el resumen final, con el
@@ -475,7 +588,8 @@ def submit(run_id: int, results: list[dict],
     a la vez no dan un 500 (el segundo espera al primero y devuelve lo
     mismo). Si la validación falla no queda nada: la toma se deshace con el
     resto. RunError con status: 404, 403 (corrida de otro) o 409
-    (cancelada o abandonada); ValueError (400) si falta algo."""
+    (cancelada, abandonada, o con un DVIR que ya existe: el índice único de
+    dvir.walkaround_id); ValueError (400) si falta algo."""
     by_id = {int(r.get("step_id", 0)): r for r in (results or [])}
     # Lo que se lee de la config del taller, antes de abrir la escritura.
     tz = org_config.fleet_tz()
@@ -532,89 +646,19 @@ def submit(run_id: int, results: list[dict],
                 st.note = (f"{len(tires)} rated · {bad} bad · {fair} fair"
                            if tires else "")
                 continue
-            st.verdict = str(r.get("verdict", "")).strip()[:8]
+            st.verdict = _verdict(st, r)[:8]
             st.value = str(r.get("value", "")).strip()[:40]
             st.note = str(r.get("note", "")).strip()[:300]
 
-        reading = next((v for v in (_reading(st.value) for st in steps
-                                    if st.type == "read") if v), None)
-        dv = dvirs.new_for_run(
-            session, run, unit_kind=unit_kind,
-            signed=_signed(steps, photo_counts), odometer=reading,
-            company=company, tz=tz)
-
-        # Materializar defectos: una fila REAL en `defect` por paso fallado.
-        # Denormalizada como las importadas (company/fecha/driver/unit) para
-        # que fluya por Defects → WO sin caso especial. block_id NULL +
-        # source 'walkaround' = su certificado de origen. Desde la fase 2a
-        # cuelga de su DVIR y la fecha es el día de la flota (fleet_tz), no
-        # el del server.
-        day = dv.fleet_day
-        label = f"{day.month}.{day.day}"
-        created: list[int] = []
-
-        def _defect(detail: str, step: WalkaroundStep, category: str,
-                    tire_pos: str = "") -> Defect:
-            d = Defect(org_id=run.org_id, block_id=None, source="walkaround",
-                       company=run.company, block_date=day,
-                       date_label=label, driver=run.driver, unit=run.unit,
-                       unit_kind=unit_kind,
-                       dvir_type="Pre-trip (walkaround)", status="open",
-                       detail=detail, mechanic="", mechanic_notes="",
-                       dvir_id=dv.id, walkaround_step_id=step.id,
-                       category=category, tire_pos=tire_pos,
-                       opened_at=dv.signed_at)
-            session.add(d)
-            session.flush()
-            created.append(d.id)
-            return d
-
-        for st in steps:
-            if st.type == "tires":
-                # Historial por llanta + un defecto por cada 'bad'. Las
-                # fotos del paso siguen al primer defecto de llanta.
-                photos_moved = False
-                for t in tires_by_step.get(st.id, []):
-                    session.add(WalkaroundTire(
-                        walkaround_id=run.id, step_id=st.id, unit=run.unit,
-                        position=t["pos"], rating=t["rating"],
-                        tread_32nds=t["tread"], note=t["note"],
-                        recorded_at=now))
-                    if t["rating"] != "bad":
-                        continue
-                    d = _defect(_tire_defect_detail(t), st,
-                                workflows.TIRES_CATEGORY, t["pos"])
-                    if not photos_moved:
-                        evidence.reparent("walkstep", st.id, "defect", d.id,
-                                          session=session)
-                        photos_moved = True
-                continue
-            if st.verdict != "defect":
-                continue
-            detail, category = _step_detail(st)
-            d = _defect(detail, st, category)
-            # Misma sesión: una segunda sesión de escritura deadlockea
-            # SQLite contra la transacción abierta de este submit.
-            evidence.reparent("walkstep", st.id, "defect", d.id,
-                              session=session)
-
-        dvirs.finish(dv, len(created))
-        # Fase 2b: las fotos de la corrida (firma y pasos OK incluidos, y
-        # las que pasaron a sus defectos) quedan como parte del DVIR.
-        evidence.lock_run_photos(session, [s.id for s in steps], created)
-        run.status = "submitted"
-        run.submitted_at = now
-        run.defects_created = len(created)
         try:
+            _materialize(session, run, steps, tires_by_step, photo_counts,
+                         unit_kind=unit_kind, company=company, tz=tz,
+                         now=now, actor_id=actor_id)
             session.commit()
         except IntegrityError:
-            # Respaldo: el índice único de dvir.walkaround_id. Si otro envío
-            # ya dejó su DVIR, se devuelve ese.
-            session.rollback()
-            session.refresh(run)
-            if run.status == "submitted":
-                return _replay(session, run)
-            raise
+            # Respaldo: el índice único de dvir.walkaround_id salta en el
+            # INSERT del DVIR (al hacer flush, no en el commit).
+            return _after_conflict(session, run)
 
         # Odómetro DESPUÉS del commit del run: log_reading maneja su propia
         # sesión y es idempotente por día — si falla no debe deshacer la
@@ -661,15 +705,20 @@ def latest_tires(unit: str, scan: int = 500) -> dict[str, dict]:
     return out
 
 
-def recent(limit: int = 8, user_id: int | None = None) -> list[dict]:
+def recent(limit: int = 8, user_id: int | None = None,
+           include_closed: bool = True) -> list[dict]:
     """Últimas corridas para la pantalla de inicio (quién inspeccionó qué).
     Con `user_id`, solo las de ese usuario (historial del chofer). Antes de
-    listar, las abiertas hace más de 24 h pasan a 'abandoned' (V3)."""
+    listar, las abiertas hace más de 24 h pasan a 'abandoned' (V3). Sin
+    `include_closed`, solo las abiertas y las enviadas: la lista vieja de
+    la web muestra como "in progress" todo lo que no es 'submitted'."""
     abandon_stale()
     with SessionLocal() as session:
         q = select(Walkaround)
         if user_id is not None:
             q = q.where(Walkaround.user_id == user_id)
+        if not include_closed:
+            q = q.where(Walkaround.status.in_(("in_progress", "submitted")))
         runs = session.scalars(
             q.order_by(Walkaround.id.desc()).limit(limit)).all()
         ids = [r.id for r in runs]

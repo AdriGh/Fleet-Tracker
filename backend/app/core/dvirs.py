@@ -118,27 +118,43 @@ def roster() -> list[dict]:
         return [_roster_dict(r) for r in rows]
 
 
+def _spaced(text: str) -> str:
+    return " ".join(str(text or "").split())
+
+
 def roster_entry(name: str) -> dict | None:
-    """El chofer del roster con ese nombre (espacios normalizados), o
-    None."""
-    text = " ".join(str(name or "").split())
+    """El chofer del roster con ese nombre, o None. Primero el nombre tal
+    cual (sin los espacios de los bordes, como lo guarda el roster): así se
+    elige uno que trae dos espacios o un espacio duro, como lo devuelve
+    /dvirs/roster. Si no, con los espacios normalizados de los dos lados,
+    y solo si eso apunta a un chofer: dos que se distinguen solo por los
+    espacios no se adivinan."""
+    raw = str(name or "").strip()
+    text = _spaced(raw)
     if not text:
         return None
     with SessionLocal() as session:
         row = session.scalars(
-            _roster_query().where(TmsDriver.name == text)).first()
+            _roster_query().where(TmsDriver.name == raw)).first()
+        if row is None:
+            found = [r for r in session.scalars(_roster_query()).all()
+                     if _spaced(r.name) == text]
+            row = found[0] if len(found) == 1 else None
         return None if row is None else _roster_dict(row)
 
 
 # ----- Al enviar ------------------------------------------------------------
 
 def new_for_run(session, run: Walkaround, *, unit_kind: str, signed: bool,
-                odometer: int | None, company: str, tz) -> Dvir:
+                odometer: int | None, company: str, tz,
+                actor_id: int | None = None) -> Dvir:
     """El DVIR de una corrida que se está enviando, dentro de la transacción
     del submit (con id: sus defectos lo necesitan). Nace 'safe'; `finish`
-    le pone el resultado cuando ya se crearon los defectos."""
+    le pone el resultado cuando ya se crearon los defectos. Una corrida web
+    de antes de la fase 2b no tiene dueño: queda como "Entered by" quien
+    la envía (`actor_id`)."""
     signed_at = fleet_time.utc_now()
-    driver_uid, entered_uid = signer_ids(session, run.user_id)
+    driver_uid, entered_uid = signer_ids(session, run.user_id or actor_id)
     dv = Dvir(
         org_id=run.org_id, source="app", walkaround_id=run.id,
         company=(run.company or company or "")[:64], driver=run.driver,

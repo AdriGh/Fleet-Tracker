@@ -2984,11 +2984,13 @@ def _run_error(exc: walkarounds.RunError) -> HTTPException:
 
 
 @router.get("/walkarounds/recent")
-def walkarounds_recent():
+def walkarounds_recent(include_closed: bool = False):
     """Últimas corridas (pantalla de inicio del walkaround). Literal ANTES
     de /{run_id} — mismo porqué que /workflows/active. Las abiertas hace más
-    de 24 h pasan a 'abandoned' al listar (V3)."""
-    return {"walkarounds": walkarounds.recent()}
+    de 24 h pasan a 'abandoned' al listar (V3). Las canceladas y las
+    abandonadas vienen solo con ?include_closed=1: la lista de antes muestra
+    como "in progress" todo lo que no es 'submitted'."""
+    return {"walkarounds": walkarounds.recent(include_closed=include_closed)}
 
 
 @router.post("/walkarounds")
