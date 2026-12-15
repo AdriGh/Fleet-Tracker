@@ -3,42 +3,81 @@
 // v2.23: el CHOFER invitado por su taller ve solo sus unidades asignadas
 // (components/DriverHome.tsx, /api/me/*); el personal del taller elige
 // cualquier unidad de la flota (abajo).
+//
+// Estilo fusión (spec §4.4 y §4.5): el personal elige la unidad en una lista
+// con buscador; con la unidad elegida ve el número en grande, el bento
+// Next PM · Open defects, la celda de llantas y "Start inspection" fijo en la
+// ActionBar. Rojo solo en el PM vencido y en las llantas malas; los defectos
+// abiertos van en tinta (ya están en el taller: la cifra alcanza).
 import { router } from 'expo-router'
 import { useMemo, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { View } from 'react-native'
 
 import { DriverHome } from '@/components/DriverHome'
-import { UnitDiagram } from '@/components/UnitDiagram'
-import { Body, Button, Card, ErrorText, Eyebrow, Screen, Title } from '@/components/ui'
+import { Bento, type BentoItem } from '@/components/myunit/Bento'
+import { TiresCell } from '@/components/myunit/TiresCell'
+import {
+  Button, Cell, ErrorState, Field, ListRow, LoadingState, Screen, ScreenHeader, Txt,
+} from '@/components/ui'
 import { hintsOf, type FleetUnit } from '@/lib/api'
-import type { TireMap } from '@/lib/geometry'
 import { useSession } from '@/lib/session'
-import { colors, radius } from '@/lib/theme'
+import { makeStyles, sp } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
+
+// Espacio duro: "500 mi" y "Dec 14" no se parten al final de una línea.
+const NB = '\u00a0'
+
+const shortDay = (iso: string) =>
+  new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).replace(/ /g, NB)
+
+const useStyles = makeStyles(() => ({
+  top: { marginBottom: sp[3] },
+  none: { minHeight: 56, justifyContent: 'center', padding: sp[4] },
+}))
+
+/** Una unidad de la lista: fila con chevron pero con rol de botón. Elegirla
+ * cambia lo que muestra esta misma pantalla (no navega), y el banco la busca
+ * como botón. El número va en cifras tabulares, para que 212, 305 y 4127 se
+ * alineen. */
+function UnitRow({ u, onPick, last }: {
+  u: FleetUnit
+  onPick: (unit: string) => void
+  last: boolean
+}) {
+  const meta = [u.make, u.model].filter(Boolean).join(' ') || u.unit_type
+  return (
+    <ListRow role="button" title={u.unit} titleTabular meta={meta || undefined}
+      leading={u.kind === 'trailer' ? 'trailer' : 'fleet'} chevron last={last}
+      accessibilityLabel={meta ? `Unit ${u.unit}, ${meta}` : `Unit ${u.unit}`}
+      onPress={() => onPick(u.unit)} />
+  )
+}
 
 function UnitPicker({ units, onPick }: {
   units: FleetUnit[]
   onPick: (u: string) => void
 }) {
+  const st = useStyles()
   const [q, setQ] = useState('')
   const list = units.filter((u) => !u.archived
     && `${u.unit} ${u.make} ${u.model}`.toLowerCase().includes(q.toLowerCase()))
+  const shown = list.slice(0, 40)
   return (
-    <Card>
-      <Body>Which unit are you driving?</Body>
-      <TextInput placeholder="Search unit, make or model" value={q} onChangeText={setQ}
-        placeholderTextColor={colors.muted} style={st.search} autoCorrect={false} />
-      {list.slice(0, 40).map((u) => (
-        <Pressable key={u.id || u.unit} onPress={() => onPick(u.unit)}
-          accessibilityRole="button" style={st.row}>
-          <Text style={st.rowUnit}>{u.unit}</Text>
-          <Text style={st.rowMeta}>
-            {[u.make, u.model].filter(Boolean).join(' ') || u.unit_type}
-          </Text>
-        </Pressable>
-      ))}
-      {list.length === 0 && <Body muted>No units match.</Body>}
-    </Card>
+    <>
+      <Field label="Which unit are you driving?" placeholder="Search unit, make or model"
+        value={q} onChangeText={setQ} inputMode="search" autoCapitalize="none"
+        autoCorrect={false} returnKeyType="search" />
+      <Cell pad={0} gap={0}>
+        {shown.map((u, i) => (
+          <UnitRow key={u.id || u.unit} u={u} onPick={onPick} last={i === shown.length - 1} />
+        ))}
+        {list.length === 0 ? (
+          <View style={st.none}>
+            <Txt v="meta">No units match.</Txt>
+          </View>
+        ) : null}
+      </Cell>
+    </>
   )
 }
 
@@ -49,6 +88,7 @@ export default function MyUnit() {
 
 function StaffHome() {
   const { api, unit, setUnit } = useSession()
+  const st = useStyles()
   const fleet = useAsync(() => api.fleet(), [api])
   const info = useMemo(
     () => (fleet.data ?? []).find((u) => u.unit === unit), [fleet.data, unit])
@@ -60,89 +100,82 @@ function StaffHome() {
   if (!unit) {
     return (
       <Screen>
-        <Eyebrow>My unit</Eyebrow>
-        <Title>Pick your unit</Title>
-        {fleet.error ? <ErrorText>{fleet.error}</ErrorText> : null}
-        {fleet.data && <UnitPicker units={fleet.data} onPick={(u) => setUnit(u)} />}
-        {fleet.loading && <Body muted>Loading the fleet…</Body>}
+        <ScreenHeader eyebrow="My unit" title="Pick your unit" />
+        {fleet.error
+          ? <ErrorState message={fleet.error} onRetry={fleet.reload} retrying={fleet.loading} />
+          : null}
+        {fleet.data ? <UnitPicker units={fleet.data} onPick={(u) => void setUnit(u)} />
+          : !fleet.error && <LoadingState label="Loading the fleet…" shape="list" />}
       </Screen>
     )
   }
 
-  const map: TireMap = {}
-  let last = ''
-  for (const p of tires.data?.layout.walk ?? []) {
-    const t = tires.data?.tires[p]
-    if (!t) continue
-    map[p] = t
-    if (t.at && t.at > last) last = t.at
+  // Antes de la primera respuesta también es "cargando" (useAsync arranca
+  // en false hasta que corre su efecto).
+  const pmLoading = pm.loading || (!pm.data && !pm.error)
+  const fleetLoading = fleet.loading || (!fleet.data && !fleet.error)
+
+  const pmItem: BentoItem = pmUnit && pmUnit.remaining != null
+    ? {
+      label: 'Next PM', icon: 'pm',
+      value: pmUnit.remaining < 0
+        ? `Overdue by ${Math.abs(pmUnit.remaining).toLocaleString('en-US')}${NB}mi`
+        : `Due in ${pmUnit.remaining.toLocaleString('en-US')}${NB}mi`,
+      tone: pmUnit.remaining < 0 ? 'urgent' : 'ink',
+      context: pmUnit.pm_type || undefined,
+    }
+    : {
+      label: 'Next PM', icon: 'pm', tone: 'muted',
+      value: pmLoading ? 'Loading…' : pm.error ? 'Couldn’t load' : 'No PM data for this unit yet.',
+      context: pmUnit?.pm_type || undefined,
+    }
+  // Defectos abiertos: ya llegan en /api/fleet (sin llamadas nuevas). Si la
+  // unidad no está en la flota, no se sabe: la métrica no se muestra.
+  const defectsItem: BentoItem | null = info
+    ? info.open_defects > 0
+      ? { label: 'Open defects', icon: 'defects', value: `${info.open_defects} open`, tone: 'ink' }
+      : { label: 'Open defects', icon: 'defects', value: 'None', tone: 'muted' }
+    : fleetLoading
+      ? { label: 'Open defects', icon: 'defects', value: 'Loading…', tone: 'muted' }
+      : fleet.error
+        ? { label: 'Open defects', icon: 'defects', value: 'Couldn’t load', tone: 'muted' }
+        : null
+  // Si el PM o la flota no cargaron, el porqué y "Try again" van debajo del
+  // bento (la métrica solo dice "Couldn't load"). Reintenta solo lo que falló.
+  const loadError = pm.error || fleet.error
+  const retryLoad = () => {
+    if (pm.error) pm.reload()
+    if (fleet.error) fleet.reload()
   }
+  const sub = info ? [info.year, info.make, info.model].filter(Boolean).join(' ') : ''
 
   return (
-    <Screen>
-      <View style={st.head}>
-        <View style={{ flex: 1 }}>
-          <Eyebrow>My unit</Eyebrow>
-          <Title>{unit}</Title>
-          {info ? (
-            <Body muted>{[info.year, info.make, info.model].filter(Boolean).join(' ')}</Body>
-          ) : null}
-        </View>
-        <Pressable onPress={() => setUnit(null)} accessibilityRole="button"
-          style={st.change}>
-          <Text style={st.changeText}>Change</Text>
-        </Pressable>
+    <Screen footer={
+      <Button title="Start inspection" iconRight="arrowRight"
+        onPress={() => router.push('/inspect')} />
+    }>
+      <View style={st.top}>
+        <ScreenHeader hero eyebrow="My unit" title={unit} sub={sub || undefined}
+          right={
+            <Button kind="outline" size="md" title="Change" accessibilityLabel="Change unit"
+              onPress={() => void setUnit(null)} />
+          } />
       </View>
 
-      <Card>
-        {tires.error ? <ErrorText>{tires.error}</ErrorText> : null}
-        {tires.data ? (
-          <>
-            <UnitDiagram layout={tires.data.layout} tires={map} width={250} />
-            <Body muted style={{ textAlign: 'center' }}>
-              {tires.data.layout.label} · {last
-                ? `tires checked ${new Date(last).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
-                : 'no tire inspection yet'}
-            </Body>
-          </>
-        ) : !tires.error && <Body muted>Loading the unit map…</Body>}
-      </Card>
+      <Bento items={defectsItem ? [pmItem, defectsItem] : [pmItem]} />
+      {loadError ? (
+        <ErrorState message={loadError} onRetry={retryLoad}
+          retrying={pm.loading || fleet.loading} />
+      ) : null}
 
-      <Card>
-        <Eyebrow>Next PM</Eyebrow>
-        {pmUnit && pmUnit.remaining != null ? (
-          <Text style={[st.pm, pmUnit.remaining < 0 && { color: colors.bad }]}>
-            {pmUnit.remaining < 0
-              ? `Overdue by ${Math.abs(pmUnit.remaining).toLocaleString('en-US')} mi`
-              : `Due in ${pmUnit.remaining.toLocaleString('en-US')} mi`}
-          </Text>
-        ) : (
-          <Body muted>{pm.loading ? 'Loading…' : 'No PM data for this unit yet.'}</Body>
-        )}
-        {pmUnit?.pm_type ? <Body muted>{pmUnit.pm_type}</Body> : null}
-      </Card>
-
-      <Button title="Start inspection" onPress={() => router.push('/inspect')} />
+      {tires.error
+        ? <ErrorState message={tires.error} onRetry={tires.reload} retrying={tires.loading} />
+        : null}
+      {tires.data ? (
+        <TiresCell layout={tires.data.layout} tires={tires.data.tires} checked={shortDay} />
+      ) : !tires.error && (
+        <TiresCell layout={null} checked={shortDay} loading="Loading the unit map…" />
+      )}
     </Screen>
   )
 }
-
-const st = StyleSheet.create({
-  head: { flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
-  change: {
-    paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.sm,
-    borderWidth: 1.5, borderColor: colors.borderStrong,
-  },
-  changeText: { color: colors.text, fontWeight: '700' },
-  search: {
-    backgroundColor: colors.surface2, color: colors.text, borderColor: colors.borderStrong,
-    borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: 12, paddingVertical: 11,
-  },
-  row: {
-    flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingVertical: 11,
-    borderBottomWidth: 1, borderBottomColor: colors.border,
-  },
-  rowUnit: { color: colors.text, fontSize: 17, fontWeight: '800', minWidth: 64 },
-  rowMeta: { color: colors.muted, fontSize: 14, flex: 1 },
-  pm: { color: colors.text, fontSize: 22, fontWeight: '800' },
-})

@@ -2,12 +2,16 @@
 // varios talleres). Con el código de invitación de ese taller entra directo;
 // con el código del taller queda esperando aprobación. No hace falta SMS:
 // la cuenta ya es suya.
+//
+// Estilo fusión (spec §6.3): el formulario en una celda con "Add shop" de
+// tinta después de los campos y "Cancel" outline abajo. El único rojo es el
+// aviso de un error que bloquea.
 import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { useState } from 'react'
-import { View } from 'react-native'
 
+import { CodeField } from '@/components/resto/CodeField'
 import {
-  Body, Button, Card, ErrorText, Eyebrow, Field, Screen, Title,
+  Button, Cell, Field, Notice, Screen, ScreenHeader, Txt,
 } from '@/components/ui'
 import { ApiError } from '@/lib/api'
 import { useSession } from '@/lib/session'
@@ -45,35 +49,30 @@ export default function AddShop() {
   }
 
   return (
-    <Screen>
-      <View style={{ gap: 6, marginTop: 24 }}>
-        <Eyebrow>Drivers</Eyebrow>
-        <Title>Add a shop</Title>
-        <Body muted>
-          Drive for another shop that uses Rigsmith? Enter the code they sent
-          you. You keep one account: switch between your shops on My unit.
-        </Body>
-      </View>
-      <Card>
-        <Field label="Code from the shop" value={code}
+    <Screen inTabs={false} gap={24}>
+      <ScreenHeader eyebrow="Drivers" title="Add a shop"
+        sub={'Drive for another shop that uses Rigsmith? Enter the code they sent '
+          + 'you. You keep one account: switch between your shops on My unit.'} />
+      <Cell gap={16}>
+        <CodeField label="Code from the shop" value={code}
           onChangeText={(v) => { setCode(v); setAskName(false) }}
-          autoCapitalize="characters" autoCorrect={false}
           placeholder="K7QM-4XPA" />
         {askName && (
           <>
-            <Body muted>
+            {/* Aparece después de tocar Add shop: se anuncia. */}
+            <Txt tone="ink2" accessibilityLiveRegion="polite">
               That’s the shop’s code: they approve you before you see your
               truck. Add your name so they know who you are.
-            </Body>
+            </Txt>
             <Field label="Your full name" value={name} onChangeText={setName}
-              textContentType="name" autoCapitalize="words" />
+              autoCapitalize="words" autoComplete="name" textContentType="name" />
           </>
         )}
-        {error ? <ErrorText>{error}</ErrorText> : null}
+        {error ? <Notice tone="urgent">{error}</Notice> : null}
         <Button title="Add shop" onPress={add} loading={busy}
           disabled={code.trim().length < 4 || (askName && name.trim().length < 2)} />
-      </Card>
-      <Button variant="ghost" title="Cancel"
+      </Cell>
+      <Button kind="outline" size="md" title="Cancel"
         onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
     </Screen>
   )

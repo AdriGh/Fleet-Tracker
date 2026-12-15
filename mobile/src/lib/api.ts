@@ -144,7 +144,7 @@ export interface DriverUnit {
   kind: string
   unit_type: string
   subtype: string
-  title: string           // "2021 Freightliner Cascadia" (vacío si no se sabe)
+  title: string           // año, marca y modelo: "2021 Tractor" (vacío si no se sabe)
 }
 
 /** Un taller de la cuenta del chofer. */

@@ -3,26 +3,29 @@
 // Fleet o Premium) invitar choferes desde el teléfono.
 // Chofer (v2.23): su cuenta (una sola) y sus talleres: sumar otro o dejar
 // uno. Cada taller maneja su conexión desde Settings → Driver app.
+//
+// Estilo fusión (spec §6.5): los datos en filas KeyValue dentro de una celda,
+// cada taller del chofer en su celda con su chip de estado, y el único rojo
+// es "Leave" (destructivo) y el aviso de un error que bloquea.
 import { router } from 'expo-router'
 import { useState } from 'react'
-import { Alert, Platform, StyleSheet, Text, View } from 'react-native'
+import { Alert, Platform, View } from 'react-native'
 
 import {
-  Body, Button, Card, ErrorText, Eyebrow, Screen, Title,
+  Button, Cell, KeyValue, Notice, Screen, ScreenHeader, SectionHeader, StatusChip,
+  Txt, type IconName, type Status,
 } from '@/components/ui'
 import type { DriverShop } from '@/lib/api'
 import { useSession } from '@/lib/session'
-import { colors } from '@/lib/theme'
+import { makeStyles, sp } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
 
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={st.row}>
-      <Text style={st.label}>{label}</Text>
-      <Text style={st.value}>{value}</Text>
-    </View>
-  )
-}
+const useStyles = makeStyles(() => ({
+  // KeyValue no trae relleno lateral: dentro de una Cell pad 0 lo pone esto.
+  rows: { paddingHorizontal: sp[4] },
+  shopHead: { flexDirection: 'row', alignItems: 'center', gap: sp[3] },
+  grow: { flex: 1 },
+}))
 
 /** Confirmación nativa (en web, la del navegador). */
 function confirm(title: string, message: string, ok: string): Promise<boolean> {
@@ -37,13 +40,16 @@ function confirm(title: string, message: string, ok: string): Promise<boolean> {
   })
 }
 
-function shopState(s: DriverShop): string {
-  if (!s.available) return 'Not on their plan'
-  if (s.status !== 'active') return 'Waiting for approval'
-  return s.roster_name ? `Connected as ${s.roster_name}` : 'Connected'
+/** Estado de un taller del chofer, con el texto de siempre. Punteado es
+ * "falta algo" (el plan no trae la app); ámbar, "espera". */
+function shopState(s: DriverShop): { status: Status; label: string; icon?: IconName } {
+  if (!s.available) return { status: 'missing', label: 'Not on their plan' }
+  if (s.status !== 'active') return { status: 'warn', label: 'Waiting for approval', icon: 'clock' }
+  return { status: 'ok', label: s.roster_name ? `Connected as ${s.roster_name}` : 'Connected' }
 }
 
 export default function Account() {
+  const st = useStyles()
   const { api, session, signOut, isDriver, shopId, setShop } = useSession()
   const status = useAsync(isDriver ? null : () => api.status(), [api, isDriver])
   const me = useAsync(isDriver ? () => api.me() : null, [api, isDriver])
@@ -73,82 +79,83 @@ export default function Account() {
   }
 
   const account = me.data?.account
+  const signOutButton = (
+    <Button kind="outline" size="md" icon="signout" title="Sign out" onPress={async () => {
+      await signOut()
+      router.replace(isDriver ? '/join' : '/login')
+    }} />
+  )
   return (
-    <Screen>
-      <Eyebrow>Account</Eyebrow>
-      <Title>{account?.name || user?.name || user?.username || 'Signed in'}</Title>
+    <Screen gap={16}>
+      <ScreenHeader eyebrow="Account"
+        title={account?.name || user?.name || user?.username || 'Signed in'} />
       {isDriver ? (
         <>
-          <Card>
-            <Row label="Phone" value={account
-              ? `${account.phone}${account.phone_verified ? '' : ' · not verified'}`
-              : wait(me.loading)} />
-            <Row label="Server" value={api.base} />
-          </Card>
+          <Cell pad={0} gap={0}>
+            <View style={st.rows}>
+              <KeyValue label="Phone" tabular value={account
+                ? `${account.phone}${account.phone_verified ? '' : ' · not verified'}`
+                : wait(me.loading)} />
+              <KeyValue label="Server" value={api.base} last />
+            </View>
+          </Cell>
 
-          <Eyebrow>Your shops</Eyebrow>
+          <SectionHeader title="Your shops" />
           {me.data && me.data.shops.length === 0 && (
-            <Body muted>You’re not connected to any shop right now.</Body>
+            <Txt tone="ink2">You’re not connected to any shop right now.</Txt>
           )}
-          {(me.data?.shops ?? []).map((s) => (
-            <Card key={s.id}>
-              <View style={st.shopHead}>
-                <View style={{ flex: 1 }}>
-                  <Text style={st.shopName}>{s.name}</Text>
-                  <Text style={st.shopMeta}>{shopState(s)}</Text>
+          {(me.data?.shops ?? []).map((s) => {
+            const state = shopState(s)
+            return (
+              <Cell key={s.id}>
+                <View style={st.shopHead}>
+                  <Txt v="rowTitle" style={st.grow}>{s.name}</Txt>
+                  {/* El nombre accesible dice qué taller se deja. */}
+                  <Button kind="danger" size="md" title="Leave"
+                    accessibilityLabel={`Leave ${s.name}`}
+                    loading={leaving === s.id} disabled={leaving !== null}
+                    onPress={() => void leave(s)} />
                 </View>
-                <Button variant="ghost" title="Leave"
-                  loading={leaving === s.id} disabled={leaving !== null}
-                  onPress={() => void leave(s)} />
-              </View>
-            </Card>
-          ))}
-          {error ? <ErrorText>{error}</ErrorText> : null}
-          <Button title="Add a shop" onPress={() => router.push('/add-shop')} />
-          <Body muted>
+                <StatusChip status={state.status} label={state.label} icon={state.icon} />
+              </Cell>
+            )
+          })}
+          {error ? <Notice tone="urgent">{error}</Notice> : null}
+          <Button size="md" icon="plus" title="Add a shop"
+            onPress={() => router.push('/add-shop')} />
+          <Txt v="meta">
             One account for all your shops. New phone? Ask one of your shops
             for a code and enter it on the new phone.
-          </Body>
+          </Txt>
+          {signOutButton}
         </>
       ) : (
         <>
-          <Card>
-            <Row label="Username" value={user?.username ?? '—'} />
-            <Row label="Role" value={user?.role ?? '—'} />
-            <Row label="Plan" value={status.data?.plan?.label ?? wait(status.loading)} />
-            <Row label="Server" value={api.base} />
-          </Card>
+          <Cell pad={0} gap={0}>
+            <View style={st.rows}>
+              <KeyValue label="Username" value={user?.username ?? '—'} />
+              <KeyValue label="Role" value={user?.role ?? '—'} />
+              <KeyValue label="Plan" value={status.data?.plan?.label ?? wait(status.loading)} />
+              <KeyValue label="Server" value={api.base} last />
+            </View>
+          </Cell>
           {canInvite && (
-            <Card>
-              <Body>
+            <Cell>
+              <Txt>
                 Invite your drivers: make a code and send it from your phone
-                with WhatsApp or a text.
-              </Body>
-              <Button title="Invite drivers" onPress={() => router.push('/drivers')} />
-            </Card>
+                in a chat or a text message.
+              </Txt>
+              <Button size="md" icon="plus" title="Invite drivers"
+                onPress={() => router.push('/drivers')} />
+            </Cell>
           )}
-          <Body muted>
+          <Txt v="meta">
             Shop staff accounts see the whole fleet. Drivers join with a code
             from their shop (Settings → Driver app on the web).
-          </Body>
+          </Txt>
+          {signOutButton}
         </>
       )}
-      <Button variant="ghost" title="Sign out" onPress={async () => {
-        await signOut()
-        router.replace(isDriver ? '/join' : '/login')
-      }} />
     </Screen>
   )
 }
-
-const st = StyleSheet.create({
-  row: {
-    flexDirection: 'row', justifyContent: 'space-between', gap: 12,
-    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border,
-  },
-  label: { color: colors.muted, fontWeight: '700', fontSize: 12, textTransform: 'uppercase' },
-  value: { color: colors.text, flexShrink: 1, textAlign: 'right' },
-  shopHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  shopName: { color: colors.text, fontWeight: '800', fontSize: 16 },
-  shopMeta: { color: colors.muted, fontSize: 13, marginTop: 2 },
-})

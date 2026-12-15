@@ -4,155 +4,205 @@
 // taller (solo para ver) y los problemas ya reportados. Mientras el taller
 // no lo aprueba (entró con el código del taller) ve solo la espera.
 // Una cuenta, varios talleres: arriba elige el taller y abajo suma otro.
+//
+// Estilo fusión (spec §4.2 y §4.3): talleres arriba de todo, la unidad en
+// grande, el bento PM · DOT, la celda de llantas, lo del taller y los
+// problemas reportados en listas, y "Start inspection" fijo en la ActionBar.
+// El rojo va solo en lo vencido y en las llantas malas: lo ya reportado
+// espera al taller y no es rojo. Lo que vence pronto va en tinta: la cifra ya
+// dice cuánto falta, y el ámbar queda para lo que espera (repuestos, la
+// aprobación del taller).
 import { router } from 'expo-router'
-import { useEffect } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { useEffect, useRef } from 'react'
+import { ScrollView, View, type ScrollViewInstance } from 'react-native'
 
-import { UnitDiagram } from '@/components/UnitDiagram'
-import { Body, Button, Card, ErrorText, Eyebrow, Screen, Title } from '@/components/ui'
+import { Bento } from '@/components/myunit/Bento'
+import { TiresCell } from '@/components/myunit/TiresCell'
+import {
+  Button, Cell, Chip, EmptyState, ErrorState, Icon, ListRow, LoadingState, Notice, Screen,
+  ScreenHeader, SectionHeader, StatusCard, Txt, type IconName, type Status,
+} from '@/components/ui'
 import type { DriverMe, DriverUnitView, DueStatus } from '@/lib/api'
-import type { TireMap } from '@/lib/geometry'
 import { useSession } from '@/lib/session'
-import { colors, radius } from '@/lib/theme'
+import { makeStyles, sp, useReducedMotion, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
 
-const mi = (n: number) => `${Math.abs(n).toLocaleString('en-US')} mi`
+// Espacio duro: "500 mi", "79 days" y "Dec 14" no se parten al final de una
+// línea (las celdas del bento son angostas).
+const NB = '\u00a0'
+
+const mi = (n: number) => `${Math.abs(n).toLocaleString('en-US')}${NB}mi`
 
 function day(iso: string): string {
   // Fechas YYYY-MM-DD del server: sin zona, no correr al día anterior.
   const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso)
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric',
     year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })
+    .replace(/ /g, NB)
 }
 
-function pmLine(pm: DueStatus | null): { text: string; tone: string } {
+type MetricTone = 'ink' | 'urgent' | 'muted'
+
+function pmLine(pm: DueStatus | null): { text: string; tone: MetricTone } {
   if (!pm || pm.status === 'never') {
-    return { text: 'No PM on record yet', tone: colors.muted }
+    return { text: 'No PM on record yet', tone: 'muted' }
   }
   if (pm.to_due == null) {
-    return { text: 'Waiting for a mileage reading', tone: colors.muted }
+    return { text: 'Waiting for a mileage reading', tone: 'muted' }
   }
-  if (pm.to_due < 0) return { text: `Overdue by ${mi(pm.to_due)}`, tone: colors.bad }
-  return { text: `Due in ${mi(pm.to_due)}`,
-    tone: pm.status === 'upcoming' ? colors.fair : colors.text }
+  if (pm.to_due < 0) return { text: `Overdue by ${mi(pm.to_due)}`, tone: 'urgent' }
+  return { text: `Due in ${mi(pm.to_due)}`, tone: 'ink' }
 }
 
-function dotLine(dot: DueStatus | null): { text: string; tone: string } {
+function dotLine(dot: DueStatus | null): { text: string; tone: MetricTone } {
   if (!dot || !dot.next_due_date || dot.to_due == null) {
-    return { text: 'No annual inspection on record', tone: colors.muted }
+    return { text: 'No annual inspection on record', tone: 'muted' }
   }
   if (dot.to_due < 0) {
-    return { text: `Overdue since ${day(dot.next_due_date)}`, tone: colors.bad }
+    return { text: `Overdue since ${day(dot.next_due_date)}`, tone: 'urgent' }
   }
-  return { text: `Due ${day(dot.next_due_date)} · ${dot.to_due} days`,
-    tone: dot.status === 'upcoming' ? colors.fair : colors.text }
+  // Por vencer: en tinta, como pide la tabla de la spec (§4.2); la cifra ya
+  // dice cuántos días faltan.
+  return { text: `Due ${day(dot.next_due_date)} · ${dot.to_due}${NB}days`, tone: 'ink' }
 }
 
 const WO_STATUS: Record<string, string> = {
   open: 'Waiting', assigned: 'Assigned', in_progress: 'In progress',
 }
 
+/** Chip de la orden: los mismos textos de hoy; esperar repuestos es ámbar
+ * (espera), "In progress" la placa de avance y "Assigned" lleva su ícono
+ * (una persona), distinto del de "Waiting". */
+function woStatus(w: DriverUnitView['work_orders'][number]):
+  { status: Status; label: string; icon?: IconName } {
+  if (w.waiting_parts) return { status: 'warn', label: 'Waiting on parts' }
+  if (w.status === 'in_progress') return { status: 'progress', label: WO_STATUS.in_progress }
+  if (w.status === 'assigned') return { status: 'neutral', label: WO_STATUS.assigned, icon: 'stAssigned' }
+  return { status: 'neutral', label: WO_STATUS[w.status] ?? w.status }
+}
+
+const useStyles = makeStyles(() => ({
+  // Cabecera de la pantalla (talleres, unidad, chips y aviso): 24 hasta la
+  // primera celda.
+  top: { gap: sp[3], marginBottom: sp[3] },
+  // Talleres: fila con scroll que llega a los bordes de la pantalla; 4 arriba
+  // y abajo (que el margen negativo devuelve) para que el anillo de foco no
+  // se recorte.
+  shops: { flexGrow: 0, marginHorizontal: -sp[4], marginVertical: -sp[1] },
+  shopsRow: { paddingHorizontal: sp[4], paddingVertical: sp[1], gap: sp[2] },
+  units: { flexDirection: 'row', flexWrap: 'wrap', gap: sp[2] },
+  note: { flexDirection: 'row', alignItems: 'flex-start', gap: sp[2], padding: sp[4] },
+  noteIcon: { paddingTop: 2 },
+  grow: { flex: 1 },
+}))
+
 function UnitDetail({ view }: { view: DriverUnitView }) {
-  const map: TireMap = {}
-  let last = ''
-  for (const p of view.layout.walk) {
-    const t = view.tires[p]
-    if (!t) continue
-    map[p] = t
-    if (t.at && t.at > last) last = t.at
-  }
+  const t = useTheme()
+  const st = useStyles()
   const pm = pmLine(view.pm)
   const dot = dotLine(view.dot)
+  const pmAt = view.pm?.next_due_miles != null && view.pm.to_due != null
+    ? `At ${view.pm.next_due_miles.toLocaleString('en-US')}${NB}mi`
+      + (view.pm.last_date ? ` · last one ${day(view.pm.last_date)}` : '')
+    : undefined
   return (
     <>
-      <Card>
-        <UnitDiagram layout={view.layout} tires={map} width={250} />
-        <Body muted style={{ textAlign: 'center' }}>
-          {view.layout.label} · {last
-            ? `tires checked ${day(last)}`
-            : 'no tire inspection yet'}
-        </Body>
-      </Card>
+      <Bento items={[
+        { label: 'Next PM', icon: 'pm', value: pm.text, tone: pm.tone, context: pmAt },
+        { label: 'DOT annual inspection', icon: 'dot', value: dot.text, tone: dot.tone },
+      ]} />
 
-      <Card>
-        <Eyebrow>Next PM</Eyebrow>
-        <Text style={[st.big, { color: pm.tone }]}>{pm.text}</Text>
-        {view.pm?.next_due_miles != null && view.pm.to_due != null ? (
-          <Body muted>
-            {`At ${view.pm.next_due_miles.toLocaleString('en-US')} mi`}
-            {view.pm.last_date ? ` · last one ${day(view.pm.last_date)}` : ''}
-          </Body>
-        ) : null}
-      </Card>
-
-      <Card>
-        <Eyebrow>DOT annual inspection</Eyebrow>
-        <Text style={[st.mid, { color: dot.tone }]}>{dot.text}</Text>
-      </Card>
+      <TiresCell layout={view.layout} tires={view.tires} checked={day} />
 
       {view.work_orders.length > 0 && (
-        <Card>
-          <Eyebrow>At the shop</Eyebrow>
-          {view.work_orders.map((w) => (
-            <View key={w.id} style={st.row}>
-              <Text style={st.rowText} numberOfLines={2}>{w.title}</Text>
-              <Text style={st.rowMeta}>
-                {w.waiting_parts ? 'Waiting on parts'
-                  : WO_STATUS[w.status] ?? w.status}
-                {w.service_date ? ` · ${day(w.service_date)}` : ''}
-              </Text>
-            </View>
+        <Cell pad={0} gap={0}>
+          <SectionHeader inset title="At the shop" />
+          {view.work_orders.map((w, i) => (
+            <ListRow key={w.id} title={w.title} titleLines={2}
+              meta={w.service_date ? day(w.service_date) : undefined}
+              status={woStatus(w)} last={i === view.work_orders.length - 1} />
           ))}
-        </Card>
+        </Cell>
       )}
 
       {view.open_defects > 0 && (
-        <Card>
-          <Eyebrow>{`Reported problems · ${view.open_defects} open`}</Eyebrow>
+        <Cell pad={0} gap={0}>
+          <SectionHeader inset title="Reported problems" detail={`${view.open_defects} open`} />
           {view.defects.slice(0, 5).map((d) => (
-            <View key={d.id} style={st.row}>
-              <Text style={st.rowText} numberOfLines={2}>{d.detail}</Text>
-              <Text style={st.rowMeta}>{day(d.date)}</Text>
-            </View>
+            <ListRow key={d.id} plain title={d.detail} titleLines={2} trailing={day(d.date)}
+              accessibilityLabel={`${d.detail}, ${day(d.date)}`} />
           ))}
-          <Body muted>Already reported: no need to report these again.</Body>
-        </Card>
+          <View style={st.note}>
+            <View style={st.noteIcon}>
+              <Icon name="info" size={16} color={t.c.ink2} />
+            </View>
+            <Txt v="meta" style={st.grow}>Already reported: no need to report these again.</Txt>
+          </View>
+        </Cell>
       )}
     </>
   )
 }
 
-/** Talleres de la cuenta (chips) + "Add a shop". Con uno solo, solo el
- *  botón. */
+/** Talleres de la cuenta, en chips con scroll; con uno solo, nada. Va arriba
+ * de todo porque cambia todo el contexto. */
 function ShopBar({ me, shopId, onPick }: {
   me: DriverMe
   shopId: number | null
   onPick: (id: number) => void
 }) {
+  const st = useStyles()
+  const reduce = useReducedMotion()
+  // El taller elegido siempre a la vista: si su chip queda fuera de la fila
+  // (el tercero de tres, por ejemplo), la fila se corre lo justo hasta él,
+  // sin animación. Con Tab (o el D-pad), lo mismo con el chip enfocado.
+  const row = useRef<ScrollViewInstance | null>(null)
+  const box = useRef<{ view: number; x: number; spots: Record<number, { x: number; w: number }> }>(
+    { view: 0, x: 0, spots: {} })
+  const reveal = (id: number | null, animated: boolean) => {
+    const b = box.current
+    const s = id == null ? undefined : b.spots[id]
+    if (!s || !b.view) return
+    const left = s.x - sp[4]
+    const right = s.x + s.w + sp[4] - b.view
+    if (left < b.x) row.current?.scrollTo({ x: Math.max(0, left), animated })
+    else if (right > b.x) row.current?.scrollTo({ x: right, animated })
+  }
   if (me.shops.length < 2) return null
   return (
-    <View style={st.switch}>
+    <ScrollView ref={row} horizontal showsHorizontalScrollIndicator={false} style={st.shops}
+      contentContainerStyle={st.shopsRow} accessibilityRole="tablist" accessibilityLabel="Shops"
+      scrollEventThrottle={16}
+      onScroll={(e) => { box.current.x = e.nativeEvent.contentOffset.x }}
+      onLayout={(e) => { box.current.view = e.nativeEvent.layout.width; reveal(shopId, false) }}>
       {me.shops.map((s) => (
-        <Pressable key={s.id} onPress={() => onPick(s.id)}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: s.id === shopId }}
-          style={[st.chip, s.id === shopId && st.chipOn]}>
-          <Text style={st.chipText} numberOfLines={1}>{s.name}</Text>
-          {s.status !== 'active' || !s.available ? (
-            <Text style={st.chipMeta}>
-              {!s.available ? 'not on plan' : 'waiting'}
-            </Text>
-          ) : null}
-        </Pressable>
+        <View key={s.id} onLayout={(e) => {
+          const l = e.nativeEvent.layout
+          box.current.spots[s.id] = { x: l.x, w: l.width }
+          if (s.id === shopId) reveal(s.id, false)
+        }}>
+          <Chip label={s.name} selected={s.id === shopId} onPress={() => onPick(s.id)}
+            onFocus={() => reveal(s.id, !reduce)}
+            meta={!s.available ? 'not on plan' : s.status !== 'active' ? 'waiting' : undefined} />
+        </View>
       ))}
-    </View>
+    </ScrollView>
   )
 }
 
 function AddShopButton() {
   return (
-    <Button variant="ghost" title="Add a shop"
+    <Button kind="outline" size="md" title="Add a shop"
       onPress={() => router.push('/add-shop')} />
+  )
+}
+
+/** Ceja de las pantallas de estado: la misma de la vista principal ("My unit"
+ * más el taller, si se sabe), con rol de encabezado porque no hay título
+ * grande: el título del estado va en su celda. */
+function StateEyebrow({ shop }: { shop?: string }) {
+  return (
+    <Txt v="mono" accessibilityRole="header">{shop ? `My unit · ${shop}` : 'My unit'}</Txt>
   )
 }
 
@@ -160,6 +210,7 @@ export function DriverHome() {
   const {
     api, unit, setUnit, shopId, setShop, refreshToken, notice, clearNotice,
   } = useSession()
+  const st = useStyles()
   // `asked`: con qué taller se pidió. Al cambiar de taller, la respuesta
   // anterior queda vieja: no se muestra ni se usa para elegir.
   const q = useAsync(() => api.me().then((d) => ({ d, asked: shopId })), [api])
@@ -195,44 +246,34 @@ export function DriverHome() {
   if (!me.data) {
     return (
       <Screen>
-        <Eyebrow>My unit</Eyebrow>
-        {me.error ? (
-          <>
-            <ErrorText>{me.error}</ErrorText>
-            <Button title="Try again" onPress={me.reload} />
-          </>
-        ) : <Body muted>Loading…</Body>}
+        <StateEyebrow />
+        {me.error
+          ? <ErrorState message={me.error} onRetry={me.reload} retrying={me.loading} />
+          : <LoadingState label="Loading…" />}
       </Screen>
     )
   }
 
-  const bar = (
-    <>
-      {notice ? (
-        <Card>
-          <Body>{notice}</Body>
-          <Button variant="ghost" title="OK" onPress={clearNotice} />
-        </Card>
-      ) : null}
-      <ShopBar me={me.data} shopId={shop?.id ?? shopId}
-        onPick={(id) => void setShop(id)} />
-    </>
+  const shopBar = (
+    <ShopBar me={me.data} shopId={shop?.id ?? shopId}
+      onPick={(id) => void setShop(id)} />
   )
+  const noticeBox = notice ? (
+    <Notice tone="info" onDismiss={clearNotice}>{notice}</Notice>
+  ) : null
+  const checkAgain = { label: 'Check again', onPress: me.reload, loading: me.loading }
 
   if (me.data.shops.length === 0) {
     return (
       <Screen>
-        <Eyebrow>My unit</Eyebrow>
-        <Title>No shop yet</Title>
-        <Card>
-          <Body>
-            You’re not connected to any shop right now. Ask the shop that
-            services your truck for a code.
-          </Body>
-          <Button title="Add a shop" onPress={() => router.push('/add-shop')} />
-          <Button variant="ghost" title="Check again" onPress={me.reload}
-            loading={me.loading} />
-        </Card>
+        <StateEyebrow />
+        <EmptyState icon="shop" title="No shop yet"
+          body={'You’re not connected to any shop right now. Ask the shop that '
+            + 'services your truck for a code.'}
+          actions={[
+            { label: 'Add a shop', onPress: () => router.push('/add-shop') },
+            { ...checkAgain, kind: 'outline' },
+          ]} />
       </Screen>
     )
   }
@@ -240,9 +281,10 @@ export function DriverHome() {
   if (!shop) {
     return (
       <Screen>
-        <Eyebrow>My unit</Eyebrow>
-        {bar}
-        <Body muted>Loading your shop…</Body>
+        {shopBar}
+        <StateEyebrow />
+        {noticeBox}
+        <LoadingState label="Loading your shop…" />
       </Screen>
     )
   }
@@ -250,16 +292,13 @@ export function DriverHome() {
   if (!shop.available) {
     return (
       <Screen>
-        <Eyebrow>{shop.name}</Eyebrow>
-        <Title>Not available</Title>
-        {bar}
-        <Card>
-          <Body>
-            {`${shop.name}’s Rigsmith plan doesn’t include the driver app `
-              + 'right now. Ask them about it.'}
-          </Body>
-          <Button title="Check again" onPress={me.reload} loading={me.loading} />
-        </Card>
+        {shopBar}
+        <StateEyebrow shop={shop.name} />
+        {noticeBox}
+        <StatusCard title="Not available"
+          body={`${shop.name}’s Rigsmith plan doesn’t include the driver app `
+            + 'right now. Ask them about it.'}
+          action={checkAgain} />
         <AddShopButton />
       </Screen>
     )
@@ -268,16 +307,13 @@ export function DriverHome() {
   if (shop.status === 'pending_approval') {
     return (
       <Screen>
-        <Eyebrow>{shop.name}</Eyebrow>
-        <Title>Waiting for approval</Title>
-        {bar}
-        <Card>
-          <Body>
-            {`${shop.name} needs to confirm who you are before you see your `
-              + 'truck. Check again after they approve you.'}
-          </Body>
-          <Button title="Check again" onPress={me.reload} loading={me.loading} />
-        </Card>
+        {shopBar}
+        <StateEyebrow shop={shop.name} />
+        {noticeBox}
+        <StatusCard title="Waiting for approval" status={{ status: 'warn', label: 'Waiting' }}
+          body={`${shop.name} needs to confirm who you are before you see your `
+            + 'truck. Check again after they approve you.'}
+          action={checkAgain} />
         <AddShopButton />
       </Screen>
     )
@@ -286,71 +322,48 @@ export function DriverHome() {
   if (!current) {
     return (
       <Screen>
-        <Eyebrow>{shop.name}</Eyebrow>
-        <Title>No unit yet</Title>
-        {bar}
-        <Card>
-          <Body>
-            {`You’re connected, but ${shop.name} hasn’t assigned you a truck `
-              + 'in the roster yet. Ask them to add it.'}
-          </Body>
-          <Button title="Check again" onPress={me.reload} loading={me.loading} />
-        </Card>
+        {shopBar}
+        <StateEyebrow shop={shop.name} />
+        {noticeBox}
+        <EmptyState icon="fleet" title="No unit yet"
+          body={`You’re connected, but ${shop.name} hasn’t assigned you a truck `
+            + 'in the roster yet. Ask them to add it.'}
+          actions={[checkAgain]} />
         <AddShopButton />
       </Screen>
     )
   }
 
   return (
-    <Screen>
-      <View>
-        <Eyebrow>{`My unit · ${shop.name}`}</Eyebrow>
-        <Title>{current.unit}</Title>
-        {current.title ? <Body muted>{current.title}</Body> : null}
+    <Screen footer={
+      <Button title="Start inspection" iconRight="arrowRight"
+        onPress={() => router.push('/inspect')} />
+    }>
+      <View style={st.top}>
+        {shopBar}
+        <ScreenHeader hero eyebrow={`My unit · ${shop.name}`} title={current.unit}
+          sub={current.title || undefined} />
+        {units.length > 1 && (
+          <View style={st.units} accessibilityRole="tablist" accessibilityLabel="Unit">
+            {units.map((u) => (
+              <Chip key={u.unit} selected={u.unit === current.unit}
+                icon={u.kind === 'trailer' ? 'trailer' : 'fleet'}
+                label={`${u.kind === 'trailer' ? 'Trailer' : 'Truck'} ${u.unit}`}
+                onPress={() => void setUnit(u.unit)} />
+            ))}
+          </View>
+        )}
+        {noticeBox}
       </View>
-      {bar}
 
-      {units.length > 1 && (
-        <View style={st.switch}>
-          {units.map((u) => (
-            <Pressable key={u.unit} onPress={() => setUnit(u.unit)}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: u.unit === current.unit }}
-              style={[st.chip, u.unit === current.unit && st.chipOn]}>
-              <Text style={st.chipText}>
-                {`${u.kind === 'trailer' ? 'Trailer' : 'Truck'} ${u.unit}`}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      )}
-
-      {view.error ? <ErrorText>{view.error}</ErrorText> : null}
+      {view.error
+        ? <ErrorState message={view.error} onRetry={view.reload} retrying={view.loading} />
+        : null}
       {view.data && view.data.unit === current.unit
         ? <UnitDetail view={view.data} />
-        : !view.error && <Body muted>Loading your unit…</Body>}
+        : !view.error && <LoadingState label="Loading your unit…" />}
 
-      <Button title="Start inspection" onPress={() => router.push('/inspect')} />
       <AddShopButton />
     </Screen>
   )
 }
-
-const st = StyleSheet.create({
-  big: { fontSize: 22, fontWeight: '800' },
-  mid: { fontSize: 17, fontWeight: '700' },
-  switch: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 14, paddingVertical: 9, borderRadius: radius.sm,
-    borderWidth: 1.5, borderColor: colors.borderStrong,
-  },
-  chipOn: { borderColor: colors.accent, backgroundColor: colors.surface2 },
-  chipText: { color: colors.text, fontWeight: '700' },
-  chipMeta: { color: colors.muted, fontSize: 11, marginTop: 1 },
-  row: {
-    flexDirection: 'row', alignItems: 'baseline', gap: 10, paddingVertical: 9,
-    borderBottomWidth: 1, borderBottomColor: colors.border,
-  },
-  rowText: { color: colors.text, flex: 1, fontSize: 14 },
-  rowMeta: { color: colors.muted, fontSize: 12 },
-})

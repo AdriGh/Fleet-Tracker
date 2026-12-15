@@ -4,18 +4,23 @@
 // enviar, el server crea los defectos reales (una llanta Bad = un defecto).
 // v2.23: el chofer inspecciona solo SUS unidades (/api/me/walkarounds); su
 // nombre y su empresa los pone el server desde el roster.
+//
+// Fusión (spec §5): cada fase es un Screen con su ActionBar fija (los
+// botones siempre a mano) y la interfaz dice qué se manda y cuándo: las
+// fotos suben al sacarlas; los defectos llegan al taller recién al firmar y
+// enviar. Lo dice ya el inicio, antes de arrancar.
 import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
-import {
-  Pressable, StyleSheet, Text, TextInput, View, type HostInstance,
-} from 'react-native'
+import { View, type HostInstance } from 'react-native'
 
+import { PhotoWell } from '@/components/inspect/PhotoWell'
 import { SignaturePad, captureSignature } from '@/components/SignaturePad'
 import {
   EMPTY_TIRE, TireInspector, ratedCount, type TireDraft, type TireDrafts,
 } from '@/components/TireInspector'
 import {
-  Body, Button, Card, ErrorText, Eyebrow, Field, Screen, Title,
+  Button, Cell, EmptyState, Field, FinalScreen, Icon, ListRow, Metric, Notice, ProgressSteps,
+  Screen, ScreenHeader, Segmented, Txt, type IconName,
 } from '@/components/ui'
 import {
   hintsOf, type StepResult, type UnitHints, type WalkStep, type WalkaroundRun,
@@ -23,23 +28,69 @@ import {
 import type { TireRating } from '@/lib/geometry'
 import { takePhoto } from '@/lib/photos'
 import { useSession } from '@/lib/session'
-import { colors, radius } from '@/lib/theme'
+import { makeStyles, sp, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
 
-type StepState = { verdict: '' | 'ok' | 'defect'; value: string; note: string; photos: number }
-const EMPTY: StepState = { verdict: '', value: '', note: '', photos: 0 }
+// `uris` son las fotos de este teléfono, solo para las miniaturas: no se
+// mandan (cada foto ya subió al sacarla).
+type StepState = {
+  verdict: '' | 'ok' | 'defect'; value: string; note: string; photos: number; uris: string[]
+}
+const EMPTY: StepState = { verdict: '', value: '', note: '', photos: 0, uris: [] }
 
+// El banco de capturas reconoce el tipo de paso por el principio de estos
+// textos: ese principio no cambia. La de llantas dice el recorrido: calificar
+// cada una y pasar con "Next tire".
 const HINT: Record<WalkStep['type'], string> = {
   photo: 'Take a photo of this zone, then mark it.',
   check: 'Inspect and mark it. Add a photo if something looks off.',
   read: 'Enter the reading from the dash.',
   sign: 'Sign with your finger to close the inspection.',
-  tires: 'Walk the unit tire by tire: tap one on the diagram or use Next.',
+  tires: 'Walk the unit tire by tire: rate each one, then tap Next tire.',
 }
+
+// Qué se manda y cuándo, en el inicio (spec §5.1).
+const FACTS: { icon: IconName; text: string }[] = [
+  { icon: 'camera', text: 'Photos upload as you take them.' },
+  { icon: 'defects', text: 'Defects go to the shop when you sign off.' },
+]
+
+// La forma (check, x) va con el texto: el veredicto no depende del color.
+const VERDICTS: { value: 'ok' | 'defect'; label: string; icon: IconName; tone: 'ok' | 'urgent' }[] = [
+  { value: 'ok', label: 'OK', icon: 'check', tone: 'ok' },
+  { value: 'defect', label: 'Defect', icon: 'x', tone: 'urgent' },
+]
+
+// Estado de cada fila de la revisión: ícono, tono y la palabra, que va a la
+// vista al principio de la línea de abajo (el estado no depende del ícono).
+// Un defecto lleva el triángulo de defectos, no el octógono de los errores.
+type Lead = { icon: IconName; tone: 'ok' | 'urgent' | 'missing'; word: string }
+const LEAD_OK: Lead = { icon: 'check', tone: 'ok', word: 'OK' }
+const LEAD_DEFECT: Lead = { icon: 'defects', tone: 'urgent', word: 'Defect' }
+const LEAD_NONE: Lead = { icon: 'circleDashed', tone: 'missing', word: 'Not checked' }
 
 interface UnitInfo { company: string; label: string; hints: UnitHints }
 
+const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`
+
+const useStyles = makeStyles(() => ({
+  // Pie de los pasos y la revisión: el error (si hay) arriba de los botones,
+  // así se ve aunque el paso sea largo.
+  foot: { flex: 1, gap: sp[2] },
+  footRow: { flexDirection: 'row', gap: sp[2] },
+  facts: { gap: sp[2] },
+  fact: { flexDirection: 'row', alignItems: 'flex-start', gap: sp[2] },
+  factIcon: { paddingTop: 2 },
+  grow: { flex: 1 },
+  body: { gap: sp[4] },
+  note: { minHeight: 96 },
+  sign: { gap: sp[2] },
+  clear: { alignItems: 'flex-end' },
+}))
+
 export default function Inspect() {
+  const t = useTheme()
+  const sx = useStyles()
   const { api, unit, session, isDriver } = useSession()
   // El chofer no ve la flota (403): sus unidades salen de /api/me.
   const fleet = useAsync(isDriver ? null : () => api.fleet(), [api, isDriver])
@@ -69,7 +120,7 @@ export default function Inspect() {
 
   const st = (id: number) => states[id] ?? EMPTY
   const patch = (id: number, p: Partial<StepState>) =>
-    setStates((s) => ({ ...s, [id]: { ...(s[id] ?? EMPTY), ...p } }))
+    setStates((all) => ({ ...all, [id]: { ...(all[id] ?? EMPTY), ...p } }))
   const tiresOf = (id: number) => drafts[id] ?? {}
   const patchTire = (id: number, pos: string, p: Partial<TireDraft>) =>
     setDrafts((all) => ({
@@ -111,7 +162,8 @@ export default function Inspect() {
     const f = await takePhoto()
     if (!f) return
     await api.uploadStepPhoto(step.id, f)
-    patch(step.id, { photos: st(step.id).photos + 1 })
+    const cur = st(step.id)
+    patch(step.id, { photos: cur.photos + 1, uris: [...cur.uris, f.uri] })
   })
 
   function canAdvance(step: WalkStep): boolean {
@@ -159,30 +211,43 @@ export default function Inspect() {
     setPhase('done')
   })
 
+  // El error de la API va en la ActionBar, arriba de los botones (spec §5.10).
+  const errorNotice = error ? <Notice tone="urgent">{error}</Notice> : null
+
   // ---------- Inicio ----------
   if (phase === 'start' || !run) {
+    if (!unit) {
+      return (
+        <Screen key="start">
+          <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
+          <EmptyState icon="fleet" title="Pick your unit first."
+            actions={[{ label: 'Go to My unit', kind: 'outline', onPress: () => router.push('/') }]} />
+        </Screen>
+      )
+    }
     return (
-      <Screen>
-        <Eyebrow>Inspection</Eyebrow>
-        <Title>Pre-trip walkaround</Title>
-        {!unit ? (
-          <Card>
-            <Body>Pick your unit first.</Body>
-            <Button variant="ghost" title="Go to My unit" onPress={() => router.push('/')} />
-          </Card>
-        ) : (
-          <Card>
-            <Body>Unit <Text style={{ fontWeight: '800' }}>{unit}</Text>
-              {info?.label ? ` · ${info.label}` : ''}</Body>
-            {!isDriver && (
-              <Field label="Driver" value={driver} onChangeText={setDriver}
-                textContentType="name" />
-            )}
-            {error ? <ErrorText>{error}</ErrorText> : null}
-            <Button title="Start walkaround" onPress={begin} loading={busy}
-              disabled={!isDriver && !driver.trim()} />
-          </Card>
+      <Screen key="start" footer={
+        <Button title="Start walkaround" onPress={begin} loading={busy}
+          disabled={!isDriver && !driver.trim()} />
+      }>
+        <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
+        <Cell>
+          <Metric label="Unit" icon={info?.hints.kind === 'trailer' ? 'trailer' : 'fleet'}
+            value={unit} context={info?.label || undefined} />
+          <View style={sx.facts}>
+            {FACTS.map((f) => (
+              <View key={f.text} style={sx.fact}>
+                <View style={sx.factIcon}><Icon name={f.icon} size={16} color={t.c.ink2} /></View>
+                <Txt v="meta" style={sx.grow}>{f.text}</Txt>
+              </View>
+            ))}
+          </View>
+        </Cell>
+        {!isDriver && (
+          <Field label="Driver" value={driver} onChangeText={setDriver}
+            autoCapitalize="words" textContentType="name" />
         )}
+        {errorNotice}
       </Screen>
     )
   }
@@ -191,45 +256,69 @@ export default function Inspect() {
   if (phase === 'review') {
     const walk = run.layout.walk
     let defects = 0
+    // Cada fila dice su estado con palabras: "OK · 1 photo", "Defect · nota",
+    // "10/10 rated · 1 bad", "Not checked". Las llantas van en OK solo con
+    // todas calificadas; a medias, punteadas ("3/10 rated").
+    const rows = run.steps.map((s) => {
+      const state = st(s.id)
+      let lead = LEAD_NONE
+      let meta = ''
+      if (s.type === 'tires') {
+        const d = tiresOf(s.id)
+        const nBad = walk.filter((p) => d[p]?.rating === 'bad').length
+        const nFair = walk.filter((p) => d[p]?.rating === 'fair').length
+        const rated = ratedCount(walk, d)
+        defects += nBad
+        if (nBad) lead = LEAD_DEFECT
+        else if (rated === walk.length) lead = LEAD_OK
+        meta = rated
+          ? `${rated}/${walk.length} rated${nBad ? ` · ${nBad} bad` : ''}${nFair ? ` · ${nFair} fair` : ''}`
+          : LEAD_NONE.word
+      } else if (s.type === 'read') {
+        if (state.value) lead = LEAD_OK
+        meta = state.value ? `${Number(state.value).toLocaleString('en-US')} mi` : 'Not entered'
+      } else if (s.type === 'sign') {
+        const signed = !!(state.photos || strokes[s.id]?.length)
+        if (signed) lead = LEAD_OK
+        meta = signed ? 'Signed' : 'Not signed'
+      } else {
+        // La nota se manda con el paso aunque quede en OK: se muestra igual,
+        // en rojo solo si es un defecto.
+        const photos = state.photos ? plural(state.photos, 'photo') : ''
+        if (state.verdict === 'defect') {
+          defects += 1
+          lead = LEAD_DEFECT
+        } else if (state.verdict === 'ok') {
+          lead = LEAD_OK
+        }
+        meta = [lead.word, state.note.trim(), photos].filter(Boolean).join(' · ')
+      }
+      return { s, lead, meta }
+    })
     return (
-      <Screen>
-        <Eyebrow>{`${run.unit} · review`}</Eyebrow>
-        <Title>Review & submit</Title>
-        <Card>
-          {run.steps.map((s) => {
-            const state = st(s.id)
-            let dot: string = colors.surface3
-            let meta = ''
-            if (s.type === 'tires') {
-              const d = tiresOf(s.id)
-              const bad = walk.filter((p) => d[p]?.rating === 'bad').length
-              const fair = walk.filter((p) => d[p]?.rating === 'fair').length
-              defects += bad
-              dot = bad ? colors.bad : colors.good
-              meta = `${ratedCount(walk, d)}/${walk.length}${bad ? ` · ${bad} bad` : ''}${fair ? ` · ${fair} fair` : ''}`
-            } else {
-              if (state.verdict === 'defect') { defects += 1; dot = colors.bad }
-              else if (state.verdict === 'ok' || s.type === 'read' || s.type === 'sign') dot = colors.good
-              meta = s.type === 'read' && state.value
-                ? `${Number(state.value).toLocaleString('en-US')} mi`
-                : state.photos ? `${state.photos} photo${state.photos > 1 ? 's' : ''}` : ''
-            }
-            return (
-              <View key={s.id} style={st2.row}>
-                <View style={[st2.dot, { backgroundColor: dot }]} />
-                <Text style={st2.rowLabel}>{s.label}{state.note && s.type !== 'tires'
-                  ? <Text style={{ color: colors.bad }}>{` — ${state.note}`}</Text> : null}</Text>
-                <Text style={st2.rowMeta}>{meta}</Text>
-              </View>
-            )
-          })}
-        </Card>
+      <Screen key="review" footer={
+        <View style={sx.foot}>
+          {errorNotice}
+          <View style={sx.footRow}>
+            <Button kind="outline" title="Back" onPress={() => setPhase(run.steps.length - 1)} />
+            <Button title="Sign off & submit" onPress={submit} loading={busy} />
+          </View>
+        </View>
+      }>
+        <ScreenHeader eyebrow={`${run.unit} · review`} title="Review & submit" />
+        <Cell pad={0} gap={0}>
+          {rows.map(({ s: step, lead, meta }, i) => (
+            <ListRow key={step.id} title={step.label} leading={lead.icon} leadingTone={lead.tone}
+              meta={meta} metaTone={lead === LEAD_DEFECT ? 'red' : 'ink2'}
+              accessibilityLabel={`${step.label}, ${meta}`}
+              last={i === rows.length - 1} />
+          ))}
+        </Cell>
         {defects > 0 && (
-          <Body muted>{defects} defect{defects > 1 ? 's' : ''} will be reported to the shop.</Body>
+          <Notice tone="urgent" icon="defects">
+            {`${plural(defects, 'defect')} will be reported to the shop.`}
+          </Notice>
         )}
-        {error ? <ErrorText>{error}</ErrorText> : null}
-        <Button title="Sign off & submit" onPress={submit} loading={busy} />
-        <Button variant="ghost" title="Back" onPress={() => setPhase(run.steps.length - 1)} />
       </Screen>
     )
   }
@@ -237,19 +326,18 @@ export default function Inspect() {
   // ---------- Listo ----------
   if (phase === 'done') {
     const r = result
+    const n = r?.defects_created ?? 0
     return (
-      <Screen>
-        <View style={st2.done}>
-          <Text style={st2.doneBadge}>✓</Text>
-          <Title>Pre-trip complete</Title>
-          <Body muted style={{ textAlign: 'center' }}>
-            Unit {r?.unit} · {r?.defects_created
-              ? `${r.defects_created} defect${r.defects_created > 1 ? 's' : ''} reported`
-              : 'no defects'}{r?.odometer_logged ? ' · odometer logged' : ''}
-          </Body>
-        </View>
-        <Button title="Back to my unit" onPress={() => { setRun(null); setPhase('start'); router.push('/') }} />
-      </Screen>
+      <FinalScreen status={n > 0 ? 'urgent' : 'ok'} title="Pre-trip complete"
+        facts={[
+          { label: 'Unit', value: r?.unit ?? run.unit },
+          { label: 'Defects', value: n ? `${plural(n, 'defect')} reported` : 'No defects' },
+          ...(r?.odometer_logged ? [{ label: 'Odometer', value: 'Logged' }] : []),
+        ]}
+        primary={{
+          label: 'Back to my unit',
+          onPress: () => { setRun(null); setPhase('start'); router.push('/') },
+        }} />
     )
   }
 
@@ -257,132 +345,87 @@ export default function Inspect() {
   const idx = phase
   const step = run.steps[idx]
   const state = st(step.id)
+  const last = idx + 1 >= run.steps.length
+  // Rojo en el avance: los pasos con un defecto o con alguna llanta Bad.
+  const flagged = run.steps.map((x) => (x.type === 'tires'
+    ? run.layout.walk.some((p) => tiresOf(x.id)[p]?.rating === 'bad')
+    : st(x.id).verdict === 'defect'))
+  const photoEmpty = step.type === 'photo' ? 'Take photo (required)'
+    : step.type === 'tires' ? 'Photo of a damaged tire (optional)'
+      : 'Add photo (optional)'
+  const photoWell = (
+    <PhotoWell empty={photoEmpty} count={state.photos} uris={state.uris}
+      onPress={() => addPhoto(step)} disabled={busy} busy={busy} />
+  )
+  // Llantas opcionales sin terminar: avanzar es saltearlas, no la acción
+  // principal (lo es "Next tire", en tinta): el botón va en outline y lo dice.
+  // Mismo onPress y misma validación que "Next".
+  const walk = run.layout.walk
+  const ratedNow = step.type === 'tires' ? ratedCount(walk, tiresOf(step.id)) : 0
+  const skip = step.type === 'tires' && !step.required && ratedNow < walk.length
+  const advance = skip ? (ratedNow === 0 ? 'Skip tires' : 'Skip the rest')
+    : last ? 'Review' : 'Next'
   return (
-    <Screen>
-      <View style={st2.prog}>
-        {run.steps.map((_, k) => (
-          <View key={k} style={[st2.progBar,
-            k < idx && { backgroundColor: colors.good },
-            k === idx && { backgroundColor: colors.accent }]} />
-        ))}
-      </View>
-      <Eyebrow>{`${run.unit} · step ${idx + 1} of ${run.steps.length}`}</Eyebrow>
-      <Title>{step.label}</Title>
-      <Body muted>{HINT[step.type]}</Body>
-
-      {step.type === 'tires' && (
-        <TireInspector layout={run.layout} drafts={tiresOf(step.id)}
-          cursor={cursor[step.id] ?? run.layout.walk[0]}
-          onCursor={(p) => setCursor((c) => ({ ...c, [step.id]: p }))}
-          onPatch={(pos, p) => patchTire(step.id, pos, p)}
-          onRestGood={() => restGood(step.id)} />
-      )}
-
-      {(step.type === 'photo' || step.type === 'check' || step.type === 'tires') && (
-        <Pressable onPress={() => addPhoto(step)} disabled={busy}
-          accessibilityRole="button" style={[st2.photo, state.photos > 0 && st2.photoOn]}>
-          <Text style={[st2.photoText, state.photos > 0 && { color: colors.good }]}>
-            {state.photos > 0
-              ? `${state.photos} photo${state.photos > 1 ? 's' : ''} ✓ — add another`
-              : step.type === 'photo' ? 'Take photo (required)'
-                : step.type === 'tires' ? 'Photo of a damaged tire (optional)'
-                  : 'Add photo (optional)'}
-          </Text>
-        </Pressable>
-      )}
-
-      {(step.type === 'photo' || step.type === 'check') && (
-        <>
-          <View style={st2.verdict}>
-            {(['ok', 'defect'] as const).map((v) => (
-              <Pressable key={v} onPress={() => patch(step.id, { verdict: v })}
-                accessibilityRole="radio" accessibilityState={{ checked: state.verdict === v }}
-                style={[st2.vBtn, state.verdict === v && {
-                  borderColor: v === 'ok' ? colors.good : colors.bad,
-                  backgroundColor: v === 'ok' ? '#34d39926' : '#f8717126',
-                }]}>
-                <Text style={st2.vText}>{v === 'ok' ? '✓ OK' : '✗ Defect'}</Text>
-              </Pressable>
-            ))}
-          </View>
-          {state.verdict === 'defect' && (
-            <TextInput placeholder="What's wrong? (required)" placeholderTextColor={colors.muted}
-              value={state.note} onChangeText={(v) => patch(step.id, { note: v })}
-              style={st2.note} multiline />
-          )}
-        </>
-      )}
-
-      {step.type === 'read' && (
-        <TextInput keyboardType="number-pad" placeholder="Odometer (mi)"
-          placeholderTextColor={colors.muted} value={state.value}
-          onChangeText={(v) => patch(step.id, { value: v.replace(/\D/g, '') })}
-          style={st2.reading} />
-      )}
-
-      {step.type === 'sign' && (
-        <View style={{ gap: 6 }}>
-          <SignaturePad padRef={padRef} strokes={strokes[step.id] ?? []}
-            onStrokes={(s) => setStrokes((all) => ({ ...all, [step.id]: s }))} />
-          <Pressable onPress={() => setStrokes((all) => ({ ...all, [step.id]: [] }))}
-            style={{ alignSelf: 'flex-end' }}>
-            <Text style={{ color: colors.accent, fontWeight: '700' }}>Clear</Text>
-          </Pressable>
-        </View>
-      )}
-
-      {error ? <ErrorText>{error}</ErrorText> : null}
-      <View style={st2.foot}>
-        <View style={{ flex: 1 }}>
-          <Button variant="ghost" title={idx > 0 ? 'Back' : 'Cancel'}
+    <Screen key={`step-${idx}`} footer={
+      <View style={sx.foot}>
+        {errorNotice}
+        <View style={sx.footRow}>
+          <Button kind="outline" title={idx > 0 ? 'Back' : 'Cancel'}
             onPress={() => (idx > 0 ? setPhase(idx - 1) : setPhase('start'))} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Button title={idx + 1 >= run.steps.length ? 'Review' : 'Next'}
+          <Button kind={skip ? 'outline' : 'ink'} title={advance}
             onPress={() => next(step, idx)} loading={busy} disabled={!canAdvance(step)} />
         </View>
+      </View>
+    }>
+      <ProgressSteps total={run.steps.length} current={idx} flagged={flagged} />
+      <ScreenHeader eyebrow={`${run.unit} · step ${idx + 1} of ${run.steps.length}`}
+        title={step.label} sub={HINT[step.type]} />
+
+      <View style={sx.body}>
+        {step.type === 'tires' && (
+          <TireInspector layout={run.layout} drafts={tiresOf(step.id)}
+            cursor={cursor[step.id] ?? run.layout.walk[0]}
+            onCursor={(p) => setCursor((c) => ({ ...c, [step.id]: p }))}
+            onPatch={(pos, p) => patchTire(step.id, pos, p)}
+            onRestGood={() => restGood(step.id)} />
+        )}
+
+        {/* En un paso de foto, la foto va primero. En un chequeo se marca
+            primero y la foto es opcional (lo dice la pista). */}
+        {step.type === 'photo' && photoWell}
+
+        {(step.type === 'photo' || step.type === 'check') && (
+          <>
+            <Segmented size="lg" label="Condition" value={state.verdict}
+              onChange={(v) => patch(step.id, { verdict: v })} options={VERDICTS} />
+            {state.verdict === 'defect' && (
+              <Field label="What's wrong? (required)" multiline style={sx.note}
+                hint="Defects go to the shop when you sign off."
+                value={state.note} onChangeText={(v) => patch(step.id, { note: v })} />
+            )}
+          </>
+        )}
+
+        {(step.type === 'check' || step.type === 'tires') && photoWell}
+
+        {step.type === 'read' && (
+          <Field size="xl" label="Odometer (mi)" keyboardType="number-pad" inputMode="numeric"
+            value={state.value}
+            onChangeText={(v) => patch(step.id, { value: v.replace(/\D/g, '') })} />
+        )}
+
+        {step.type === 'sign' && (
+          <View style={sx.sign}>
+            <SignaturePad padRef={padRef} strokes={strokes[step.id] ?? []}
+              onStrokes={(x) => setStrokes((all) => ({ ...all, [step.id]: x }))} />
+            <View style={sx.clear}>
+              <Button kind="quiet" size="md" icon="refresh" title="Clear"
+                accessibilityLabel="Clear signature"
+                onPress={() => setStrokes((all) => ({ ...all, [step.id]: [] }))} />
+            </View>
+          </View>
+        )}
       </View>
     </Screen>
   )
 }
-
-const st2 = StyleSheet.create({
-  prog: { flexDirection: 'row', gap: 5 },
-  progBar: { flex: 1, height: 4, borderRadius: 4, backgroundColor: colors.surface3 },
-  photo: {
-    borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.borderStrong,
-    borderRadius: radius.lg, paddingVertical: 16, alignItems: 'center',
-    backgroundColor: colors.surface2,
-  },
-  photoOn: { borderStyle: 'solid', borderColor: colors.good },
-  photoText: { color: colors.muted, fontWeight: '600' },
-  verdict: { flexDirection: 'row', gap: 10 },
-  vBtn: {
-    flex: 1, paddingVertical: 15, borderRadius: radius.md, borderWidth: 1.5,
-    borderColor: colors.borderStrong, alignItems: 'center', backgroundColor: colors.surface,
-  },
-  vText: { color: colors.text, fontSize: 16, fontWeight: '800' },
-  note: {
-    backgroundColor: colors.surface2, color: colors.text, borderColor: colors.borderStrong,
-    borderWidth: 1, borderRadius: radius.sm, padding: 12, minHeight: 64, fontSize: 15,
-  },
-  reading: {
-    backgroundColor: colors.surface2, color: colors.text, borderColor: colors.borderStrong,
-    borderWidth: 1, borderRadius: radius.sm, padding: 14, fontSize: 24,
-    fontWeight: '700', textAlign: 'center',
-  },
-  foot: { flexDirection: 'row', gap: 10, marginTop: 6 },
-  row: {
-    flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9,
-    borderBottomWidth: 1, borderBottomColor: colors.border,
-  },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  rowLabel: { color: colors.text, flex: 1, fontSize: 14 },
-  rowMeta: { color: colors.muted, fontSize: 12 },
-  done: { alignItems: 'center', gap: 10, paddingVertical: 40 },
-  doneBadge: {
-    width: 76, height: 76, borderRadius: 38, textAlign: 'center', lineHeight: 72,
-    fontSize: 34, color: colors.good, borderWidth: 2, borderColor: colors.good,
-    overflow: 'hidden',
-  },
-})
