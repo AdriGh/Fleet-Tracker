@@ -1,5 +1,6 @@
 import {
-  lazy, Suspense, type ReactElement, useEffect, useMemo, useRef, useState,
+  lazy, Suspense, type CSSProperties, type ReactElement, useCallback, useEffect,
+  useMemo, useRef, useState,
 } from 'react'
 import { Toaster } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,8 +10,16 @@ import {
 } from './api'
 import { PermsContext, type Perms } from './perms'
 import { PLAN_FALLBACK, PlanContext, REQUIRED_PLAN, type Plan } from './plan'
-import PlanGate, { PlanBadge } from './components/PlanGate'
+import { NavContext, type NavApi, type NavIntent } from './cockpit/nav'
+import { accentOnFor } from './cockpit/color'
+import PlanGate from './components/PlanGate'
 import { notifyWarn } from './toast'
+import { Icon } from './components/cockpit'
+import Sidebar from './components/shell/Sidebar'
+import Palette, { type PaletteMode, type PalettePage } from './components/shell/Palette'
+import TipLayer from './components/shell/TipLayer'
+import { useShellShortcuts } from './components/shell/useShellShortcuts'
+import { PaperContext, type PaperApi } from './components/shell/PaperContext'
 import OnboardingWizard from './views/OnboardingWizard'
 import Logo from './components/Logo'
 import Dashboard from './views/Dashboard'
@@ -19,7 +28,6 @@ import DefectsPage from './views/DefectsPage'
 import FleetPage from './views/FleetPage'
 import MaintBoardPage from './views/MaintBoardPage'
 import UnitProfilePage from './views/UnitProfilePage'
-import DriverSearch from './components/DriverSearch'
 import DriverDrawer from './components/DriverDrawer'
 import ReeferPage from './views/ReeferPage'
 import WalkaroundPage from './views/WalkaroundPage'
@@ -219,12 +227,26 @@ export default function App() {
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 760,
   )
+  // Buscador del shell (paleta): centrado con el sidebar abierto o en móvil;
+  // panel junto a la lupa con el sidebar colapsado (riel).
+  const [palette, setPalette] = useState<{ open: boolean; mode: PaletteMode }>(
+    { open: false, mode: 'center' },
+  )
+  // Intent opcional para la pantalla destino (filtro, unidad); la pantalla lo
+  // lee al montarse y lo consume (cockpit/nav.ts).
+  const [navIntent, setNavIntent] = useState<NavIntent | null>(null)
   // Navegar a una sección SIEMPRE cierra el perfil de unidad abierto
   // (si no, el perfil se superpone y el clic en el sidebar "no hace nada")
   // y cierra el drawer móvil.
-  const navigate = (id: string) => {
-    setProfileUnit(null); setSection(id); setDrawerOpen(false); setRailTip(null)
-  }
+  const navigate = useCallback((id: string, intent?: NavIntent) => {
+    setProfileUnit(null); setSection(id); setDrawerOpen(false)
+    setPalette((p) => (p.open ? { ...p, open: false } : p))
+    setNavIntent(intent ?? null)
+  }, [])
+  const nav = useMemo<NavApi>(() => ({
+    navigate, openUnit: setProfileUnit, intent: navIntent,
+    consumeIntent: () => setNavIntent(null),
+  }), [navigate, navIntent])
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
   // /api/auth/status decide entre wizard, login o app.
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
@@ -272,8 +294,11 @@ export default function App() {
         `color-mix(in srgb, ${a} 78%, black)`)
       root.style.setProperty('--accent-soft',
         `color-mix(in srgb, ${a} 12%, transparent)`)
+      const on = accentOnFor(a)
+      if (on) root.dataset.accentOn = on; else delete root.dataset.accentOn
     } else {
       props.forEach((p) => root.style.removeProperty(p))
+      delete root.dataset.accentOn
     }
   }, [branding])
 
@@ -297,13 +322,86 @@ export default function App() {
   const [navCollapsed, setNavCollapsed] = useState(
     () => localStorage.getItem('ft-sidebar-collapsed') === '1',
   )
-  // El icono de búsqueda del riel expande + enfoca el input (un paso). El
-  // flag se apaga después de que DriverSearch enfocó (su efecto corre antes
-  // que este, por orden hijo→padre), así expandir con la flecha no re-enfoca.
-  const [dsrWantFocus, setDsrWantFocus] = useState(false)
+  // Riel solo en escritorio: en móvil el sidebar va abierto dentro del drawer.
+  // <html data-sidebar> lo escribe también public/theme-boot.js antes del
+  // primer paint, así el sidebar no salta al cargar.
+  const collapsed = navCollapsed && !isMobile
   useEffect(() => {
-    if (!navCollapsed && dsrWantFocus) setDsrWantFocus(false)
-  }, [navCollapsed, dsrWantFocus])
+    document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded'
+  }, [collapsed])
+  // Expandir el sidebar (o pasar a móvil) cierra la paleta del riel. Se ajusta
+  // durante el render, sin efecto: el riel ya no existe en ese render.
+  if (!collapsed && palette.open && palette.mode === 'rail') {
+    setPalette({ ...palette, open: false })
+  }
+
+  // Paleta: la lupa del sidebar es el ancla del modo riel y adonde vuelve el
+  // foco si no había otro elemento enfocado al abrir.
+  const searchRef = useRef<HTMLButtonElement | null>(null)
+  const palReturn = useRef<HTMLElement | null>(null)
+  const openPalette = useCallback(() => {
+    const input = document.querySelector<HTMLInputElement>('#fx-pal .fx-pal-input')
+    if (input) { input.focus(); return }          // ya abierta: enfoca el campo
+    const active = document.activeElement
+    palReturn.current = active instanceof HTMLElement && active !== document.body
+      ? active : null
+    setPalette({ open: true, mode: collapsed ? 'rail' : 'center' })
+  }, [collapsed])
+  const closePalette = useCallback((restore: boolean) => {
+    setPalette((p) => (p.open ? { ...p, open: false } : p))
+    if (restore) {
+      const back = palReturn.current?.isConnected ? palReturn.current : searchRef.current
+      back?.focus()
+    }
+    palReturn.current = null
+  }, [])
+  // Al elegir algo, el foco va al contenido (o a la lupa, si se abre el
+  // drawer del conductor: al cerrarlo, Radix devuelve el foco ahí).
+  const focusMain = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      document.getElementById('main')?.focus({ preventScroll: true })
+    })
+  }, [])
+  const palPickDriver = useCallback((name: string) => {
+    if (isMobile) focusMain(); else searchRef.current?.focus()
+    setDriverName(name)
+    setDrawerOpen(false)
+  }, [isMobile, focusMain])
+  const palOpenUnit = useCallback((unit: string) => {
+    setProfileUnit(unit)
+    setDrawerOpen(false)
+    focusMain()
+  }, [focusMain])
+  const palOpenWo = useCallback((id: number) => {
+    navigate('workorders', { kind: 'wo-open', id })
+    focusMain()
+  }, [navigate, focusMain])
+  const palNavigate = useCallback((id: string) => {
+    navigate(id)
+    focusMain()
+  }, [navigate, focusMain])
+  // Páginas de la paleta: las mismas del nav (sin las "soon"); las bloqueadas
+  // por plan dicen qué plan las trae y abren PlanGate, como el nav.
+  const palettePages = useMemo<PalettePage[]>(() => (
+    [...NAV_SECTIONS.flatMap((g) => g.items), ...ADMIN_ITEMS]
+      .filter((i) => !i.soon)
+      .map((i) => ({
+        id: i.id,
+        label: i.label,
+        plan: i.feature && !plan.has(i.feature) ? REQUIRED_PLAN[i.feature] : undefined,
+      }))
+  ), [plan])
+
+  useShellShortcuts({
+    onPalette: openPalette,
+    onToggleSidebar: () => setNavCollapsed((c) => !c),
+    canToggleSidebar: !isMobile && !palette.open,
+    enabled: authed,
+  })
+
+  // Papel cuadriculado: una pantalla puede correr la grilla (PaperContext).
+  const [gridY, setGridY] = useState<number | null>(null)
+  const paper = useMemo<PaperApi>(() => ({ setGridY }), [])
 
   useEffect(() => {
     localStorage.setItem('ft-sidebar-collapsed', navCollapsed ? '1' : '0')
@@ -333,6 +431,20 @@ export default function App() {
       document.body.classList.remove('drawer-lock')
     }
   }, [drawerOpen])
+  // Foco del drawer: al abrir entra a la marca; al cerrar, si quedó adentro,
+  // vuelve a la hamburguesa (el drawer cerrado es invisible e inerte).
+  const burgerRef = useRef<HTMLButtonElement | null>(null)
+  const drawerWasOpen = useRef(false)
+  useEffect(() => {
+    if (drawerOpen) {
+      drawerWasOpen.current = true
+      document.querySelector<HTMLElement>('#fx-sidebar .fx-brand')?.focus()
+    } else if (drawerWasOpen.current) {
+      drawerWasOpen.current = false
+      const a = document.activeElement
+      if (a instanceof HTMLElement && a.closest('#fx-sidebar')) burgerRef.current?.focus()
+    }
+  }, [drawerOpen])
 
   // Alertas de flota (G3): poll ligero y toast SOLO para eventos nuevos
   // (el primer fetch fija la línea base sin avisar).
@@ -352,11 +464,6 @@ export default function App() {
   const navBadges: Record<string, number> = {
     purchasing: requestsQuery.data?.stats?.pending ?? 0,
   }
-  // Tooltip del riel colapsado: se posiciona `fixed` a la altura del icono
-  // hovereado, así el riel puede scrollear sin recortar ni encimar el label.
-  const [railTip, setRailTip] = useState<
-    { label: string; badge?: number; y: number } | null
-  >(null)
   const lastAlertId = useRef<number | null>(null)
   useEffect(() => {
     const events = alertsQuery.data
@@ -422,6 +529,7 @@ export default function App() {
   return (
     <PermsContext.Provider value={perms}>
     <PlanContext.Provider value={plan}>
+    <NavContext.Provider value={nav}>
     <div className={`app ${drawerOpen ? 'drawer-open' : ''}`}>
       <Toaster
         theme={theme}
@@ -431,250 +539,79 @@ export default function App() {
         toastOptions={{ style: { fontFamily: 'inherit' } }}
       />
 
-      {/* Barra superior móvil (<760px): hamburguesa + marca. En desktop
-          queda oculta por CSS. */}
-      <header className="topbar">
+      <a
+        className="fx-skip"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault()
+          document.getElementById('main')?.focus()
+        }}
+      >
+        Skip to content
+      </a>
+
+      {/* Barra superior móvil (≤ 760 px): hamburguesa + marca. En desktop
+          queda oculta por CSS (shell.css). */}
+      <header className="fx-topbar">
         <button
-          className="icon-btn topbar-burger"
+          ref={burgerRef}
+          type="button"
+          className="fx-topbar-burger"
           onClick={() => setDrawerOpen(true)}
           aria-label="Open menu"
           aria-expanded={drawerOpen}
+          aria-controls="fx-sidebar"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 6h18M3 12h18M3 18h18" />
-          </svg>
+          <Icon name="menu" size={20} />
         </button>
-        <span className="topbar-brand">
-          <Logo />
+        <span className="fx-topbar-brand">
+          <Logo variant="bare" />
           <strong>{branding?.app_name || 'Rigsmith'}</strong>
         </span>
       </header>
 
       {/* Scrim: cierra el drawer al tocar fuera. */}
       <div
-        className="drawer-scrim"
+        className="fx-scrim"
         onClick={() => setDrawerOpen(false)}
         aria-hidden="true"
       />
 
-      <aside className={`sidebar ${navCollapsed ? 'collapsed' : ''}`}>
-        <div className="brand">
-          <Logo />
-          <span className="brand-text">
-            <strong>{branding?.app_name || 'Rigsmith'}</strong>
-            <span>{branding?.tagline || 'Your fleet, forged right.'}</span>
-          </span>
-          <button
-            className="icon-btn nav-collapse"
-            onClick={() => setNavCollapsed((c) => !c)}
-            title={navCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={navCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-              style={{ transform: navCollapsed ? 'rotate(180deg)' : 'none' }}>
-              <path d="m15 6-6 6 6 6" />
-            </svg>
-          </button>
-        </div>
+      <Sidebar
+        sections={NAV_SECTIONS}
+        adminItems={ADMIN_ITEMS}
+        icons={ICONS}
+        section={section}
+        collapsed={collapsed}
+        isMobile={isMobile}
+        theme={theme}
+        onTheme={setTheme}
+        onToggleCollapsed={() => setNavCollapsed((c) => !c)}
+        onCloseDrawer={() => setDrawerOpen(false)}
+        onNavigate={navigate}
+        locked={locked}
+        badges={navBadges}
+        user={sessionUser}
+        version={version}
+        appName={branding?.app_name || 'Rigsmith'}
+        tagline={branding?.tagline || 'Your fleet, forged right.'}
+        onSignOut={() => {
+          logout()
+          setSessionUser(null)
+          qc.removeQueries()
+          statusQuery.refetch()
+        }}
+        paletteOpen={palette.open}
+        onOpenPalette={openPalette}
+        searchRef={searchRef}
+      />
 
-        {/* Zona scrolleable: el nav nunca desborda la pantalla */}
-        <div className="sidebar-scroll">
-          {/* Buscador de conductores: reemplaza a la página Driver Compliance
-              (v2.11). Va acá y no en la topbar porque la topbar es solo móvil
-              (display:none en desktop), así que ahí quedaría escondido. En el
-              riel colapsado se degrada a un icono que expande la sidebar. */}
-          {navCollapsed && !isMobile ? (
-            /* Riel: se ve como el BUSCADOR plegado (chip con borde, glifo
-               persona+lupa = "buscar conductor"), no como otro nav item.
-               Click = expandir + dejar el input enfocado, listo para tipear. */
-            <button className="nav-item nav-rail-btn dsr-rail"
-              title="Find a driver"
-              onClick={() => { setDsrWantFocus(true); setNavCollapsed(false) }}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="9" cy="7.5" r="3.1" />
-                <path d="M3.8 18.6c.7-3.2 2.8-5 5.2-5 .9 0 1.8.25 2.5.72" />
-                <circle cx="16.2" cy="15.2" r="3.9" />
-                <path d="m19.1 18.1 2.4 2.4" />
-              </svg>
-            </button>
-          ) : (
-            <DriverSearch
-              autoFocus={dsrWantFocus}
-              onPick={(n) => {
-                setDriverName(n)
-                setDrawerOpen(false)    // cierra el drawer de nav en móvil
-              }} />
-          )}
-          {navCollapsed && !isMobile ? (
-            <>
-              {/* Riel colapsado (Icon rail · 74px): un icono por ÍTEM. El riel
-                  scrollea si no entra; el label es un tooltip `fixed` (ver
-                  railTip) para no recortarse ni encimar el pie. */}
-              {NAV_SECTIONS.map((group) => (
-                <nav className="nav nav-rail" key={group.title}>
-                  <span className="nav-group-label">{group.title}</span>
-                  {group.items.filter((i) => !i.soon).map((item) => (
-                    <button
-                      key={item.id}
-                      className={`nav-item nav-rail-btn ${section === item.id ? 'active' : ''}`}
-                      title={item.label}
-                      onClick={() => navigate(item.id)}
-                      onMouseEnter={(e) => {
-                        const r = e.currentTarget.getBoundingClientRect()
-                        setRailTip({
-                          label: item.feature && locked(item)
-                            ? `${item.label} · ${REQUIRED_PLAN[item.feature]} plan`
-                            : item.label,
-                          badge: navBadges[item.id] || undefined,
-                          y: r.top + r.height / 2,
-                        })
-                      }}
-                      onMouseLeave={() => setRailTip(null)}
-                    >
-                      <span className="nav-ico">{ICONS[item.id]}</span>
-                      {navBadges[item.id]
-                        ? <span className="nav-rail-dot" /> : null}
-                    </button>
-                  ))}
-                </nav>
-              ))}
-              <nav className="nav nav-bottom nav-rail">
-                <span className="nav-group-label">Admin</span>
-                {ADMIN_ITEMS.map((item) => (
-                  <button
-                    key={item.id}
-                    className={`nav-item nav-rail-btn ${section === item.id ? 'active' : ''}`}
-                    title={item.label}
-                    onClick={() => navigate(item.id)}
-                    onMouseEnter={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect()
-                      setRailTip({ label: item.label, y: r.top + r.height / 2 })
-                    }}
-                    onMouseLeave={() => setRailTip(null)}
-                  >
-                    <span className="nav-ico">{ICONS[item.id]}</span>
-                  </button>
-                ))}
-              </nav>
-            </>
-          ) : (
-            <>
-              {NAV_SECTIONS.map((group) => (
-                <nav className="nav" key={group.title}>
-                  <span className="nav-group-label">{group.title}</span>
-                  {group.items.map((item) => (
-                    <button
-                      key={item.id}
-                      className={`nav-item ${section === item.id ? 'active' : ''}`}
-                      disabled={item.soon}
-                      onClick={() => !item.soon && navigate(item.id)}
-                    >
-                      <span className="nav-ico">{ICONS[item.id]}</span>
-                      <span className="nav-text">{item.label}</span>
-                      {navBadges[item.id]
-                        ? <span className="nav-badge">{navBadges[item.id]}</span>
-                        : null}
-                      {item.soon && <span className="soon">soon</span>}
-                      {item.feature && locked(item) && (
-                        <PlanBadge feature={item.feature} />
-                      )}
-                    </button>
-                  ))}
-                </nav>
-              ))}
-
-              <nav className="nav nav-bottom">
-                <span className="nav-group-label">Admin</span>
-                {ADMIN_ITEMS.map((item) => (
-                  <button
-                    key={item.id}
-                    className={`nav-item ${section === item.id ? 'active' : ''}`}
-                    onClick={() => navigate(item.id)}
-                  >
-                    <span className="nav-ico">{ICONS[item.id]}</span>
-                    <span className="nav-text">{item.label}</span>
-                  </button>
-                ))}
-              </nav>
-            </>
-          )}
-        </div>
-
-        <div className="sidebar-foot">
-          {sessionUser && (
-            <div className="foot-user" title={`@${sessionUser.username}`}>
-              <span className="nf-avatar sm">
-                {sessionUser.name.trim().split(/\s+/).slice(0, 2)
-                  .map((w) => w[0] ?? '').join('').toUpperCase() || 'U'}
-              </span>
-              <span className="foot-user-text">
-                <strong>{sessionUser.name || sessionUser.username}</strong>
-                <span>{sessionUser.role}</span>
-              </span>
-            </div>
-          )}
-          <div className="sidebar-foot-row">
-            <div className="foot-btns">
-              <button
-                className="icon-btn"
-                onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-                aria-label="Toggle theme"
-              >
-                {theme === 'dark' ? (
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                    strokeWidth="2" strokeLinecap="round">
-                    <circle cx="12" cy="12" r="4.2" />
-                    <path d="M12 2v3M12 19v3M5 12H2M22 12h-3M4.6 4.6l2.1 2.1M17.3
-                      17.3l2.1 2.1M19.4 4.6l-2.1 2.1M6.7 17.3l-2.1 2.1" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-                  </svg>
-                )}
-              </button>
-              <button
-                className="icon-btn"
-                onClick={() => {
-                  logout()
-                  setSessionUser(null)
-                  qc.removeQueries()
-                  statusQuery.refetch()
-                }}
-                title="Sign out"
-                aria-label="Sign out"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                  <path d="m16 17 5-5-5-5M21 12H9" />
-                </svg>
-              </button>
-            </div>
-            <span className="health">
-              <span className={`dot ${version ? '' : 'off'}`} />
-              {version ? 'Connected' : 'Offline'}
-            </span>
-          </div>
-          <span className="version">v{version ?? '0.4.0'}</span>
-        </div>
-      </aside>
-
-      {navCollapsed && !isMobile && railTip && (
-        <div className="nav-rail-tip" style={{ top: railTip.y }}>
-          {railTip.label}
-          {railTip.badge
-            ? <span className="nav-badge">{railTip.badge}</span> : null}
-        </div>
-      )}
-
-      <div className="main-area">
-        <main className="container">
+      <PaperContext.Provider value={paper}>
+      <div
+        className="main-area"
+        style={gridY == null ? undefined : ({ '--grid-y': `${gridY}px` } as CSSProperties)}
+      >
+        <main className="container" id="main" tabIndex={-1}>
           {profileUnit && (
             <UnitProfilePage unit={profileUnit}
               onClose={() => setProfileUnit(null)} />
@@ -714,11 +651,29 @@ export default function App() {
           </>}
         </main>
       </div>
+      </PaperContext.Provider>
 
       {/* Drawer del conductor: se abre desde el buscador, sobre cualquier
           pantalla (por eso vive acá y no dentro de una vista). */}
       <DriverDrawer name={driverName} onClose={() => setDriverName(null)} />
+
+      {/* Shell: paleta (Ctrl K / ⌘K), tooltip único y región viva. */}
+      <Palette
+        open={palette.open}
+        mode={palette.mode}
+        onClose={closePalette}
+        onPickDriver={palPickDriver}
+        onOpenUnit={palOpenUnit}
+        onOpenWo={palOpenWo}
+        onNavigate={palNavigate}
+        pages={palettePages}
+        icons={ICONS}
+        triggerRef={searchRef}
+      />
+      <TipLayer />
+      <div id="fx-live" className="sr-only" aria-live="polite" />
     </div>
+    </NavContext.Provider>
     </PlanContext.Provider>
     </PermsContext.Provider>
   )

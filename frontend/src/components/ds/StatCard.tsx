@@ -9,17 +9,18 @@ import { useInCluster } from './StatCluster'
  * empotrado en la página, no otra tarjeta flotante) — los hex literales son
  * intencionales del DS, no los pases a tokens.
  * Preferir fusionarlos dentro de <StatCluster>; standalone trae su chrome.
+ * Dentro de `.ck-scope` sigue el tema (placa clara en claro).
  */
 
 const TICKS = 22
 
 const TONES = {
-  neutral: { led: '#4a4a52', tick: '#a1a1aa', glow: false },
-  danger: { led: '#fb7185', tick: '#fb7185', glow: true },
-  ok: { led: '#34d399', tick: '#34d399', glow: false },
-  warn: { led: '#fbbf24', tick: '#fbbf24', glow: false },
-  info: { led: '#38bdf8', tick: '#38bdf8', glow: false },
-  accent: { led: '#ff4438', tick: '#ff4438', glow: true },
+  neutral: { led: 'var(--ck-tone-neutral-led, #4a4a52)', tick: 'var(--ck-tone-neutral-tick, #a1a1aa)', glow: false },
+  danger: { led: 'var(--ck-tone-danger, #fb7185)', tick: 'var(--ck-tone-danger, #fb7185)', glow: true },
+  ok: { led: 'var(--ck-tone-ok, #34d399)', tick: 'var(--ck-tone-ok, #34d399)', glow: false },
+  warn: { led: 'var(--ck-tone-warn, #fbbf24)', tick: 'var(--ck-tone-warn, #fbbf24)', glow: false },
+  info: { led: 'var(--ck-tone-info, #38bdf8)', tick: 'var(--ck-tone-info, #38bdf8)', glow: false },
+  accent: { led: 'var(--ck-tone-accent, #ff4438)', tick: 'var(--ck-tone-accent, #ff4438)', glow: true },
 } as const
 
 export type StatTone = keyof typeof TONES
@@ -57,8 +58,8 @@ export function StatCard({
   const chrome: React.CSSProperties = inCluster
     ? {}
     : {
-        background: '#131316',
-        border: '1px solid #27272b',
+        background: 'var(--ck-plate-bg, #131316)',
+        border: '1px solid var(--ck-plate-edge, #27272b)',
         borderRadius: 14,
         overflow: 'hidden',
       }
@@ -67,7 +68,7 @@ export function StatCard({
     <div
       className={`ft-stat-card tone-${tone}` + (className ? ' ' + className : '')}
       style={{
-        padding: '16px 20px 14px',
+        padding: 'var(--ck-plate-pad, 16px 20px 14px)',
         display: 'flex',
         flexDirection: 'column',
         minWidth: 0,
@@ -90,7 +91,7 @@ export function StatCard({
             fontSize: '10px',
             letterSpacing: 'var(--tracking-label)',
             textTransform: 'uppercase',
-            color: '#a1a1aa',
+            color: 'var(--ck-plate-label, #a1a1aa)',
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -106,19 +107,19 @@ export function StatCard({
             height: 7,
             borderRadius: 999,
             background: t.led,
-            boxShadow: t.glow ? `0 0 8px ${t.led}` : 'none',
+            boxShadow: t.glow ? `var(--ck-led-glow, 0 0 8px ${t.led})` : 'none',
           }}
         />
       </span>
       <span
         style={{
           fontFamily: 'var(--font-display)',
-          fontSize: 'var(--fs-stat)',
-          fontWeight: 800,
+          fontSize: 'var(--ck-plate-value-size, var(--fs-stat))',
+          fontWeight: 'var(--ck-plate-value-weight, 800)',
           lineHeight: 1.05,
           letterSpacing: 'var(--tracking-display)',
           fontVariantNumeric: 'tabular-nums',
-          color: '#f4f4f5',
+          color: 'var(--ck-plate-value, #f4f4f5)',
           marginTop: 8,
         }}
       >
@@ -129,7 +130,7 @@ export function StatCard({
           style={{
             fontFamily: 'var(--font-mono)',
             fontSize: '10.5px',
-            color: '#6b6b76',
+            color: 'var(--ck-plate-sub, #6b6b76)',
             marginTop: 6,
           }}
         >
@@ -157,7 +158,7 @@ export function StatCard({
                 width: 2,
                 height: on || onSplit ? 10 : 7,
                 borderRadius: 1,
-                background: on ? t.tick : onSplit ? split!.tick : '#35353b',
+                background: on ? t.tick : onSplit ? split!.tick : 'var(--ck-plate-tick-off, #35353b)',
               }}
             />
           )

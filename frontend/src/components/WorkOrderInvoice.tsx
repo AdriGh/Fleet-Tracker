@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import type { FleetUnit, OrgConfig, WorkOrder } from '../api'
+import { stripRfMarker } from '../cockpit/reefer'
 
 // Documento imprimible de una Work Order (fase H3-C). Igual que UnitReport:
 // se monta en un portal offscreen (.print-root) y dispara window.print();
@@ -118,7 +119,7 @@ function InvoicePage({ wo, org, unit }: {
 
       {wo.complaint && (
         <div className="inv-complaint">
-          <strong>Complaint.</strong> {wo.complaint}
+          <strong>Complaint.</strong> {stripRfMarker(wo.complaint)}
         </div>
       )}
 

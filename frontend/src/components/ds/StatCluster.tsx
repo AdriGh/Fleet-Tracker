@@ -37,8 +37,8 @@ export function StatCluster({
       style={{
         ...layout,
         gap: 1,
-        background: '#232327',
-        border: '1px solid #27272b',
+        background: 'var(--ck-plate-gap, #232327)',
+        border: '1px solid var(--ck-plate-edge, #27272b)',
         borderRadius: 14,
         overflow: 'hidden',
         ...style,
@@ -51,7 +51,7 @@ export function StatCluster({
             key={React.isValidElement(child) && child.key != null ? child.key : i}
             className="ft-stat-cell"
             style={{
-              background: '#131316',
+              background: 'var(--ck-plate-bg, #131316)',
               minWidth: 0,
               display: 'grid',
               ...(columns ? null : { flex: '1 1 170px' }),

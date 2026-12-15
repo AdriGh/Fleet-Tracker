@@ -4,9 +4,11 @@ import React from 'react'
  * Rigsmith primary button. Red `primary`, neutral `ghost`, green
  * `success`. Lifts on hover, springs on press; primary carries a red glow.
  * Design system core — styling is inline via CSS custom properties.
+ * Cockpit (`.ck-scope`): the same variants follow the theme through
+ * --ck-btn-* vars, plus `ink`, `quiet` and `danger` (ck-btn-* classes).
  */
 type ButtonProps = {
-  variant?: 'primary' | 'success' | 'ghost'
+  variant?: 'primary' | 'success' | 'ghost' | 'ink' | 'quiet' | 'danger'
   size?: 'sm' | 'md' | 'lg'
   loading?: boolean
   icon?: React.ReactNode
@@ -47,24 +49,53 @@ export function Button({
 
   const variants: Record<string, React.CSSProperties> = {
     primary: {
-      background: 'var(--btn-primary)',
-      color: '#fff',
-      boxShadow: 'var(--glow-accent)',
+      background: 'var(--ck-btn-primary-bg, var(--btn-primary))',
+      color: 'var(--ck-btn-primary-fg, #fff)',
+      boxShadow: 'var(--ck-btn-primary-shadow, var(--glow-accent))',
     },
-    success: { background: 'var(--btn-success)', color: '#fff' },
+    success: {
+      background: 'var(--ck-btn-success-bg, var(--btn-success))',
+      color: 'var(--ck-btn-success-fg, #fff)',
+    },
     ghost: {
-      background: 'var(--surface-2)',
-      color: 'var(--text)',
-      border: '1px solid var(--border)',
+      background: 'var(--ck-btn-ghost-bg, var(--surface-2))',
+      color: 'var(--ck-btn-ghost-fg, var(--text))',
+      border: '1px solid var(--ck-btn-ghost-border, var(--border))',
+    },
+    ink: { background: 'var(--ck-btn-ink-bg, var(--ink))', color: 'var(--surface)' },
+    quiet: {
+      background: 'transparent',
+      color: 'var(--ink-2)',
+      paddingLeft: 4,
+      paddingRight: 4,
+    },
+    danger: {
+      background: 'var(--ck-btn-danger-bg, transparent)',
+      color: 'var(--danger-ink)',
+      border: '1px solid var(--gauge-danger)',
     },
   }
+
+  // Variantes nuevas del rediseño: clase ck-btn-* (no se crean clases ft-*).
+  const isCockpit = variant === 'ink' || variant === 'quiet' || variant === 'danger'
+  const variantClass = isCockpit ? `ck-btn-${variant}` : `ft-btn-${variant}`
+  const spinner: React.CSSProperties = isCockpit
+    ? {
+        border: '2.4px solid color-mix(in srgb, currentColor 35%, transparent)',
+        borderTopColor: 'currentColor',
+      }
+    : {
+        border: '2.4px solid var(--ck-spin-track, rgba(255,255,255,0.4))',
+        borderTopColor: 'var(--ck-spin-head, #fff)',
+      }
 
   return (
     <button
       type={type}
       disabled={disabled || loading}
-      className={`ft-btn ft-btn-${variant} ${className}`}
+      className={`ft-btn ${variantClass} ${className}`}
       style={{ ...base, ...sizes[size], ...variants[variant], ...style }}
+      aria-busy={loading ? true : undefined}
       {...rest}
     >
       {loading && (
@@ -73,8 +104,7 @@ export function Button({
           style={{
             width: 16,
             height: 16,
-            border: '2.4px solid rgba(255,255,255,0.4)',
-            borderTopColor: '#fff',
+            ...spinner,
             borderRadius: '50%',
             animation: 'ft-spin .7s linear infinite',
           }}
