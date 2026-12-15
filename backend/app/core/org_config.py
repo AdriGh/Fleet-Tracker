@@ -187,6 +187,10 @@ def save(new: dict) -> dict:
         }
     cur["fleet_tz"] = tz_raw
     _write(cur)
+    # El motor del import recuerda la zona unos segundos: que la olvide.
+    # Import diferido, como el de engine hacia acá.
+    from . import engine
+    engine.forget_tz()
     cur["fleet_tz"] = tz_raw or fleet_time.default_name()
     return cur
 

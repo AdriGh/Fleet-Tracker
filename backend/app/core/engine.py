@@ -91,6 +91,14 @@ def _fleet_tz():
     return tz
 
 
+def forget_tz() -> None:
+    """Olvida las zonas recordadas: la llama org_config.save al guardar la
+    configuración de un taller, así el próximo import ya usa la nueva (las
+    de los demás talleres se vuelven a leer, nada más). Es por proceso:
+    otro worker la ve cuando vence la suya (_TZ_TTL)."""
+    _tz_cache.clear()
+
+
 def parse_signed_at(text):
     """'May 15, 2026 3:27 AM' -> datetime (None si no se reconoce).
 
