@@ -938,8 +938,10 @@ def test_odd_payloads_are_422_not_500():
     assert _events_count(ids) == {}
     assert _close([2 ** 31 - 1]).status_code == 404     # el borde sí entra
 
-    r = _close(ids, note="WO\x00 2209: plate lamp replaced")
-    assert r.status_code == 200, r.text
+    r = _close(ids, resolution=" REPAIRED ",
+               note="WO\x00 2209: plate lamp replaced")
+    assert r.status_code == 200 and r.json()["resolution"] == "repaired", \
+        r.text
     ev = _get(f"/api/defects/{ids[0]}/events")["events"]
     assert ev[-1]["note"] == "WO 2209: plate lamp replaced"
     print("OK ids imposibles o que no son enteros dan 422 (no 500) y la "

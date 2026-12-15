@@ -213,8 +213,11 @@ def archived_unit_names() -> set[str]:
     del ELD o una unidad cargada a mano) no se esconde: el archivo existe
     justo para sacar de la vista los assets duplicados o mal etiquetados, y
     lo que el chofer reportó en la unidad activa tiene que seguir a la
-    vista. Si no se conoce la flota del ELD (no respondió y no hay caché),
-    no se esconde nada: ante la duda, mostrar de más es lo seguro."""
+    vista. La cargada a mano cuenta aunque Fleet no la muestre por llamarse
+    igual que una del ELD: no se archiva nunca y, en un taller, otro
+    cliente puede tener un camión con el mismo número. Si no se conoce la
+    flota del ELD (no respondió y no hay caché), no se esconde nada: ante
+    la duda, mostrar de más es lo seguro."""
     ids = app_config.archived_ids()
     if not ids:
         return set()
