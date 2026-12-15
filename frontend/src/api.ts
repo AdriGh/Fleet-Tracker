@@ -232,11 +232,34 @@ export async function deleteBlock(id: number): Promise<void> {
 
 // --- Defectos ---------------------------------------------------------
 
+// Origen de una fila de defecto. 'walkaround' = reportado en la app de
+// Rigsmith (vive en la DB y se cierra desde la web); 'eld' y 'csv' llegan
+// del ELD o de un CSV y no se cierran acá; 'dvir' = fila de un DVIR
+// importado en /dvir/defects.
+export type DefectSource = 'walkaround' | 'eld' | 'csv' | 'dvir'
+
+// Cómo se cerró un defecto de la app.
+export type DefectResolution = 'repaired' | 'not_needed' | 'duplicate'
+
 export interface Defect {
-  // Id real de la tabla `defect` (solo filas de /dvir/defects, los DVIR
-  // importados). Las filas "live" del ELD no pasan por la DB y no lo traen.
+  // Id real de la tabla `defect`. En /dvir/defects, el de la fila. En
+  // open-defects y defect-stats, un grupo de la app trae el id del reporte
+  // más nuevo y null en las filas del ELD o de un CSV.
   // La evidencia fotográfica (v2.14) cuelga de este id.
-  id?: number
+  id?: number | null
+  // Grupo de la app: todos los ids del grupo (abiertos, o los del mismo
+  // cierre en una fila Resolved). Vacío en las filas del ELD o de un CSV.
+  ids?: number[]
+  source?: DefectSource
+  // Primer reporte del grupo (fecha ISO); null si no se sabe.
+  opened_at?: string | null
+  // Fila sintética del ELD de demo: no cuenta en KPIs, filtros, perfil,
+  // cajón, Fleet ni Dashboard.
+  demo?: boolean
+  // Cierre (filas Resolved de la app y de /dvir/defects).
+  resolution?: DefectResolution | '' | null
+  resolved_at?: string | null
+  block_id?: number | null
   date_label: string
   block_date: string
   company: string
@@ -284,6 +307,93 @@ export async function listDefectStats(days: number): Promise<Defect[]> {
   return (data.defects ?? []) as Defect[]
 }
 
+// --- Cierre y reapertura de defectos de la app (maint.edit) -------------
+// Solo los defectos reportados en la app (source 'walkaround') se cierran
+// acá. Los ids van siempre como números JSON. El backend acepta hasta 1000
+// por pedido: closeDefects/reopenDefects parten en tandas.
+// `skipped` = ids que otra persona cerró o reabrió al mismo tiempo.
+
+export const DEFECT_IDS_PER_REQUEST = 1000
+
+export interface DefectCloseResult {
+  closed: number[]
+  skipped: number[]
+  resolution: DefectResolution
+  resolved_at: string
+}
+
+export interface DefectReopenResult {
+  reopened: number[]
+  skipped: number[]
+}
+
+export interface DefectEvent {
+  id: number
+  defect_id: number
+  kind: 'closed' | 'reopened'
+  resolution: DefectResolution | '' | null
+  note: string
+  user_id: number | null
+  user_name: string
+  mechanic: string
+  wo_id: number | null
+  at: string
+}
+
+function idBatches(ids: number[]): number[][] {
+  const uniq = [...new Set(ids.map((n) => Number(n)))].filter((n) => Number.isInteger(n) && n > 0)
+  const out: number[][] = []
+  for (let i = 0; i < uniq.length; i += DEFECT_IDS_PER_REQUEST) {
+    out.push(uniq.slice(i, i + DEFECT_IDS_PER_REQUEST))
+  }
+  return out
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(await readError(res))
+  return res.json()
+}
+
+export async function closeDefects(ids: number[], resolution: DefectResolution,
+                                   note: string): Promise<DefectCloseResult> {
+  const batches = idBatches(ids)
+  if (!batches.length) throw new Error('No defects to close.')
+  const out: DefectCloseResult = { closed: [], skipped: [], resolution, resolved_at: '' }
+  for (const batch of batches) {
+    const r = await postJson<DefectCloseResult>('/api/defects/close', { ids: batch, resolution, note })
+    out.closed.push(...(r.closed ?? []))
+    out.skipped.push(...(r.skipped ?? []))
+    out.resolution = r.resolution ?? resolution
+    out.resolved_at = r.resolved_at ?? out.resolved_at
+  }
+  return out
+}
+
+export async function reopenDefects(ids: number[], note: string): Promise<DefectReopenResult> {
+  const batches = idBatches(ids)
+  if (!batches.length) throw new Error('No defects to reopen.')
+  const out: DefectReopenResult = { reopened: [], skipped: [] }
+  for (const batch of batches) {
+    const r = await postJson<DefectReopenResult>('/api/defects/reopen', { ids: batch, note })
+    out.reopened.push(...(r.reopened ?? []))
+    out.skipped.push(...(r.skipped ?? []))
+  }
+  return out
+}
+
+// Historia de un defecto (cierres y reaperturas), de la más vieja a la más nueva.
+export async function defectEvents(id: number): Promise<DefectEvent[]> {
+  const res = await fetch(`/api/defects/${Number(id)}/events`)
+  if (!res.ok) throw new Error(await readError(res))
+  const data = await res.json()
+  return (data.events ?? []) as DefectEvent[]
+}
+
 // --- Flota (inventario de unidades desde Samsara) ---------------------
 export interface FleetUnit {
   id: string            // id único del asset en Samsara
@@ -298,7 +408,12 @@ export interface FleetUnit {
   year: number | string
   vin: string
   plate: string
+  // Defectos abiertos sin los sintéticos del ELD de demo: cuenta los del ELD
+  // y los grupos de la app.
   open_defects: number
+  // Los sintéticos del ELD de demo, aparte (no entran en open_defects).
+  demo_open_defects?: number
+  // Último DVIR del ELD o último walkaround de la app, el más nuevo.
   last_dvir: string | null
   archived: boolean
   archive_reason: string | null   // manual | auto | null
