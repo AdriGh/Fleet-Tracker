@@ -223,6 +223,31 @@ def test_parse_signed_at_iso():
         (engine.parse_signed_at("2026-05-15T15:30:00Z"), "Unsafe"),
         (engine.parse_signed_at("2026-05-15T11:00:00Z"), "Safe"),
     ]) == "Unsafe"
+    # La hora que se repite al atrasar el reloj (1 de noviembre): dos
+    # firmas distintas dan la misma hora local, o se invierten (06:45Z es
+    # 01:45 y 07:10Z es 01:10). Gana igual la firmada más tarde.
+    first = engine.parse_signed_at("2026-11-01T06:30:00Z")
+    second = engine.parse_signed_at("2026-11-01T07:30:00Z")
+    assert first == second == datetime(2026, 11, 1, 1, 30)
+    assert (first.fold, second.fold) == (0, 1)
+    for signed in (
+            [("2026-11-01T06:30:00Z", "Unsafe"), ("2026-11-01T07:30:00Z",
+                                                  "Safe")],
+            [("2026-11-01T07:30:00Z", "Safe"), ("2026-11-01T06:30:00Z",
+                                                "Unsafe")],
+            [("2026-11-01T06:45:00Z", "Unsafe"), ("2026-11-01T07:10:00Z",
+                                                  "Safe")],
+            [("2026-11-01T05:00:00Z", "Unsafe"), ("2026-11-01T07:10:00Z",
+                                                  "Safe"),
+             ("2026-11-01T06:45:00Z", "Unsafe")]):
+        assert engine._consolidate(
+            [(engine.parse_signed_at(t), st) for t, st in signed]) == \
+            "Safe", signed
+    # Sin zona (los formatos de texto) se compara la hora como siempre.
+    assert engine._consolidate([
+        (engine.parse_signed_at("Nov 01, 2026 1:45 AM"), "Unsafe"),
+        (engine.parse_signed_at("Nov 01, 2026 1:10 AM"), "Safe"),
+    ]) == "Unsafe"
     print("OK parse_signed_at entiende ISO (con zona -> hora de la flota)")
 
 
