@@ -267,6 +267,63 @@ def test_new_shop_starts_inspection_without_form():
     print("OK un taller nuevo arranca una inspección sin abrir Form")
 
 
+def test_seed_runs_once_when_requests_cross():
+    """Varios pedidos a la vez de un taller nuevo (dos choferes a primera
+    hora) siembran UN solo Pre-trip y todos reciben el mismo."""
+    import datetime as _dt
+    import threading
+
+    from sqlalchemy.dialects import postgresql
+
+    org = _new_org("brazos-seed", "Brazos Diesel Works (seed)")
+
+    class SlowNow(_dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            time.sleep(0.3)     # ensancha la ventana entre revisar e insertar
+            return _dt.datetime.now(tz)
+
+    barrier = threading.Barrier(4)
+    got: list = []
+
+    def first_inspection():
+        tok = tenant.set_current_org(org)
+        try:
+            barrier.wait()
+            wf = workflows.active_workflow()
+            got.append(wf and wf["id"])
+        except Exception as exc:  # noqa: BLE001 — se ve en el assert
+            got.append(repr(exc))
+        finally:
+            tenant.reset_current_org(tok)
+
+    workflows.datetime = SlowNow
+    try:
+        threads = [threading.Thread(target=first_inspection)
+                   for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+    finally:
+        workflows.datetime = _dt.datetime
+    tok = tenant.set_current_org(None)
+    try:
+        with db.SessionLocal() as s:
+            seeded = [(w.id, w.active) for w in s.scalars(
+                db.select(db.Workflow).where(db.Workflow.org_id == org))]
+    finally:
+        tenant.reset_current_org(tok)
+    assert len(seeded) == 1 and seeded[0][1] is True, seeded
+    assert got == [seeded[0][0]] * 4, got
+    # Entre procesos (Postgres) los ordena el bloqueo de la fila del taller,
+    # sin frenar las FK de las demás escrituras.
+    sql = str(workflows._lock_shop(org).compile(dialect=postgresql.dialect()))
+    assert sql.rstrip().endswith("FOR NO KEY UPDATE"), sql
+    print("OK varios pedidos a la vez de un taller nuevo siembran un solo "
+          "Pre-trip")
+
+
 # ----- De paso: un día con fotos en sus defectos no se reemplaza ni borra --
 
 _DVIR_CSV = (
@@ -1081,6 +1138,7 @@ if __name__ == "__main__":
     test_alembic_migration()
     test_parse_signed_at_iso()
     test_new_shop_starts_inspection_without_form()
+    test_seed_runs_once_when_requests_cross()
     test_block_with_photos_is_409()
     test_display_and_group_key()
     test_app_defect_everywhere()
