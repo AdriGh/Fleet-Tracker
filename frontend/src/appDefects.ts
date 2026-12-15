@@ -65,6 +65,14 @@ export function ageLabel(iso: string, now: Date = new Date()): string {
   return n === 1 ? '1 day' : `${n} days`
 }
 
+/** Fecha de calendario: "Dec 2, 2026" (de un ISO 'YYYY-MM-DD…'). */
+export function longDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
+  if (!m) return iso
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+    .toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
 /** Fecha corta para la historia: "Dec 12, 2026 3:40 PM". */
 export function eventWhen(iso: string): string {
   const d = new Date(iso.includes('T') && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? `${iso}Z` : iso)
@@ -76,13 +84,15 @@ export function eventWhen(iso: string): string {
 
 /**
  * Todo lo que muestra defectos abiertos o cerrados, para refrescarlo después
- * de un walkaround o de cerrar y reabrir: Defects (tabla, KPIs, evidencia),
- * el perfil (lista y llantas), el cajón, Fleet y la tarjeta del Dashboard.
+ * de un walkaround o de cerrar y reabrir: Defects (tabla, KPIs, evidencia,
+ * historia), el perfil (lista y llantas), el cajón, Fleet y la tarjeta del
+ * Dashboard.
  */
 export function invalidateDefectQueries(qc: QueryClient): Promise<unknown> {
   const keys = [
     ['open-defects'], ['defect-stats'], ['db-defects'], ['unit-open-defects'],
     ['unit-tires'], ['fleet'], ['defect-intake'], ['evidence-counts'],
+    ['defect-events'],
   ]
   return Promise.all(keys.map((queryKey) => qc.invalidateQueries({ queryKey })))
 }
