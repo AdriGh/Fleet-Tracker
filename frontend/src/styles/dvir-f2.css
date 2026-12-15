@@ -1,0 +1,98 @@
+/* ==============================================================================================
+   DVIR, fase 2 de la fusión DVIR + walkaround (web): el walkaround para un chofer del roster,
+   cancelar, los errores del envío, las corridas recientes, el bloqueo y las lápidas de las fotos,
+   "Redact", la categoría del paso y la zona de la flota.
+   Piezas nuevas dentro de pantallas sin migrar: solo tokens y primitivas de la fusión. Prefijo
+   dvr-. Texto ≥ 12 px, foco de 2 px neutro, sin rojo salvo lo urgente. Los controles nuevos
+   miden 44 px de alto (dvr-t44) también con mouse: el walkaround es una pantalla de dedo.
+   ============================================================================================== */
+
+.dvr-t44 { min-height: 44px; }
+
+/* ---- Avisos en línea ----------------------------------------------------------------------- */
+/* Error que no se va solo (role="alert"): el texto del backend tal cual, más qué hacer. */
+.dvr-alert {
+  display: grid; gap: var(--s-2);
+  margin: 0 0 var(--s-4); padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--red) 10%, var(--surface)); color: var(--red-ink);
+  border: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
+}
+.dvr-alert-msg { margin: 0; font-size: var(--t-14); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.dvr-alert-hint { margin: 0; font-size: var(--t-14); line-height: 1.45; color: var(--ink); }
+.dvr-alert-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+
+/* Nota neutra con ícono (el viewer, el roster vacío, quién carga el DVIR). */
+.dvr-note {
+  display: flex; align-items: flex-start; gap: var(--s-2);
+  margin: 0; padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-ctl);
+  background: var(--surface-2); color: var(--ink-2);
+  border: 1px solid var(--line-2);
+  font-size: var(--t-14); line-height: 1.45;
+}
+.dvr-note .fx-ico { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--ink-2); }
+.dvr-note p { margin: 0; }
+.dvr-note b { color: var(--ink); font-weight: 600; }
+.dvr-note-body { display: grid; gap: var(--s-2); min-width: 0; }
+
+/* ---- Inicio: chofer del roster y "Entered by" ---------------------------------------------- */
+.dvr-entered {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2);
+  margin: 0; font-size: var(--t-14); line-height: 1.4; color: var(--ink-2);
+}
+.dvr-entered-label {
+  font: 500 var(--t-12)/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ink-2);
+}
+.dvr-entered b { color: var(--ink); font-weight: 600; }
+.dvr-field-help { margin: 0; font-size: var(--t-12); font-weight: 400; line-height: 1.4; color: var(--ink-2); }
+
+/* ---- Corrida: barra de arriba con "Cancel walkaround" -------------------------------------- */
+.dvr-runtop { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.dvr-runtop .wk-eyebrow { min-width: 0; overflow-wrap: anywhere; }
+.dvr-runtop .fx-btn { flex: none; }
+.dvr-runfor { margin: 0 0 var(--s-3); }
+
+/* ---- Hecho: el número de DVIR ---------------------------------------------------------------- */
+.dvr-done-id {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  margin: 0 0 var(--s-3);
+  font: 600 var(--t-14)/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.dvr-done-note { max-width: 46ch; margin: 0 auto var(--s-4); text-align: left; }
+
+/* ---- Corridas recientes ------------------------------------------------------------------- */
+.dvr-recent { list-style: none; margin: 0; padding: 0; display: grid; }
+.dvr-recent-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: var(--s-2) var(--s-3);
+  min-height: 44px; padding: var(--s-2) 0;
+  border-top: 1px solid var(--line-2);
+}
+.dvr-recent-row:first-child { border-top: 0; }
+.dvr-recent-main { display: grid; gap: 2px; min-width: 0; }
+.dvr-recent-what { margin: 0; font-size: var(--t-14); line-height: 1.35; color: var(--ink); overflow-wrap: anywhere; }
+.dvr-recent-what b { font-family: var(--font-display); font-weight: 700; margin-right: var(--s-1); }
+.dvr-recent-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2);
+  font: 500 var(--t-12)/1.3 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2);
+}
+.dvr-recent-meta > span + span::before { content: "·"; margin-right: var(--s-2); }
+.dvr-recent-side { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2); }
+.dvr-recent-empty { margin: 0; font-size: var(--t-14); color: var(--ink-2); }
+@media (max-width: 520px) {
+  .dvr-recent-row { grid-template-columns: minmax(0, 1fr); }
+  .dvr-recent-side { justify-content: flex-start; }
+}
+
+/* "Entered by" centrado en la pantalla de hecho del walkaround. */
+.wk-done .dvr-entered { justify-content: center; }
+
+/* Texto de un diálogo (cancelar el walkaround). */
+.dvr-what { margin: 0 0 var(--s-2); font-size: var(--t-14); line-height: 1.45; color: var(--ink); }
+.dvr-what:last-child { margin-bottom: 0; }
+
+@media (forced-colors: active) {
+  .dvr-alert, .dvr-note { border: 1px solid CanvasText; }
+}
