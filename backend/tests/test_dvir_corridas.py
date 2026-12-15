@@ -242,6 +242,43 @@ def test_locked_photos_and_redact():
     print("OK fotos bloqueadas (409) y Redact solo del admin, con lápida")
 
 
+def test_delete_takes_the_run_first():
+    """Borrar la foto de un paso toma antes la corrida, como el envío, y
+    vuelve a leer la foto: si un envío que tenía la corrida terminó en el
+    medio, el borrado ve la foto ya bloqueada (409)."""
+    hm = _h("mechanic")
+    run = _start(hm)
+    photos = _fill(hm, run)
+    sign = photos["sign"]
+    sign_step = _step(run, "sign")["id"]
+    taken = []
+    real = evidence._lock_run_of_step
+
+    def submit_finished_first(session, step_id):
+        taken.append(step_id)
+        with db._engine.begin() as conn:
+            conn.execute(update(db.EvidencePhoto.__table__)
+                         .where(db.EvidencePhoto.__table__.c.id == sign["id"])
+                         .values(locked=True))
+        return real(session, step_id)
+
+    evidence._lock_run_of_step = submit_finished_first
+    try:
+        r = client.delete(f"/api/evidence/{sign['id']}", headers=hm)
+    finally:
+        evidence._lock_run_of_step = real
+    assert r.status_code == 409, r.text
+    assert taken == [sign_step]
+    assert evidence.counts("walkstep", [sign_step]) == {sign_step: 1}
+    # Una corrida cancelada no es un DVIR: sus fotos se borran como antes.
+    assert client.post(f"/api/walkarounds/{run['id']}/cancel",
+                       headers=hm).status_code == 200
+    assert client.delete(f"/api/evidence/{photos['photo']['id']}",
+                         headers=hm).status_code == 200
+    print("OK borrar la foto de un paso espera a la corrida (sin DVIR al "
+          "que le falte una foto)")
+
+
 # ----- 2b: corridas abiertas, de quien las arrancó ---------------------------
 
 def test_photos_only_on_open_runs_of_their_owner():
@@ -481,6 +518,7 @@ def test_entered_by_roster():
 
 if __name__ == "__main__":
     test_locked_photos_and_redact()
+    test_delete_takes_the_run_first()
     test_photos_only_on_open_runs_of_their_owner()
     test_cancel_web_and_app()
     test_stale_runs_abandoned()

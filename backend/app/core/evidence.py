@@ -193,6 +193,16 @@ def save_photo(parent: str, parent_id: int, filename: str, data: bytes,
         raise
 
 
+def _lock_run_of_step(session, step_id: int):
+    """La corrida del paso, con su fila bloqueada (en Postgres), o None.
+    Subir, borrar y enviar bloquean en el mismo orden: primero la corrida,
+    después sus fotos."""
+    st = session.get(WalkaroundStep, step_id)
+    return None if st is None else session.scalars(
+        select(Walkaround).where(Walkaround.id == st.walkaround_id)
+        .with_for_update()).first()
+
+
 def _require_open_run(session, step_id: int) -> None:
     """Fase 2b: una foto de un paso entra solo si su corrida sigue abierta,
     y se revisa en la misma transacción que la guarda, con la fila de la
@@ -200,10 +210,7 @@ def _require_open_run(session, step_id: int) -> None:
     cruza con la subida espera o hace esperar, y la foto nunca queda suelta
     en un DVIR ya firmado. Las rutas ya revisaron dueño y estado antes; esto
     cubre la carrera."""
-    st = session.get(WalkaroundStep, step_id)
-    run = None if st is None else session.scalars(
-        select(Walkaround).where(Walkaround.id == st.walkaround_id)
-        .with_for_update()).first()
+    run = _lock_run_of_step(session, step_id)
     if run is None:
         raise RunClosed("Walkaround step not found.")
     if run.status != "in_progress":
@@ -264,13 +271,24 @@ def photo_path(photo_id: int) -> tuple[Path, str] | None:
 
 def delete_photo(photo_id: int) -> bool:
     """Borra la foto (fila y archivo). False si no existe; PhotoLocked si
-    es parte de un DVIR firmado (fase 2b: solo "Redact" la quita). La fila
-    se lee bloqueada (en Postgres): si un envío la está bloqueando, el
-    borrado espera y ve `locked` ya marcado."""
+    es parte de un DVIR firmado (fase 2b: solo "Redact" la quita).
+
+    La foto de un paso bloquea antes la fila de su corrida (en Postgres),
+    en el mismo orden que el envío: si se cruzan, o el envío termina antes
+    y el borrado ve la foto ya bloqueada (409), o el envío espera al
+    borrado y valida sin esa foto. Nunca queda un DVIR firmado al que le
+    falta una foto que contó al validar. La foto se vuelve a leer, ya
+    bloqueada, después de tomar la corrida."""
     with SessionLocal() as session:
+        p = session.get(EvidencePhoto, photo_id)
+        if p is None:
+            return False
+        if p.parent == "walkstep":
+            _lock_run_of_step(session, p.parent_id)
         p = session.scalars(
             select(EvidencePhoto).where(EvidencePhoto.id == photo_id)
-            .with_for_update()).first()
+            .with_for_update()
+            .execution_options(populate_existing=True)).first()
         if p is None:
             return False
         if p.locked:
