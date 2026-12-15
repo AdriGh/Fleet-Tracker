@@ -5,7 +5,8 @@ Todo queda acotado a dos cosas:
 - SUS unidades: el camión y el tráiler del chofer del roster que representa
   (user.driver_key → TmsDriver.truck / .trailer, la misma asignación que usa
   el PM Tracker). Mientras el taller no lo aprueba (camino B) no ve ninguna;
-- SUS walkarounds: los que arrancó él (walkaround.user_id).
+- SUS walkarounds: los que arrancó él (walkaround.user_id), y SUS DVIR:
+  los que nacieron de ellos (dvir.driver_user_id, fase 2a).
 
 Con eso el chofer ve el diagrama de su unidad con el estado de cada llanta,
 cuándo le toca el PM y la inspección DOT, los problemas ya reportados y las
@@ -28,8 +29,8 @@ from ..db import (
     WorkOrder,
 )
 from . import (
-    app_defects, driver_invites, maint, manual_units, samsara, unit_layouts,
-    walkarounds,
+    app_defects, driver_invites, dvirs, maint, manual_units, samsara,
+    unit_layouts, walkarounds,
 )
 from .driver_invites import InviteError, driver_status, shop_name
 
@@ -258,21 +259,61 @@ def get_walkaround(user_id: int, run_id: int) -> dict:
     return run
 
 
+def _portal(exc: walkarounds.RunError) -> PortalError:
+    return PortalError(str(exc), exc.status)
+
+
 def submit_walkaround(user_id: int, run_id: int,
                       results: list[dict]) -> dict:
+    """Envía SU corrida. Idempotente (fase 2a): un reenvío devuelve el mismo
+    resultado y el mismo dvir_id. 409 si se canceló o se abandonó."""
     _driver(user_id)
     with SessionLocal() as session:
         _own_run(session, user_id, run_id)
-    return walkarounds.submit(run_id, results)
+    try:
+        return walkarounds.submit(run_id, results, actor_id=user_id)
+    except walkarounds.RunError as exc:
+        raise _portal(exc)
+
+
+def cancel_walkaround(user_id: int, run_id: int) -> dict:
+    """Cancela SU corrida abierta (fase 2b). 409 si ya se envió."""
+    _driver(user_id)
+    with SessionLocal() as session:
+        _own_run(session, user_id, run_id)
+    try:
+        return walkarounds.cancel(run_id, actor_id=user_id)
+    except walkarounds.RunError as exc:
+        raise _portal(exc)
 
 
 def check_step(user_id: int, step_id: int) -> None:
-    """Fotos de un paso: solo de una corrida PROPIA y todavía abierta."""
+    """Fotos de un paso: solo de una corrida PROPIA y todavía abierta (una
+    abierta hace más de 24 h ya se abandonó: 409)."""
     _driver(user_id)
     with SessionLocal() as session:
         step = session.get(WalkaroundStep, step_id)
         if step is None:
             raise PortalError("Walkaround step not found.", 404)
-        run = _own_run(session, user_id, step.walkaround_id)
-        if run.status != "in_progress":
-            raise PortalError("This walkaround was already submitted.", 409)
+        _own_run(session, user_id, step.walkaround_id)
+    try:
+        walkarounds.check_step(step_id, actor_id=user_id)
+    except walkarounds.RunError as exc:
+        raise _portal(exc)
+
+
+# ----- DVIR del chofer (fase 2a) -------------------------------------------
+
+def my_dvirs(user_id: int, days: int = 30, limit: int = 50) -> list[dict]:
+    """Los DVIR que firmó el chofer en ESTE taller, de los últimos días."""
+    _driver(user_id)
+    return dvirs.my_dvirs(user_id, days=days, limit=limit)
+
+
+def get_dvir(user_id: int, dvir_id: int) -> dict:
+    """Uno de SUS DVIR, con pasos, fotos y defectos. 404 si no es suyo."""
+    _driver(user_id)
+    out = dvirs.get_dvir(dvir_id, driver_user_id=user_id)
+    if out is None:
+        raise PortalError("DVIR not found.", 404)
+    return out

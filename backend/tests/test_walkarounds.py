@@ -9,7 +9,9 @@ Lo que NO hay que perder:
   - un paso con defecto crea una fila REAL en `defect` (source walkaround,
     block_id NULL) con la nota y las fotos re-parentadas;
   - el paso 'read' alimenta el odómetro (idempotente por día);
-  - submit dos veces falla (la corrida se sella).
+  - un segundo submit no materializa nada: devuelve lo mismo, con el mismo
+    DVIR (fase 2a de la fusión DVIR + walkaround: el envío es idempotente);
+  - el defecto de un paso nace como "<categoría> - <etiqueta>: <nota>".
 v2.21 — paso 'tires' (mapa de llantas):
   - el layout de ejes también es snapshot (cambiarlo a mitad no mueve nada);
   - cada llanta queda en walkaround_tire y cada 'bad' nace como defecto
@@ -91,7 +93,8 @@ def test_start_snapshot():
     wf = workflows.active_workflow()
     workflows.save_workflow(wf["id"], {
         "name": wf["name"],
-        "steps": [{"type": "check", "label": "Only one", "required": True}],
+        "steps": [{"type": "check", "label": "Only one", "required": True},
+                  {"type": "sign", "label": "Signature", "required": True}],
     })
     again = walkarounds.get(run["id"])
     assert len(again["steps"]) == 5, "la corrida no cambia con el workflow"
@@ -99,7 +102,8 @@ def test_start_snapshot():
     workflows.save_workflow(wf["id"], {
         "name": wf["name"],
         "steps": [{"type": s["type"], "label": s["label"],
-                   "required": s["required"]} for s in run["steps"]],
+                   "required": s["required"], "category": s["category"]}
+                  for s in run["steps"]],
     })
     print("OK start: valida, snapshotea pasos y layout")
 
@@ -174,7 +178,7 @@ def test_submit_materializes():
     ds = db.list_defects(unit="412")
     details = sorted(d["detail"] for d in ds)
     assert details == sorted([
-        "Lights & reflectors — Left marker light out",
+        "Lights - Lights & reflectors: Left marker light out",
         'Tires - LF: bad, 3/32" (below DOT minimum)',
         'Tires - 2LI: bad, 6/32" — Sidewall bulge, cut',
     ]), details
@@ -203,12 +207,13 @@ def test_submit_materializes():
     reads = odometer.unit_readings("412")
     assert any(r["miles"] == 481200 for r in reads["readings"])
 
-    # Sellada: submit de nuevo falla.
-    try:
-        walkarounds.submit(run["id"], _results(run, tires))
-        raise AssertionError("re-submit debió fallar")
-    except ValueError:
-        pass
+    # Sellada: un segundo submit no materializa nada y devuelve lo mismo,
+    # con el mismo DVIR (fase 2a: idempotente).
+    again = walkarounds.submit(run["id"], _results(run, tires))
+    assert again["already_submitted"] is True
+    assert again["dvir_id"] == out["dvir_id"] is not None
+    assert again["defects_created"] == 3
+    assert len(db.list_defects(unit="412")) == 3, "nada nuevo"
     rec = walkarounds.recent()
     assert rec[0]["id"] == run["id"] and rec[0]["defects_created"] == 3
     print("OK submit: defectos reales (luces + llantas) + historial + sello")
