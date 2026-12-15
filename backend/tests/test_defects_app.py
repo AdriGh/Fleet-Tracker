@@ -719,6 +719,53 @@ def test_reopen_from_stats_restores_the_whole_close():
     print("OK reabrir desde defect-stats devuelve el cierre entero")
 
 
+def test_crossed_changes_leave_one_event():
+    """Dos cierres del mismo defecto que se cruzan (doble clic, dos
+    mecánicos): el segundo lee 'open' antes de que el primero termine. Gana
+    uno solo, queda UN evento y el otro no pisa la resolución. Lo mismo al
+    reabrir. (En SQLite with_for_update no bloquea; en Postgres sí.)"""
+    _walk("Tractor 250", lights="Hazard lamp out")
+    ids = _app_rows(_get("/api/dvir/open-defects")["defects"],
+                    "Tractor 250")[0]["ids"]
+    original = app_defects._rows_for_change
+
+    def crossed(first_change):
+        def rows_for_change(session, want):
+            rows = original(session, want)          # todavía sin cambiar
+            app_defects._rows_for_change = original
+            first_change(want)                      # el otro gana y guarda
+            return rows
+        return rows_for_change
+
+    def other_close(want):
+        out = app_defects.close(want, "repaired", "WO 2210: lamp replaced")
+        assert out["closed"] == want, out
+
+    app_defects._rows_for_change = crossed(other_close)
+    try:
+        late = app_defects.close(ids, "not_needed", "Double click")
+    finally:
+        app_defects._rows_for_change = original
+    assert late == {"closed": [], "skipped": ids, "resolution": "not_needed",
+                    "resolved_at": None}, late
+    assert _events_count(ids) == {"closed": len(ids)}
+    listed = {d["id"]: d for d in db.list_defects(unit="Tractor 250")}
+    assert all(listed[i]["resolution"] == "repaired" for i in ids)
+
+    def other_reopen(want):
+        out = app_defects.reopen(want, "Closed by mistake")
+        assert out["reopened"] == want, out
+
+    app_defects._rows_for_change = crossed(other_reopen)
+    try:
+        late = app_defects.reopen(ids, "Closed by mistake (again)")
+    finally:
+        app_defects._rows_for_change = original
+    assert late == {"reopened": [], "skipped": ids}, late
+    assert _events_count(ids) == {"closed": len(ids), "reopened": len(ids)}
+    print("OK dos cambios que se cruzan dejan un solo evento por fila")
+
+
 def test_archived_unit_is_hidden():
     """Una unidad archivada en Fleet no aparece, tampoco con los defectos
     de la app (que no traen el id del ELD)."""
@@ -989,6 +1036,7 @@ if __name__ == "__main__":
     test_rereports_are_one_group()
     test_close_and_reopen()
     test_reopen_from_stats_restores_the_whole_close()
+    test_crossed_changes_leave_one_event()
     test_archived_unit_is_hidden()
     test_archived_duplicate_keeps_live_unit()
     test_implicit_demo_rows_do_not_count()

@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from ..db import (
     Defect, DefectEvent, Organization, SessionLocal, User, Walkaround,
@@ -316,10 +316,15 @@ def _clean_note(note: str, missing: str) -> str:
 
 
 def _rows_for_change(session, ids: list[int]) -> list[Defect]:
-    """Las filas pedidas, bloqueadas hasta el commit (Postgres; en SQLite
-    no hace falta). 404 si falta alguna; 400 si alguna no es de la app."""
+    """Las filas pedidas, en el orden pedido. 404 si falta alguna; 400 si
+    alguna no es de la app.
+
+    En Postgres quedan bloqueadas hasta el commit, en orden de id (así dos
+    cierres que se pisan no se bloquean en cruz). En SQLite with_for_update
+    no bloquea nada: lo que evita el doble cambio es _swap."""
     rows = session.scalars(
-        select(Defect).where(Defect.id.in_(ids)).with_for_update()).all()
+        select(Defect).where(Defect.id.in_(ids)).order_by(Defect.id)
+        .with_for_update()).all()
     found = {d.id for d in rows}
     missing = [i for i in ids if i not in found]
     if missing:
@@ -340,6 +345,20 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
+def _swap(session, defect_id: int, current: str, **values) -> bool:
+    """Cambia la fila solo si sigue en `current` (UPDATE ... WHERE status =
+    current) y dice si la cambió. De dos pedidos sobre el mismo defecto que
+    se cruzan (doble clic, dos mecánicos) gana uno solo y deja un solo
+    evento; el otro lo devuelve en `skipped`. Vale igual en los dos motores.
+    """
+    result = session.execute(
+        update(Defect)
+        .where(Defect.id == defect_id, Defect.status == current)
+        .values(**values)
+        .execution_options(synchronize_session=False))
+    return result.rowcount == 1
+
+
 def close(ids, resolution: str, note: str,
           user_id: int | None = None) -> dict:
     """Cierra defectos de la app: status 'resolved' con su resolución y un
@@ -356,19 +375,21 @@ def close(ids, resolution: str, note: str,
     now = _now()
     with SessionLocal() as session:
         rows = _rows_for_change(session, ids)
-        closed, skipped = [], []
+        closed = []
         for d in rows:
-            if d.status != "open":
-                skipped.append(d.id)
-                continue
-            d.status, d.resolution, d.resolved_at = "resolved", res, now
-            session.add(DefectEvent(
-                org_id=d.org_id, defect_id=d.id, kind="closed",
-                resolution=res, note=text, user_id=user_id, mechanic="",
-                wo_id=None, at=now))
-            closed.append(d.id)
+            if d.status == "open" and _swap(
+                    session, d.id, "open", status="resolved",
+                    resolution=res, resolved_at=now):
+                session.add(DefectEvent(
+                    org_id=d.org_id, defect_id=d.id, kind="closed",
+                    resolution=res, note=text, user_id=user_id, mechanic="",
+                    wo_id=None, at=now))
+                closed.append(d.id)
         session.commit()
-    return {"closed": closed, "skipped": skipped, "resolution": res,
+    done = set(closed)      # `ids` y `rows` van en el mismo orden
+    return {"closed": closed,
+            "skipped": [i for i in ids if i not in done],
+            "resolution": res,
             "resolved_at": utc_iso(now) if closed else None}
 
 
@@ -381,19 +402,20 @@ def reopen(ids, note: str, user_id: int | None = None) -> dict:
     now = _now()
     with SessionLocal() as session:
         rows = _rows_for_change(session, ids)
-        reopened, skipped = [], []
+        reopened = []
         for d in rows:
-            if d.status != "resolved":
-                skipped.append(d.id)
-                continue
-            d.status, d.resolution, d.resolved_at = "open", "", None
-            session.add(DefectEvent(
-                org_id=d.org_id, defect_id=d.id, kind="reopened",
-                resolution="", note=text, user_id=user_id, mechanic="",
-                wo_id=None, at=now))
-            reopened.append(d.id)
+            if d.status == "resolved" and _swap(
+                    session, d.id, "resolved", status="open",
+                    resolution="", resolved_at=None):
+                session.add(DefectEvent(
+                    org_id=d.org_id, defect_id=d.id, kind="reopened",
+                    resolution="", note=text, user_id=user_id, mechanic="",
+                    wo_id=None, at=now))
+                reopened.append(d.id)
         session.commit()
-    return {"reopened": reopened, "skipped": skipped}
+    done = set(reopened)
+    return {"reopened": reopened,
+            "skipped": [i for i in ids if i not in done]}
 
 
 def events(defect_id: int) -> list[dict]:
