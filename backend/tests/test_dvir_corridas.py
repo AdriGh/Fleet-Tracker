@@ -1,0 +1,489 @@
+# -*- coding: utf-8 -*-
+"""Tests de la fase 2b de la fusión DVIR + walkaround (las corridas y sus
+fotos), del permiso dvir.inspect (D8) y de "Entered by".
+
+`python backend/tests/test_dvir_corridas.py`. SQLite temporal fresca y el
+ELD de demo. Datos ficticios: los talleres Brazos Diesel Works, Northline
+Reefer Service y Mesa Truck & Trailer, el técnico L. Cordero, la manager
+M. Rivas y unidades como "Tractor 212" o "Trailer 4127".
+
+Lo que NO hay que perder:
+  - una foto de un DVIR enviado (la firma, la de un paso OK, la que pasó a
+    su defecto) no se borra: 409. Las que el taller suma después, sí;
+  - "Redact" es solo del admin, pide motivo y deja la lápida (quién, cuándo
+    y por qué); el archivo se va y la foto deja de contar;
+  - fotos solo con la corrida abierta (409, también si se cierra en el
+    medio) y solo de quien la arrancó (403), igual que enviar y cancelar;
+  - cancelar desde la web y desde la app; una enviada da 409;
+  - a las 24 h una corrida abierta pasa a 'abandoned' al listar, al
+    arrancar otra o al tocarla, solo en su taller;
+  - D8: el viewer no arranca, envía, cancela ni sube fotos (403); admin,
+    dispatcher, safety y mechanic sí; una matriz propia sin dvir.inspect
+    corta y el relleno de la migración se lo da a quien tiene maint.edit o
+    fleet.edit, sin repetir;
+  - "Entered by": el personal elige al chofer del roster del taller y el
+    DVIR guarda quién lo cargó; el chofer de la app firma lo suyo.
+"""
+import os
+import sys
+import tempfile
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+
+_BACKEND = Path(__file__).resolve().parent.parent
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+_TMP = Path(tempfile.mkdtemp())
+os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP / 'runs.db').as_posix()}"
+os.environ["FLEET_SECRETS_DIR"] = str(_TMP / "secrets")
+os.environ["FLEET_DEMO"] = "1"
+
+from fastapi.testclient import TestClient            # noqa: E402
+from sqlalchemy import update                         # noqa: E402
+
+from app import db                                   # noqa: E402
+from app.core import (                               # noqa: E402
+    auth, driver_invites, dvir_backfill, evidence, permissions, tenant, tms,
+    walkarounds, workflows,
+)
+from app.main import app                             # noqa: E402
+
+ORG = db.default_org_id()
+tenant.set_current_org(ORG)
+client = TestClient(app)        # sin `with`: no arranca los loops de fondo
+evidence.UPLOADS_DIR = _TMP / "uploads"
+
+JPG = b"\xff\xd8\xff\xe0" + b"x" * 128
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
+COMPANY = "BRAZOS DIESEL WORKS"
+TECH, MANAGER = "L. Cordero", "M. Rivas"
+TRACTOR, TRAILER = "Tractor 212", "Trailer 4127"
+
+_users: dict[tuple, dict] = {}
+
+
+def _user(role: str = "admin", org_id: int | None = None,
+          name: str = "") -> dict:
+    key = (role, org_id, name)
+    if key not in _users:
+        tag = f"{role}-{org_id or 'default'}-{len(_users)}"
+        _users[key] = auth.create_user(
+            name or f"Test {tag}", f"test-{tag}", "test-password-123",
+            role=role, org_id=org_id)
+    return _users[key]
+
+
+def _h(role: str = "admin", org_id: int | None = None,
+       name: str = "") -> dict:
+    return {"Authorization":
+            f"Bearer {auth.issue_token(_user(role, org_id, name)['id'])}"}
+
+
+@contextmanager
+def _as_org(org_id: int):
+    token = tenant.set_current_org(org_id)
+    try:
+        yield
+    finally:
+        tenant.reset_current_org(token)
+
+
+def _new_org(slug: str, name: str) -> int:
+    with db.SessionLocal() as s:
+        org = db.Organization(slug=slug, name=name, active=True,
+                              created_at=datetime.now())
+        s.add(org)
+        s.commit()
+        return org.id
+
+
+with _as_org(ORG):
+    workflows.ensure_default()
+    tms.save_driver(TECH, {"company": COMPANY, "truck": TRACTOR,
+                           "trailer": TRAILER})
+
+
+def _start(h: dict, unit: str = TRACTOR, **body) -> dict:
+    body.setdefault("driver", TECH)
+    r = client.post("/api/walkarounds", json={"unit": unit, **body},
+                    headers=h)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _upload(h: dict, step_id: int, data: bytes = PNG, prefix="/api"):
+    return client.post(f"{prefix}/walksteps/{step_id}/photos", headers=h,
+                       files={"files": ("p.png", data, "image/png")})
+
+
+def _step(run: dict, stype: str) -> dict:
+    return next(st for st in run["steps"] if st["type"] == stype)
+
+
+def _results(run, lights="ok", note="") -> list[dict]:
+    out = []
+    for st in run["steps"]:
+        if st["type"] == "tires":
+            out.append({"step_id": st["id"], "tires": [
+                {"pos": p, "rating": "good"} for p in run["layout"]["walk"]]})
+        elif st["type"] in ("photo", "check"):
+            out.append({"step_id": st["id"],
+                        "verdict": lights if st["type"] == "photo" else "ok",
+                        "note": note if st["type"] == "photo" else ""})
+        elif st["type"] == "read":
+            out.append({"step_id": st["id"], "value": "481200"})
+        else:
+            out.append({"step_id": st["id"]})
+    return out
+
+
+def _fill(h: dict, run: dict, prefix="/api") -> dict:
+    """Fotos de los pasos que las piden (la firma incluida). Devuelve
+    {tipo de paso: la foto subida}."""
+    out = {}
+    for stype in ("photo", "sign"):
+        r = _upload(h, _step(run, stype)["id"], prefix=prefix)
+        assert r.status_code == 200, r.text
+        out[stype] = r.json()["photos"][0]
+    return out
+
+
+def _submit(h: dict, run: dict, lights="ok", note="", prefix="/api"):
+    return client.post(f"{prefix}/walkarounds/{run['id']}/submit",
+                       json={"results": _results(run, lights, note)},
+                       headers=h)
+
+
+def _driver_token(org_id: int, roster: str, phone: str) -> str:
+    with _as_org(org_id):
+        tms.save_driver(roster, {"company": COMPANY, "truck": TRACTOR})
+    with driver_invites._no_tenant(), db.SessionLocal() as s:
+        acc = db.DriverAccount(phone=phone, name=roster, token_version=0,
+                               active=True, created_at=datetime.now(),
+                               phone_verified_at=datetime.now())
+        s.add(acc)
+        s.flush()
+        driver_invites._attach(s, acc, org_id, name=roster,
+                               driver_key=roster)
+        s.commit()
+        return auth.issue_driver_token(acc.id, 0)
+
+
+def _uploads() -> int:
+    return sum(1 for p in evidence.UPLOADS_DIR.rglob("*") if p.is_file())
+
+
+# ----- 2b: fotos bloqueadas y "Redact" -----------------------------------------
+
+def test_locked_photos_and_redact():
+    hm = _h("mechanic")
+    run = _start(hm)
+    photos = _fill(hm, run)
+    # Mientras la corrida está abierta, una foto equivocada se borra.
+    extra = _upload(hm, _step(run, "check")["id"]).json()["photos"][0]
+    assert client.delete(f"/api/evidence/{extra['id']}",
+                         headers=hm).status_code == 200
+    r = _submit(hm, run, "defect", "Left marker light out")
+    assert r.status_code == 200, r.text
+    dvir_id = r.json()["dvir_id"]
+    sign = photos["sign"]
+    # La firma y la foto que pasó al defecto son parte del DVIR firmado.
+    r = client.delete(f"/api/evidence/{sign['id']}", headers=hm)
+    assert r.status_code == 409, r.text
+    det = client.get(f"/api/dvirs/{dvir_id}", headers=hm).json()
+    defect = det["defects"][0]
+    moved = defect["photos"][0]
+    assert moved["id"] == photos["photo"]["id"] and moved["locked"] is True
+    assert client.delete(f"/api/evidence/{moved['id']}",
+                         headers=hm).status_code == 409
+    # Lo que el taller suma después al defecto no es del DVIR: se borra.
+    later = client.post(f"/api/defects/{defect['id']}/photos", headers=hm,
+                        files={"files": ("w.jpg", JPG, "image/jpeg")})
+    assert later.status_code == 200, later.text
+    later = later.json()["photos"][0]
+    assert later["locked"] is False
+    assert client.delete(f"/api/evidence/{later['id']}",
+                         headers=hm).status_code == 200
+
+    # "Redact": solo el admin, con motivo.
+    url = f"/api/evidence/{sign['id']}/redact"
+    assert client.post(url, json={"reason": "Wrong truck"},
+                       headers=hm).status_code == 403
+    admin = _user("admin", None, MANAGER)
+    ha = _h("admin", None, MANAGER)
+    assert client.post(url, json={"reason": "  "},
+                       headers=ha).status_code == 400
+    assert client.post(url, json={"reason": "x" * 201},
+                       headers=ha).status_code == 400
+    assert client.post("/api/evidence/999999/redact", json={"reason": "x"},
+                       headers=ha).status_code == 404
+    files_before = _uploads()
+    r = client.post(url, json={"reason": "Photo of the wrong truck"},
+                    headers=ha)
+    assert r.status_code == 200, r.text
+    tomb = r.json()["photo"]
+    assert tomb["redacted"] is True and tomb["redacted_at"]
+    assert (tomb["redacted_by"], tomb["redacted_by_name"],
+            tomb["redact_reason"]) == (admin["id"], MANAGER,
+                                       "Photo of the wrong truck")
+    assert _uploads() == files_before - 1, "el archivo se borra"
+    assert client.get(f"/api/evidence/{sign['id']}/file",
+                      headers=ha).status_code == 404
+    assert client.post(url, json={"reason": "again"},
+                       headers=ha).status_code == 409
+    # La lápida sigue en el DVIR y la foto deja de contar.
+    det = client.get(f"/api/dvirs/{dvir_id}", headers=hm).json()
+    shown = _step(det, "sign")["photos"]
+    assert [p["redacted"] for p in shown] == [True]
+    sign_step = _step(run, "sign")["id"]
+    assert evidence.counts("walkstep", [sign_step]) == {sign_step: 0}
+    print("OK fotos bloqueadas (409) y Redact solo del admin, con lápida")
+
+
+# ----- 2b: corridas abiertas, de quien las arrancó ----------------------------
+
+def test_photos_only_on_open_runs_of_their_owner():
+    ha_ = _h("mechanic")
+    hb = _h("mechanic", None, "Second Mechanic")
+    run = _start(ha_)
+    sign = _step(run, "sign")["id"]
+    # Otro usuario del taller no sube, no envía ni cancela la corrida.
+    assert _upload(hb, sign).status_code == 403
+    assert _submit(hb, run).status_code == 403
+    assert client.post(f"/api/walkarounds/{run['id']}/cancel",
+                       headers=hb).status_code == 403
+    _fill(ha_, run)
+    assert _submit(ha_, run).status_code == 200
+    # Enviada: no admite fotos (y el archivo no queda en disco).
+    files = _uploads()
+    r = _upload(ha_, sign)
+    assert r.status_code == 409 and "submitted" in r.text, r.text
+    assert _uploads() == files
+    # Si se cierra entre el chequeo de la ruta y el guardado, también 409.
+    check = walkarounds.check_step
+    walkarounds.check_step = lambda *a, **k: None
+    try:
+        r = _upload(ha_, sign)
+        assert r.status_code == 409, r.text
+    finally:
+        walkarounds.check_step = check
+    assert _uploads() == files
+    # Una corrida web de antes de la fase 2b (sin user_id) sigue abierta a
+    # cualquiera con el permiso.
+    old = walkarounds.start(TRACTOR, TECH, COMPANY)
+    assert old["user_id"] is None
+    assert _upload(hb, _step(old, "sign")["id"]).status_code == 200
+    assert _upload(ha_, 999999).status_code == 404
+    print("OK fotos solo con la corrida abierta y de quien la arrancó")
+
+
+def test_cancel_web_and_app():
+    h = _h("dispatcher")
+    run = _start(h)
+    r = client.post(f"/api/walkarounds/{run['id']}/cancel", headers=h)
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert r.json()["dvir_id"] is None
+    again = client.post(f"/api/walkarounds/{run['id']}/cancel", headers=h)
+    assert again.status_code == 200, "un reintento no cambia nada"
+    assert _submit(h, run).status_code == 409
+    assert _upload(h, _step(run, "sign")["id"]).status_code == 409
+    sent = _start(h)
+    _fill(h, sent)
+    assert _submit(h, sent).status_code == 200
+    r = client.post(f"/api/walkarounds/{sent['id']}/cancel", headers=h)
+    assert r.status_code == 409, r.text
+    assert client.post("/api/walkarounds/999999/cancel",
+                       headers=h).status_code == 404
+
+    # Desde la app: solo la propia.
+    tok = _driver_token(ORG, TECH, "+15125550111")
+    tok2 = _driver_token(ORG, "Driver Two", "+15125550112")
+    hd = {"Authorization": f"Bearer {tok}"}
+    r = client.post("/api/me/walkarounds", json={"unit": TRACTOR}, headers=hd)
+    assert r.status_code == 200, r.text
+    mine = r.json()
+    r = client.post(f"/api/me/walkarounds/{mine['id']}/cancel",
+                    headers={"Authorization": f"Bearer {tok2}"})
+    assert r.status_code == 404, r.text
+    r = client.post(f"/api/me/walkarounds/{mine['id']}/cancel", headers=hd)
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    r = client.post(f"/api/me/walksteps/{_step(mine, 'sign')['id']}/photos",
+                    headers=hd, files={"files": ("s.png", PNG, "image/png")})
+    assert r.status_code == 409, r.text
+    # Y una enviada desde la app no se cancela.
+    r = client.post("/api/me/walkarounds", json={"unit": TRACTOR}, headers=hd)
+    sent = r.json()
+    _fill(hd, sent, prefix="/api/me")
+    assert _submit(hd, sent, prefix="/api/me").status_code == 200
+    r = client.post(f"/api/me/walkarounds/{sent['id']}/cancel", headers=hd)
+    assert r.status_code == 409, r.text
+    # El personal del taller no usa las rutas del chofer.
+    assert client.post(f"/api/me/walkarounds/{sent['id']}/cancel",
+                       headers=h).status_code == 403
+    print("OK cancelar desde la web y desde la app (409 si ya se envió)")
+
+
+def _age(run_id: int, hours: int = 25) -> None:
+    with db.SessionLocal() as s:
+        s.execute(update(db.Walkaround).where(db.Walkaround.id == run_id)
+                  .values(started_at=datetime.now() - timedelta(hours=hours)))
+        s.commit()
+
+
+def _status(run_id: int, org_id: int = ORG) -> str:
+    with _as_org(org_id), db.SessionLocal() as s:
+        return s.get(db.Walkaround, run_id).status
+
+
+def test_stale_runs_abandoned():
+    h = _h("mechanic")
+    listed = _start(h)
+    _age(listed["id"])
+    rec = client.get("/api/walkarounds/recent", headers=h).json()
+    row = next(w for w in rec["walkarounds"] if w["id"] == listed["id"])
+    assert row["status"] == "abandoned"
+    assert _submit(h, listed).status_code == 409
+    assert _upload(h, _step(listed, "sign")["id"]).status_code == 409
+    # Arrancar otra abandona las viejas del taller, pero no las de otro.
+    other = _new_org("northline", "Northline Reefer Service")
+    with _as_org(other):
+        workflows.ensure_default()
+        theirs = walkarounds.start("Tractor 380", "Driver Two", "NORTHLINE")
+    _age(theirs["id"])
+    stale = _start(h)
+    _age(stale["id"])
+    _start(h)
+    assert _status(stale["id"]) == "abandoned"
+    assert _status(theirs["id"], other) == "in_progress", \
+        "otro taller, no se toca"
+    with _as_org(other):
+        walkarounds.recent()
+    assert _status(theirs["id"], other) == "abandoned"
+    # Tocarla (abrirla) también la marca.
+    touched = _start(h)
+    _age(touched["id"])
+    r = client.get(f"/api/walkarounds/{touched['id']}", headers=h)
+    assert r.json()["status"] == "abandoned"
+    # Una de 23 h sigue abierta.
+    fresh = _start(h)
+    _age(fresh["id"], 23)
+    client.get("/api/walkarounds/recent", headers=h)
+    assert _status(fresh["id"]) == "in_progress"
+    print("OK a las 24 h una corrida abierta pasa a 'abandoned'")
+
+
+# ----- D8: el permiso dvir.inspect --------------------------------------------
+
+def test_dvir_inspect_scope():
+    assert "dvir.inspect" in permissions.SCOPES
+    assert "dvir.inspect" in permissions.SCOPE_LABELS
+    assert "dvir.inspect" not in permissions.ROLE_SCOPES["viewer"]
+    hv = _h("viewer")
+    r = client.post("/api/walkarounds", json={"unit": TRACTOR,
+                                              "driver": TECH}, headers=hv)
+    assert r.status_code == 403, r.text
+    run = _start(_h("mechanic"))
+    assert _submit(hv, run).status_code == 403
+    assert client.post(f"/api/walkarounds/{run['id']}/cancel",
+                       headers=hv).status_code == 403
+    assert _upload(hv, _step(run, "sign")["id"]).status_code == 403
+    # Leer sigue abierto a todos.
+    assert client.get("/api/walkarounds/recent", headers=hv).status_code == \
+        200
+    assert client.get("/api/dvirs", headers=hv).status_code == 200
+    for role in ("admin", "dispatcher", "safety", "mechanic"):
+        _start(_h(role))
+
+    # Una matriz propia sin dvir.inspect corta; con él, pasa.
+    mesa = _new_org("mesa-truck-trailer", "Mesa Truck & Trailer")
+    # Como en Settings: el admin del taller guarda su matriz (en su tenant).
+    with _as_org(mesa):
+        workflows.ensure_default()
+        permissions.save_matrix(mesa, {
+            "mechanic": ["maint.edit", "fleet.edit"],
+            "dispatcher": ["fleet.edit"], "safety": ["notices.send"]})
+    hm = _h("mechanic", mesa)
+    body = {"unit": TRACTOR, "driver": TECH}
+    assert client.post("/api/walkarounds", json=body,
+                       headers=hm).status_code == 403
+    # El relleno de la migración (d7a3e9f5b1c4): a quien tiene maint.edit o
+    # fleet.edit, una vez.
+    with db._engine.begin() as conn:
+        assert dvir_backfill.grant_dvir_inspect(conn) == 2
+    with db._engine.begin() as conn:
+        assert dvir_backfill.grant_dvir_inspect(conn) == 0
+    permissions.invalidate(mesa)
+    with _as_org(mesa):
+        assert "dvir.inspect" in permissions.scopes_for(mesa, "mechanic")
+        assert "dvir.inspect" in permissions.scopes_for(mesa, "dispatcher")
+        assert "dvir.inspect" not in permissions.scopes_for(mesa, "safety")
+    assert client.post("/api/walkarounds", json=body,
+                       headers=hm).status_code == 200
+    # Las orgs sin matriz propia no ganan filas (SQL directo: todas las
+    # orgs, sin el filtro por tenant de la sesión).
+    with db._engine.connect() as conn:
+        orgs = set(conn.scalars(db.select(db.RoleScope.org_id).where(
+            db.RoleScope.scope == "dvir.inspect")))
+    assert orgs == {mesa}, orgs
+    print("OK D8: dvir.inspect para hacer DVIR; el viewer no; matriz propia")
+
+
+# ----- "Entered by" -------------------------------------------------------------
+
+def test_entered_by_roster():
+    disp = _user("dispatcher", None, MANAGER)
+    h = _h("dispatcher", None, MANAGER)
+    # El roster de otro taller no aparece.
+    northline = _new_org("northline-roster", "Northline Reefer Service")
+    with _as_org(northline):
+        tms.save_driver("Northline Driver", {"company": "NORTHLINE"})
+    roster = client.get("/api/dvirs/roster", headers=_h("viewer")).json()
+    names = [d["name"] for d in roster["drivers"]]
+    assert TECH in names and "Northline Driver" not in names
+    r = client.post("/api/walkarounds", json={
+        "unit": TRACTOR, "roster_name": "Northline Driver"}, headers=h)
+    assert r.status_code == 400, r.text
+    entry = next(d for d in roster["drivers"] if d["name"] == TECH)
+    assert entry == {"name": TECH, "company": COMPANY, "truck": TRACTOR,
+                     "trailer": TRAILER}
+    # Los espacios no importan; un nombre que no está, 400.
+    run = _start(h, roster_name="  L.   Cordero ", driver="")
+    assert (run["driver"], run["company"]) == (TECH, COMPANY)
+    r = client.post("/api/walkarounds", json={
+        "unit": TRACTOR, "roster_name": "Nobody Here"}, headers=h)
+    assert r.status_code == 400 and "roster" in r.text, r.text
+    r = client.post("/api/walkarounds", json={"unit": TRACTOR}, headers=h)
+    assert r.status_code == 400 and "driver" in r.text, r.text
+    _fill(h, run)
+    out = _submit(h, run)
+    assert out.status_code == 200, out.text
+    det = client.get(f"/api/dvirs/{out.json()['dvir_id']}", headers=h).json()
+    assert (det["driver"], det["entered_by_user_id"], det["entered_by"],
+            det["driver_user_id"]) == (TECH, disp["id"], MANAGER, None)
+    # Como siempre: el texto libre de las versiones viejas sigue sirviendo.
+    free = _start(h, driver="Yard Driver")
+    assert free["driver"] == "Yard Driver"
+    # El chofer de la app firma lo suyo: sin "Entered by".
+    tok = _driver_token(ORG, "Driver Three", "+15125550113")
+    hd = {"Authorization": f"Bearer {tok}"}
+    mine = client.post("/api/me/walkarounds", json={"unit": TRACTOR},
+                       headers=hd).json()
+    _fill(hd, mine, prefix="/api/me")
+    sent = _submit(hd, mine, prefix="/api/me").json()
+    det = client.get(f"/api/dvirs/{sent['dvir_id']}", headers=h).json()
+    assert det["driver"] == "Driver Three"
+    assert det["driver_user_id"] is not None
+    assert (det["entered_by_user_id"], det["entered_by"]) == (None, "")
+    print("OK Entered by: chofer del roster y quién lo cargó")
+
+
+if __name__ == "__main__":
+    test_locked_photos_and_redact()
+    test_photos_only_on_open_runs_of_their_owner()
+    test_cancel_web_and_app()
+    test_stale_runs_abandoned()
+    test_dvir_inspect_scope()
+    test_entered_by_roster()
+    print("\nALL DVIR RUN TESTS PASSED")
