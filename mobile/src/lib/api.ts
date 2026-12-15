@@ -90,17 +90,39 @@ export interface WalkStep {
   value: string
   note: string
   photos: number
+  /** Fase 2a de la fusión DVIR: la categoría que ubica el defecto en el
+   * diagrama. Un servidor anterior no la manda. */
+  category?: string
 }
+
+/** Estado de una corrida. Desde la fase 2b, 'cancelled' (la canceló quien
+ * la arrancó) y 'abandoned' (abierta más de 24 h): ninguna de las dos es un
+ * DVIR ni se puede enviar. */
+export type RunStatus = 'in_progress' | 'submitted' | 'cancelled' | 'abandoned'
 
 export interface WalkaroundRun {
   id: number
   unit: string
   driver: string
-  status: string
+  status: RunStatus | string
   defects_created: number
   layout: UnitLayout
   steps: WalkStep[]
   odometer_logged?: boolean
+  /** Fase 2a: el DVIR que nació al enviarla (null mientras está abierta).
+   * Un servidor anterior no lo manda. */
+  dvir_id?: number | null
+  /** Fase 2a: el envío ya estaba hecho (un reenvío tras un corte de red o
+   * un doble toque). Trae lo mismo y el mismo dvir_id: no es un error. */
+  already_submitted?: boolean
+}
+
+/** Un chofer del roster del taller, para inspeccionar por él (D8). */
+export interface RosterDriver {
+  name: string
+  company: string
+  truck: string
+  trailer: string
 }
 
 export interface TireResult {
@@ -365,13 +387,38 @@ export function createApi(baseUrl: string,
     },
     pm: () => req<PMResult>('/api/pm'),
     // El chofer solo manda la unidad: el server pone su nombre del roster,
-    // su empresa y el tipo de unidad (y verifica que sea suya).
+    // su empresa y el tipo de unidad (y verifica que sea suya). El personal
+    // manda el chofer elegido del roster (`rosterName`, tal como vino, sin
+    // tocar los espacios): el server lo exige del roster y guarda quién lo
+    // cargó ("Entered by"). Sin él, `driver` es texto libre, como antes.
     startWalkaround: (unit: string, driver: string, company: string,
-      hints: UnitHints = {}) =>
+      hints: UnitHints = {}, rosterName = '') =>
       opts.driver
         ? req<WalkaroundRun>('/api/me/walkarounds', json({ unit }))
         : req<WalkaroundRun>('/api/walkarounds',
-          json({ unit, driver, company, ...hints })),
+          json({ unit, driver, company, ...hints,
+            ...(rosterName ? { roster_name: rosterName } : {}) })),
+    /** La corrida como la tiene el server: su estado y las fotos de cada
+     * paso. Sirve para saber qué pasó con una llamada que quedó sin
+     * respuesta. */
+    getWalkaround: (runId: number) =>
+      req<WalkaroundRun>(`${walk}/walkarounds/${runId}`),
+    /** Fase 2b: cancela la corrida abierta; no queda como DVIR. Repetirlo da
+     * lo mismo, y una corrida ya enviada da 409. */
+    cancelWalkaround: (runId: number) =>
+      req<WalkaroundRun>(`${walk}/walkarounds/${runId}/cancel`, json({})),
+    /** D8: los choferes del roster del taller, para que el personal elija
+     * por quién inspecciona. `drivers` es null con un servidor anterior,
+     * que no tiene la ruta (404): ahí el chofer se escribe a mano. */
+    dvirRoster: async (): Promise<{ drivers: RosterDriver[] | null }> => {
+      try {
+        return { drivers: (await req<{ drivers?: RosterDriver[] }>('/api/dvirs/roster'))
+          .drivers ?? [] }
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return { drivers: null }
+        throw e
+      }
+    },
     uploadStepPhoto: (stepId: number, f: UploadFile) => {
       const fd = new FormData()
       if (Platform.OS === 'web' && f.file) {
