@@ -29,6 +29,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 _BACKEND = Path(__file__).resolve().parent.parent
@@ -701,6 +703,125 @@ def test_archived_unit_is_hidden():
           "app)")
 
 
+@contextmanager
+def _fake_eld(assets: list[dict]):
+    """Un ELD con credencial (no demo) y sin red: cada pedido llena la caché
+    de reference-data como hace el de verdad. Devuelve un dict para tumbarlo
+    ('down': True) a mitad de la prueba."""
+    saved = (config.DEMO_ELD, samsara._orgs, samsara.load,
+             samsara.load_window, samsara.list_fleet)
+    cfg = {"api_token": "tok-test", "base_url": "http://127.0.0.1:9",
+           "company": COMPANY, "open_only": True, "trailer_dvirs": True}
+    state = {"down": False}
+
+    def fill():
+        if state["down"]:
+            raise RuntimeError("timeout")
+        samsara._ref_cache[cfg["api_token"]] = (
+            time.monotonic() + 900,
+            {"assets": {a["id"]: dict(a) for a in assets}, "types": {}})
+
+    async def load():
+        fill()
+        return []
+
+    async def load_window(_days):
+        fill()
+        return []
+
+    async def list_fleet(auto_days=None):
+        fill()
+        return [{"id": a["id"], "unit": a["name"], "kind": "truck",
+                 "unit_type": "truck", "asset_type": "vehicle",
+                 "company": COMPANY, "make": "", "model": "", "year": "",
+                 "vin": "", "plate": "", "open_defects": 0,
+                 "last_dvir": None, "dvir_known": False,
+                 "auto_eligible": True} for a in assets]
+
+    config.DEMO_ELD = False
+    samsara._orgs = lambda: [dict(cfg)]
+    samsara.load, samsara.load_window, samsara.list_fleet = (
+        load, load_window, list_fleet)
+    samsara.clear_cache()
+    try:
+        yield state
+    finally:
+        (config.DEMO_ELD, samsara._orgs, samsara.load, samsara.load_window,
+         samsara.list_fleet) = saved
+        samsara.clear_cache()
+
+
+def _archive(asset_id: str, action: str = "archive") -> None:
+    r = client.post("/api/fleet/archive", headers=_headers(),
+                    json={"id": asset_id, "action": action})
+    assert r.status_code == 200, r.text
+
+
+def test_archived_duplicate_keeps_live_unit():
+    """Archivar un asset duplicado del ELD (mismo nombre que la unidad
+    activa) no esconde lo que el chofer reportó en la unidad activa; una
+    unidad que se archiva sola sí se esconde. Lo mismo con una unidad
+    cargada a mano que se llama como una archivada."""
+    assets = [
+        {"id": "a-230", "name": "Tractor 230", "type": "vehicle"},
+        {"id": "a-230-old", "name": "Tractor 230", "type": "vehicle"},
+        {"id": "a-231", "name": "Tractor 231", "type": "vehicle"},
+    ]
+    _walk("Tractor 230", lights="Left marker light out")
+    _walk("Tractor 231", lights="Right marker light out")
+    with _fake_eld(assets) as eld:
+        _archive("a-230-old")       # el duplicado viejo
+        _archive("a-231")           # una unidad vendida
+        try:
+            for path in ("/api/dvir/open-defects",
+                         "/api/dvir/defect-stats?days=7"):
+                rows = _get(path)["defects"]
+                assert len(_app_rows(rows, "Tractor 230")) == 1, path
+                assert not _app_rows(rows, "Tractor 231"), path
+            # (la caché ya la llenó el pedido de arriba, como en la ruta)
+            assert app_defects.archived_unit_names() == {"TRACTOR231"}
+            units = {u["id"]: u for u in _get("/api/fleet")["units"]}
+            assert units["a-230"]["archived"] is False
+            assert units["a-230"]["open_defects"] == 1
+            assert units["a-230-old"]["archived"] is True
+
+            # Límite a propósito: si el ELD no responde y no hay caché (un
+            # reinicio), no se sabe qué nombre es de una unidad viva y no se
+            # esconde nada. Mostrar de más es lo seguro; vuelve a esconderse
+            # cuando el ELD responde.
+            eld["down"] = True
+            samsara.clear_cache()
+            data = _get("/api/dvir/open-defects")
+            assert data["source"] == "csv" and "error" in data
+            assert samsara.cached_units() is None
+            assert _app_rows(data["defects"], "Tractor 231")
+            eld["down"] = False
+            assert not _app_rows(_get("/api/dvir/open-defects")["defects"],
+                                 "Tractor 231")
+            # Con dos credenciales y la caché de una sola, tampoco se sabe.
+            other = {"api_token": "tok-other",
+                     "company": "MESA TRUCK & TRAILER"}
+            samsara._orgs = lambda: [{"api_token": "tok-test"}, other]
+            assert samsara.cached_units() is None
+        finally:
+            _archive("a-230-old", "unarchive")
+            _archive("a-231", "unarchive")
+
+    # Demo: el taller tiene una unidad propia "421" (cargada a mano) y
+    # archiva la "421" de la flota demo. La suya sigue a la vista.
+    manual_units.add({"unit": "421", "unit_type": "truck",
+                      "company": "MESA TRUCK & TRAILER"})
+    _walk("421", lights="Clearance lamp out")
+    _archive("demo-421")
+    try:
+        assert app_defects.archived_unit_names() == set()
+        assert _app_rows(_get("/api/dvir/open-defects")["defects"], "421")
+    finally:
+        _archive("demo-421", "unarchive")
+    print("OK archivar un duplicado del ELD no esconde los defectos de la "
+          "app de la unidad activa con el mismo nombre")
+
+
 def test_implicit_demo_rows_do_not_count():
     """Sin credencial del ELD y sin FLEET_DEMO=1, las filas sintéticas
     llevan demo: true y no entran en los conteos."""
@@ -827,6 +948,7 @@ if __name__ == "__main__":
     test_rereports_are_one_group()
     test_close_and_reopen()
     test_archived_unit_is_hidden()
+    test_archived_duplicate_keeps_live_unit()
     test_implicit_demo_rows_do_not_count()
     test_eld_error_and_csv_only_branches()
     test_count_before_deploy()

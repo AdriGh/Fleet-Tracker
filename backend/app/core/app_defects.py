@@ -34,7 +34,7 @@ from ..db import (
     Defect, DefectEvent, Organization, SessionLocal, User, Walkaround,
     utc_iso,
 )
-from . import app_config, engine, samsara
+from . import app_config, engine, manual_units, samsara
 
 SOURCE = "walkaround"
 RESOLUTIONS = ("repaired", "not_needed", "duplicate")
@@ -187,15 +187,29 @@ def unit_groups(unit: str) -> list[dict]:
 
 
 def archived_unit_names() -> set[str]:
-    """Nombres (normalizados) de las unidades archivadas a mano en Fleet.
+    """Nombres (normalizados) de las unidades archivadas a mano en Fleet que
+    no tiene ninguna unidad viva: sus defectos de la app no se muestran.
 
     El archivo guarda ids del ELD y los defectos de la app no tienen: el id
     se traduce a nombre con la flota que ya conoce el ELD (en caché, sin
-    red). Si el ELD no respondió y no hay caché, no se filtra nada."""
+    red). Un nombre que también tiene una unidad SIN archivar (otro asset
+    del ELD o una unidad cargada a mano) no se esconde: el archivo existe
+    justo para sacar de la vista los assets duplicados o mal etiquetados, y
+    lo que el chofer reportó en la unidad activa tiene que seguir a la
+    vista. Si no se conoce la flota del ELD (no respondió y no hay caché),
+    no se esconde nada: ante la duda, mostrar de más es lo seguro."""
     ids = app_config.archived_ids()
     if not ids:
         return set()
-    return {engine.norm(n) for n in samsara.cached_unit_names(ids).values()}
+    units = samsara.cached_units()
+    if not units:
+        return set()
+    archived = {engine.norm(n) for i, n in units.items() if i in ids}
+    if not archived:
+        return set()
+    alive = {engine.norm(n) for i, n in units.items() if i not in ids}
+    alive |= {engine.norm(u["unit"]) for u in manual_units.list_units()}
+    return archived - alive
 
 
 def tag_rows(rows: list[dict], source: str, demo: bool = False) -> list[dict]:

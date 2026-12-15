@@ -175,26 +175,29 @@ def implicit_demo() -> bool:
     return _demo() and not config.DEMO_ELD
 
 
-def cached_unit_names(asset_ids) -> dict[str, str]:
-    """{id del ELD -> nombre de la unidad} de los ids pedidos, sin red: con
-    la flota demo o con la reference-data ya cacheada de cada org (load y
-    load_window la acaban de pedir). Sirve para traducir a nombre lo que se
-    guarda por id (las unidades archivadas) y filtrar lo que no trae id. Un
-    id que no está en la caché no aparece."""
-    want = {str(i) for i in asset_ids or () if i}
-    if not want:
-        return {}
+def cached_units() -> dict[str, str] | None:
+    """{id del ELD -> nombre} de TODAS las unidades que lista Fleet, sin red:
+    la flota demo o la reference-data ya cacheada de cada org (load,
+    load_window y list_fleet la acaban de pedir). Sirve para traducir a
+    nombre lo que se guarda por id (las unidades archivadas) y para saber
+    qué nombres tienen todavía una unidad viva.
+
+    None si no se conoce la flota entera: hay credencial pero algún org no
+    respondió desde que arrancó el server (o desde el último refresh). Con
+    una parte no alcanza: el nombre repetido podría estar en la otra."""
     if _demo():
-        return {str(u["id"]): u["unit"] for u in demo_eld.fleet()
-                if str(u["id"]) in want}
+        return {str(u["id"]): u["unit"] for u in demo_eld.fleet()}
     tokens = {cfg["api_token"] for cfg in _orgs()}
+    cached = {t: ref for t, (_expiry, ref) in list(_ref_cache.items())
+              if t in tokens}
+    if not tokens or set(cached) != tokens:
+        return None
     out: dict[str, str] = {}
-    for token, (_expiry, ref) in list(_ref_cache.items()):
-        if token not in tokens:
-            continue
+    for ref in cached.values():
         for aid, asset in ref["assets"].items():
             name = (asset.get("name") or "").strip()
-            if str(aid) in want and name:
+            # Las mismas que muestra Fleet (_org_fleet saltea la chatarra).
+            if name and _classify_unit(name, asset.get("type")) is not None:
                 out[str(aid)] = name
     return out
 
