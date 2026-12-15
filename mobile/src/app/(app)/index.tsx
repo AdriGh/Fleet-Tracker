@@ -10,7 +10,7 @@
 // ActionBar. Rojo solo en el PM vencido y en las llantas malas; los defectos
 // abiertos van en tinta (ya están en el taller: la cifra alcanza).
 import { router } from 'expo-router'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { View } from 'react-native'
 
 import { DriverHome } from '@/components/DriverHome'
@@ -23,6 +23,7 @@ import { hintsOf, type FleetUnit } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn'
 
 // Espacio duro: "500 mi" y "Dec 14" no se parten al final de una línea.
 const NB = '\u00a0'
@@ -96,6 +97,18 @@ function StaffHome() {
     unit ? () => api.unitTires(unit, hintsOf(info)) : null, [api, unit, info?.kind])
   const pm = useAsync(() => api.pm(), [api])
   const pmUnit = (pm.data?.units ?? []).find((u) => u.unit === unit)
+
+  // Al volver a My unit (de la inspección, de otra pestaña o con la app de
+  // vuelta al frente): los defectos abiertos, las llantas y el PM.
+  const reloadFleet = fleet.reload
+  const reloadTires = tires.reload
+  const reloadPm = pm.reload
+  const refresh = useCallback(() => {
+    reloadFleet()
+    reloadTires()
+    reloadPm()
+  }, [reloadFleet, reloadTires, reloadPm])
+  useRefreshOnReturn(refresh)
 
   if (!unit) {
     return (

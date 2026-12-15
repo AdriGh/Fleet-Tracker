@@ -14,7 +14,7 @@
 // dice cuánto falta, y el ámbar queda para lo que espera (repuestos, la
 // aprobación del taller).
 import { router } from 'expo-router'
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { ScrollView, View, type ScrollViewInstance } from 'react-native'
 
 import { Bento } from '@/components/myunit/Bento'
@@ -27,6 +27,7 @@ import type { DriverMe, DriverUnitView, DueStatus } from '@/lib/api'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp, useReducedMotion, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn'
 
 // Espacio duro: "500 mi", "79 days" y "Dec 14" no se parten al final de una
 // línea (las celdas del bento son angostas).
@@ -256,6 +257,16 @@ export function DriverHome() {
   const current = units.find((u) => u.unit === unit) ?? units[0]
   const view = useAsync(
     current ? () => api.myUnit(current.unit) : null, [api, current?.unit])
+
+  // Al volver a My unit (de la inspección, de otra pestaña o con la app de
+  // vuelta al frente): la unidad y lo que el taller cerró o reabrió.
+  const reloadMe = q.reload
+  const reloadUnit = view.reload
+  const refresh = useCallback(() => {
+    reloadMe()
+    reloadUnit()
+  }, [reloadMe, reloadUnit])
+  useRefreshOnReturn(refresh)
 
   // Sesión deslizante: el server manda un token renovado.
   useEffect(() => { void refreshToken(q.data?.d.token) }, [q.data, refreshToken])

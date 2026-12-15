@@ -327,6 +327,8 @@ export default function Inspect() {
   if (phase === 'done') {
     const r = result
     const n = r?.defects_created ?? 0
+    // "Back to my unit" vuelve a la pestaña, y My unit se recarga sola al
+    // volver (useRefreshOnReturn): ya trae lo que se acaba de reportar.
     return (
       <FinalScreen status={n > 0 ? 'urgent' : 'ok'} title="Pre-trip complete"
         facts={[
