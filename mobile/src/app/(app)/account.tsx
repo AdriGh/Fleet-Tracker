@@ -9,13 +9,14 @@
 // es "Leave" (destructivo) y el aviso de un error que bloquea.
 import { router } from 'expo-router'
 import { useState } from 'react'
-import { Alert, Platform, View } from 'react-native'
+import { View } from 'react-native'
 
 import {
   Button, Cell, KeyValue, Notice, Screen, ScreenHeader, SectionHeader, StatusChip,
   Txt, type IconName, type Status,
 } from '@/components/ui'
 import type { DriverShop } from '@/lib/api'
+import { confirm } from '@/lib/confirm'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
@@ -26,19 +27,6 @@ const useStyles = makeStyles(() => ({
   shopHead: { flexDirection: 'row', alignItems: 'center', gap: sp[3] },
   grow: { flex: 1 },
 }))
-
-/** Confirmación nativa (en web, la del navegador). */
-function confirm(title: string, message: string, ok: string): Promise<boolean> {
-  if (Platform.OS === 'web') {
-    return Promise.resolve(globalThis.confirm?.(`${title}\n\n${message}`) ?? false)
-  }
-  return new Promise((resolve) => {
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-      { text: ok, style: 'destructive', onPress: () => resolve(true) },
-    ])
-  })
-}
 
 /** Estado de un taller del chofer, con el texto de siempre. Punteado es
  * "falta algo" (el plan no trae la app); ámbar, "espera". */
