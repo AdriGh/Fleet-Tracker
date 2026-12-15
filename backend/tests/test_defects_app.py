@@ -421,6 +421,55 @@ def test_block_with_photos_is_409():
     print("OK reimportar o borrar un día con fotos en sus defectos da 409")
 
 
+def test_batch_photo_guard_is_one_query():
+    """La guarda 409 del lote revisa todos los días con UNA consulta (antes
+    eran tres por día) y solo ve los bloques del taller."""
+    from sqlalchemy import event
+
+    metrics = {"n_reports": 1, "n_no_dvir": 0, "n_unsafe": 1,
+               "fleet_safe_pct": 0.0}
+    base = date(2026, 11, 1)
+    keys = [(COMPANY, base + timedelta(days=k)) for k in range(10)]
+    for _co, day in keys:
+        db.save_block(COMPANY, f"{day.month}.{day.day}", day, [], metrics, [
+            {"driver": "L. Cordero", "unit": "Tractor 212",
+             "unit_kind": "truck", "dvir_type": "Pre-trip",
+             "status": "Unsafe", "detail": f"Marker lamp {i} out",
+             "mechanic": "", "mechanic_notes": ""} for i in range(3)])
+    with_photo = keys[4]
+    with db.SessionLocal() as s:
+        defect_id = s.scalars(
+            db.select(db.Defect.id).join(db.ReportBlock)
+            .where(db.ReportBlock.company == COMPANY,
+                   db.ReportBlock.block_date == with_photo[1])).first()
+    evidence.save_photo("defect", defect_id, "lamp.jpg", JPG,
+                        unit="Tractor 212")
+
+    selects = {"n": 0}
+
+    def count(_conn, _cursor, statement, *_args):
+        if statement.lstrip().upper().startswith("SELECT"):
+            selects["n"] += 1
+
+    event.listen(db._engine, "before_cursor_execute", count)
+    try:
+        clash = db.blocks_with_photos(keys + [keys[0]])
+    finally:
+        event.remove(db._engine, "before_cursor_execute", count)
+    assert clash == [with_photo], clash
+    assert selects["n"] == 1, selects
+    assert db.blocks_with_photos([]) == []
+    # Otro taller con la misma empresa y los mismos días no ve esa foto.
+    other = _new_org("northline-photos", "Northline Reefer Service")
+    tok = tenant.set_current_org(other)
+    try:
+        assert db.blocks_with_photos(keys) == []
+    finally:
+        tenant.reset_current_org(tok)
+    print("OK la guarda 409 del lote hace una sola consulta y no ve otros "
+          "talleres")
+
+
 # ----- Lectura: los defectos de la app en todas las pantallas ---------------
 
 def _walk(unit: str, lights: str = "", coupling: str = "",
@@ -1140,6 +1189,7 @@ if __name__ == "__main__":
     test_new_shop_starts_inspection_without_form()
     test_seed_runs_once_when_requests_cross()
     test_block_with_photos_is_409()
+    test_batch_photo_guard_is_one_query()
     test_display_and_group_key()
     test_app_defect_everywhere()
     test_rereports_are_one_group()

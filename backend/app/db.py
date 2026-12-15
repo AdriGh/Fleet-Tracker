@@ -1401,15 +1401,22 @@ def _blocks_of(session, company, block_date) -> list:
 def blocks_with_photos(keys) -> list[tuple]:
     """De los pares (empresa, fecha), los que ya tienen un bloque guardado
     con fotos en algún defecto: guardarlos de nuevo daría BlockHasPhotos.
-    Para revisar un lote entero ANTES de guardar el primero."""
-    out = []
+    Para revisar un lote entero ANTES de guardar el primero, con UNA
+    consulta para todo el lote (antes eran tres por día)."""
+    keys = list(dict.fromkeys(keys))
+    if not keys:
+        return []
     with SessionLocal() as session:
-        for company, block_date in dict.fromkeys(keys):
-            blocks = _blocks_of(session, company, block_date)
-            if _defects_have_photos(
-                    session, [d.id for b in blocks for d in b.defect_items]):
-                out.append((company, block_date))
-    return out
+        hits = {tuple(r) for r in session.execute(
+            select(ReportBlock.company, ReportBlock.block_date)
+            .join(Defect, Defect.block_id == ReportBlock.id)
+            .join(EvidencePhoto, (EvidencePhoto.parent == "defect")
+                  & (EvidencePhoto.parent_id == Defect.id))
+            .where(ReportBlock.company.in_(sorted({c for c, _d in keys})),
+                   ReportBlock.block_date.in_(sorted({d for _c, d in keys})))
+            .distinct())}
+    # Empresas y días van por separado en el IN: acá quedan los pares.
+    return [k for k in keys if tuple(k) in hits]
 
 
 def save_block(company, date_label, block_date, groups, metrics,
