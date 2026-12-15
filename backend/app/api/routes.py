@@ -2857,7 +2857,8 @@ class WorkflowStepIn(BaseModel):
     label: str
     required: bool = False
     # Fase 2a: categoría del diagrama (GET /workflows/categories); '' = sin.
-    category: str = ""
+    # Sin el campo (el editor de antes), el paso conserva la que tenía.
+    category: str | None = None
 
 
 class WorkflowIn(BaseModel):

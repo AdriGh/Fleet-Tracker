@@ -21,7 +21,9 @@ Fase 2a de la fusión DVIR + walkaround:
     400 con el número de paso; las llantas siempre son "Tires" y la firma y
     la lectura no tienen;
   - el formulario por defecto nace con sus categorías;
-  - /api/workflows/categories queda ANTES que /api/workflows/{wid}.
+  - /api/workflows/categories queda ANTES que /api/workflows/{wid};
+  - guardar desde el editor de antes (sin `category`) no borra las
+    categorías: cada paso conserva la del paso con su tipo y su etiqueta.
 """
 import os
 import sys
@@ -156,6 +158,45 @@ def test_signature_and_categories():
     print("OK firma obligatoria y categorías de una lista cerrada")
 
 
+def test_old_editor_keeps_categories():
+    """El editor web de antes de la fase 2a manda solo tipo, etiqueta y
+    obligatorio: guardar desde él no borra las categorías (cada paso
+    conserva la del paso guardado con el mismo tipo y la misma etiqueta).
+    Una categoría vacía mandada a propósito sí la borra, y un paso nuevo o
+    renombrado sin categoría queda sin."""
+    from app.api import routes
+
+    tmp = workflows.save_workflow(None, {"name": "Yard check", "steps": [
+        {"type": "check", "label": "Fifth wheel", "required": True,
+         "category": "Coupling Devices"},
+        {"type": "photo", "label": "Mud flaps", "required": False,
+         "category": "Rear End"},
+        {"type": "sign", "label": "Driver signature", "required": True},
+    ]})
+    old_editor = routes.WorkflowIn(name="Yard check v2", steps=[
+        {"type": "photo", "label": "Mud flaps", "required": True},
+        {"type": "check", "label": "Fifth wheel", "required": True},
+        {"type": "check", "label": "Load height", "required": True},
+        {"type": "sign", "label": "Driver signature", "required": True},
+    ])
+    saved = routes.workflows_update(tmp["id"], old_editor)
+    assert [(s["label"], s["category"], s["required"])
+            for s in saved["steps"]] == [
+        ("Mud flaps", "Rear End", True),
+        ("Fifth wheel", "Coupling Devices", True),
+        ("Load height", "", True),
+        ("Driver signature", "", True)], saved["steps"]
+    cleared = routes.workflows_update(tmp["id"], routes.WorkflowIn(
+        name="Yard check v2", steps=[
+            {"type": "photo", "label": "Mud flaps", "category": ""},
+            {"type": "check", "label": "5th wheel"},
+            {"type": "sign", "label": "Driver signature", "required": True},
+        ]))
+    assert [s["category"] for s in cleared["steps"]] == ["", "", ""]
+    workflows.delete_workflow(tmp["id"])
+    print("OK el editor de antes no borra las categorías al guardar")
+
+
 def test_set_active_exclusive():
     wfs = workflows.list_workflows()
     assert len(wfs) == 2
@@ -238,4 +279,5 @@ if __name__ == "__main__":
     test_active_workflow_ordered()
     test_delete_rules()
     test_route_order_and_endpoints()
+    test_old_editor_keeps_categories()
     print("\nALL WORKFLOW TESTS PASSED")

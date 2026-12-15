@@ -147,7 +147,9 @@ def _clean_steps(raw: list | None) -> list[dict]:
 
     Fase 2a: cada paso puede traer su `category` (CATEGORIES) y el
     formulario necesita al menos un paso de firma obligatorio: sin firma no
-    hay DVIR."""
+    hay DVIR. Un paso que no la trae (None: el editor de antes no la
+    conoce) queda con category None y save_workflow le deja la que ya
+    tenía; '' la borra."""
     steps = []
     for i, s in enumerate(raw or [], start=1):
         stype = str((s or {}).get("type", "")).strip()
@@ -158,8 +160,11 @@ def _clean_steps(raw: list | None) -> list[dict]:
         label = str((s or {}).get("label", "")).strip()
         if not label:
             raise ValueError(f"Step {i}: label can't be empty.")
+        raw_category = (s or {}).get("category")
         try:
-            category = clean_category((s or {}).get("category"), stype)
+            category = (None if raw_category is None
+                        and stype not in ("tires", "sign", "read")
+                        else clean_category(raw_category, stype))
         except ValueError as exc:
             raise ValueError(f"Step {i}: {exc}. Pick one from the list.")
         steps.append({"type": stype, "label": label[:120],
@@ -239,12 +244,18 @@ def save_workflow(wid: int | None, payload: dict) -> dict:
 
     Replace-all en UNA transacción: se borran las hijas y se reinsertan con
     pos secuencial (0..n-1). Si algo del payload no valida, el ValueError
-    corta ANTES de tocar la base — nunca queda un workflow a medias."""
+    corta ANTES de tocar la base — nunca queda un workflow a medias.
+
+    Un paso que llega sin `category` (el editor web de antes de la fase 2a
+    manda solo tipo, etiqueta y obligatorio) conserva la del paso guardado
+    con el mismo tipo y la misma etiqueta: guardar desde ese editor no
+    borra las categorías."""
     name = str((payload or {}).get("name", "")).strip()
     if not name:
         raise ValueError("The workflow needs a name.")
     steps = _clean_steps((payload or {}).get("steps"))
     with SessionLocal() as s:
+        kept: dict[tuple[str, str], str] = {}
         if wid is None:
             wf = Workflow(name=name[:80], active=False,
                           updated_at=datetime.now())
@@ -254,11 +265,16 @@ def save_workflow(wid: int | None, payload: dict) -> dict:
             wf = s.scalars(select(Workflow).where(Workflow.id == wid)).first()
             if wf is None:
                 raise ValueError("Workflow not found.")
+            for old in _steps_of(s, wf.id):
+                kept.setdefault((old["type"], old["label"]), old["category"])
             wf.name = name[:80]
             wf.updated_at = datetime.now()
             s.execute(delete(WorkflowStep)
                       .where(WorkflowStep.workflow_id == wf.id))
         for pos, st in enumerate(steps):
+            if st["category"] is None:
+                st = {**st, "category": kept.get((st["type"], st["label"]),
+                                                 "")}
             s.add(WorkflowStep(workflow_id=wf.id, pos=pos, **st))
         s.commit()
         return _wf_dict(s, wf)
