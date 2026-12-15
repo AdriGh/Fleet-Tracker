@@ -1,8 +1,9 @@
 // "My unit" del chofer (v2.23): SUS unidades (las que el taller le asignó
 // en el roster), cada una con su diagrama y la última calificación de cada
 // llanta, cuándo le toca el PM y la inspección DOT, lo que está abierto en el
-// taller (solo para ver) y los problemas ya reportados. Mientras el taller
-// no lo aprueba (entró con el código del taller) ve solo la espera.
+// taller (solo para ver) y los problemas reportados que esperan al taller,
+// cada uno una vez aunque se haya reportado en varios walkarounds. Mientras
+// el taller no lo aprueba (entró con el código del taller) ve solo la espera.
 // Una cuenta, varios talleres: arriba elige el taller y abajo suma otro.
 //
 // Estilo fusión (spec §4.2 y §4.3): talleres arriba de todo, la unidad en
@@ -66,6 +67,35 @@ function dotLine(dot: DueStatus | null): { text: string; tone: MetricTone } {
   return { text: `Due ${day(dot.next_due_date)} · ${dot.to_due}${NB}days`, tone: 'ink' }
 }
 
+/** Cuántas veces y desde cuándo: "Reported Dec 12", "Reported 3 times on
+ * Dec 15" (todas el mismo día) o "Reported 24 times since Dec 12". */
+function reportedWhen(reports: number, first: string, last: string): string {
+  if (reports <= 1) return `Reported ${day(last)}`
+  return `Reported ${reports} times ${first === last ? 'on' : 'since'} ${day(first)}`
+}
+
+type ReportedRow = { key: number; detail: string; when: string }
+
+/** "Reported problems" (fase 1 de la fusión DVIR): los grupos del server,
+ * un problema por fila aunque se haya reportado en varios walkarounds, con
+ * cuántas veces y desde cuándo. Un server anterior no manda los grupos:
+ * entonces van las filas sueltas, como antes. Lo que el taller cierra deja
+ * de venir; lo que reabre vuelve con sus reportes. */
+function reportedProblems(view: DriverUnitView): { count: number; rows: ReportedRow[] } {
+  if (view.defect_groups) {
+    return {
+      count: view.open_groups ?? view.defect_groups.length,
+      rows: view.defect_groups.map((g) => ({
+        key: g.id, detail: g.detail, when: reportedWhen(g.reports, g.opened_at ?? g.date, g.date),
+      })),
+    }
+  }
+  return {
+    count: view.open_defects,
+    rows: view.defects.map((d) => ({ key: d.id, detail: d.detail, when: reportedWhen(1, d.date, d.date) })),
+  }
+}
+
 const WO_STATUS: Record<string, string> = {
   open: 'Waiting', assigned: 'Assigned', in_progress: 'In progress',
 }
@@ -101,6 +131,8 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
   const st = useStyles()
   const pm = pmLine(view.pm)
   const dot = dotLine(view.dot)
+  const reported = reportedProblems(view)
+  const shownReported = reported.rows.slice(0, 5)
   const pmAt = view.pm?.next_due_miles != null && view.pm.to_due != null
     ? `At ${view.pm.next_due_miles.toLocaleString('en-US')}${NB}mi`
       + (view.pm.last_date ? ` · last one ${day(view.pm.last_date)}` : '')
@@ -125,18 +157,21 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
         </Cell>
       )}
 
-      {view.open_defects > 0 && (
+      {/* Cuántas veces y desde cuándo van en la línea de abajo (antes la
+          fecha iba a la derecha): así el problema usa todo el ancho. El pie
+          dice en qué está, con el reloj ámbar de lo que espera. */}
+      {shownReported.length > 0 && (
         <Cell pad={0} gap={0}>
-          <SectionHeader inset title="Reported problems" detail={`${view.open_defects} open`} />
-          {view.defects.slice(0, 5).map((d) => (
-            <ListRow key={d.id} plain title={d.detail} titleLines={2} trailing={day(d.date)}
-              accessibilityLabel={`${d.detail}, ${day(d.date)}`} />
+          <SectionHeader inset title="Reported problems" detail={`${reported.count} open`} />
+          {shownReported.map((r) => (
+            <ListRow key={r.key} plain title={r.detail} titleLines={2} meta={r.when}
+              accessibilityLabel={`${r.detail}. ${r.when}`} />
           ))}
           <View style={st.note}>
             <View style={st.noteIcon}>
-              <Icon name="info" size={16} color={t.c.ink2} />
+              <Icon name="clock" size={16} color={t.c.warn} />
             </View>
-            <Txt v="meta" style={st.grow}>Already reported: no need to report these again.</Txt>
+            <Txt v="meta" style={st.grow}>Reported, waiting for the shop.</Txt>
           </View>
         </Cell>
       )}

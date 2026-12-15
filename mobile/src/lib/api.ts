@@ -185,14 +185,34 @@ export interface DueStatus {
   to_due: number | null   // PM: millas · DOT: días
 }
 
+/** Un problema abierto de la unidad con todos sus reportes: las llantas se
+ * juntan por posición y el resto por texto. `ids` son las filas (la más
+ * nueva primero), `reports` cuántas son, `opened_at` el primer reporte y
+ * `date` el último (fechas YYYY-MM-DD). */
+export interface DefectGroup {
+  id: number
+  ids: number[]
+  detail: string
+  reports: number
+  opened_at: string | null
+  date: string
+  source: string
+}
+
 export interface DriverUnitView extends DriverUnit {
   layout: UnitLayout
   tires: Record<string, TireState>
   pm: DueStatus | null
   dot: DueStatus | null
   pm_interval_miles: number | null
+  /** Filas abiertas, sin agrupar: lo que leen los servidores de antes. */
   open_defects: number
   defects: { id: number; detail: string; date: string; source: string }[]
+  /** Desde la fase 1 de la fusión DVIR: los problemas abiertos con los
+   * re-reportes juntos, como en la web. Un servidor anterior no los manda:
+   * entonces se usan `open_defects` y `defects`. */
+  open_groups?: number
+  defect_groups?: DefectGroup[]
   work_orders: {
     id: number
     title: string
