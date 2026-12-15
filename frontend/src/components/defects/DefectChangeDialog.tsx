@@ -131,7 +131,7 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
     : many ? `Close ${change.lines.length} defects` : 'Close defect'
 
   return (
-    <Modal title={title} className="fx-modal" width={520} onClose={busy ? noop : onClose}
+    <Modal title={title} className="fx-modal dfa-modal" width={520} onClose={busy ? noop : onClose}
       describedBy={id('target')}>
       <form ref={rootRef} className="dfa-dialog" onSubmit={submit} noValidate>
         <div className="dfa-target" id={id('target')}>
@@ -155,11 +155,13 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
             <legend className="fx-field-label">How was it resolved?</legend>
             {RESOLUTIONS.map((r) => (
               <label key={r.value} className="dfa-choice">
+                {/* Nombre: solo la opción; la ayuda va como descripción. */}
                 <input type="radio" name={id('resolution')} value={r.value}
                   checked={resolution === r.value} disabled={busy}
+                  aria-labelledby={id(`label-${r.value}`)}
                   aria-describedby={id(`help-${r.value}`)}
                   onChange={() => setResolution(r.value)} />
-                <span className="dfa-choice-label">{r.label}</span>
+                <span className="dfa-choice-label" id={id(`label-${r.value}`)}>{r.label}</span>
                 <span className="dfa-choice-help" id={id(`help-${r.value}`)}>{r.help}</span>
               </label>
             ))}

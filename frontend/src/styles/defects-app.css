@@ -73,6 +73,9 @@
   display: grid; gap: var(--s-2);
   margin: 0; padding: var(--s-3) var(--s-4);
   background: var(--surface-2); border-radius: var(--r-ctl);
+  /* En oscuro el fondo del diálogo y --surface-2 casi coinciden: el borde
+     marca la caja de lo que se va a cambiar. */
+  border: 1px solid var(--line-2);
 }
 .dfa-target-unit {
   font: 500 var(--t-12)/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase;
@@ -166,6 +169,8 @@
 @media (pointer: coarse) {
   .dfa-expand { width: 44px; height: 44px; margin: -12px 0 -8px -12px; }
   .dfa-choice { min-height: 48px; }
+  /* La X del Modal compartido mide 32: en este diálogo, 44 con el dedo. */
+  .dfa-modal .modal-x { width: 44px; height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dfa-choice { transition: none; }
