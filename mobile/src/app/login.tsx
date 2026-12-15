@@ -1,12 +1,16 @@
 // Login del personal del taller: el mismo usuario y contraseña de la web.
 // El servidor es editable (taller local vs. el VPS de Rigsmith). Los
 // choferes no tienen contraseña: entran con su teléfono (pantalla Join).
+//
+// Estilo fusión (spec §6.1): la marca arriba, el formulario en una celda y
+// "Sign in" de tinta justo después de los campos, dentro del scroll, para que
+// siga a la vista con el teclado abierto. El único rojo es el aviso de un
+// error que bloquea la entrada.
 import { Redirect, router } from 'expo-router'
 import { useState } from 'react'
-import { View } from 'react-native'
 
 import {
-  Body, Button, Card, ErrorText, Eyebrow, Field, Screen, Title,
+  Button, Cell, Field, Logo, Notice, Screen, ScreenHeader, Txt,
 } from '@/components/ui'
 import { createApi } from '@/lib/api'
 import { DEFAULT_API_URL, useSession } from '@/lib/session'
@@ -36,30 +40,31 @@ export default function Login() {
   }
 
   return (
-    <Screen>
-      <View style={{ gap: 6, marginTop: 24 }}>
-        <Eyebrow>Rigsmith</Eyebrow>
-        <Title>Sign in</Title>
-        <Body muted>Shop staff: use your Rigsmith username and password.</Body>
-      </View>
-      {notice ? <ErrorText>{notice}</ErrorText> : null}
-      <Card>
+    <Screen inTabs={false} gap={24}>
+      <Logo />
+      <ScreenHeader title="Sign in"
+        sub="Shop staff: use your Rigsmith username and password." />
+      {/* Por qué se cerró la sesión: informa, no bloquea (se entra acá mismo). */}
+      {notice ? <Notice>{notice}</Notice> : null}
+      <Cell gap={16}>
         <Field label="Server" value={server} onChangeText={setServer}
-          autoCapitalize="none" autoCorrect={false} keyboardType="url" />
+          keyboardType="url" autoCapitalize="none" autoCorrect={false}
+          textContentType="URL" />
         <Field label="Username" value={username} onChangeText={setUsername}
-          autoCapitalize="none" autoCorrect={false} textContentType="username" />
+          autoCapitalize="none" autoCorrect={false} autoComplete="username"
+          textContentType="username" />
         <Field label="Password" value={password} onChangeText={setPassword}
-          secureTextEntry textContentType="password" onSubmitEditing={submit} />
-        {error ? <ErrorText>{error}</ErrorText> : null}
+          secureTextEntry autoComplete="current-password" textContentType="password"
+          onSubmitEditing={submit} />
+        {error ? <Notice tone="urgent">{error}</Notice> : null}
         <Button title="Sign in" onPress={submit} loading={busy}
           disabled={!username.trim() || !password} />
-      </Card>
-      <Card>
-        <Body>
-          Driver? No password: join with the code your shop sent you.
-        </Body>
-        <Button variant="ghost" title="Driver sign-in" onPress={() => router.push('/join')} />
-      </Card>
+      </Cell>
+      <Cell>
+        <Txt>Driver? No password: join with the code your shop sent you.</Txt>
+        <Button kind="outline" size="md" title="Driver sign-in"
+          onPress={() => router.push('/join')} />
+      </Cell>
     </Screen>
   )
 }

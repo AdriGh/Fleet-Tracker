@@ -6,17 +6,24 @@
 //    además su nombre y queda esperando que el taller lo apruebe.
 // Con SMS en el server, el número se confirma con un código de 6 dígitos, y
 // también se puede entrar solo con el número.
+//
+// Estilo fusión (spec §6.2): la marca arriba, cada modo en una celda con su
+// botón principal de tinta después de los campos, y las salidas a otro modo
+// como botones quiet apilados. El único rojo es el aviso de un error que
+// bloquea (código inválido, demasiados intentos…).
 import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 
+import { CodeField } from '@/components/resto/CodeField'
 import {
-  Body, Button, Card, ErrorText, Eyebrow, Field, Screen, Title,
+  Button, Cell, Field, Logo, Notice, Screen, ScreenHeader, Txt,
 } from '@/components/ui'
 import {
   ApiError, createApi, driverUser, isSession, type DriverSession,
 } from '@/lib/api'
 import { DEFAULT_API_URL, useSession } from '@/lib/session'
+import { makeStyles, sp } from '@/lib/theme'
 
 // Un server anterior no conoce estas rutas como públicas (401) o no las
 // tiene (404/405).
@@ -38,7 +45,13 @@ function pretty(e164: string): string {
 
 type Step = 'code' | 'number' | 'verify'
 
+const useStyles = makeStyles(() => ({
+  // Botones quiet apilados: se leen como una lista de salidas.
+  links: { gap: sp[1] },
+}))
+
 export default function Join() {
+  const st = useStyles()
   const params = useLocalSearchParams<{ code?: string; invite?: string }>()
   const { ready, session, isDriver, signIn, notice } = useSession()
   const [server, setServer] = useState(DEFAULT_API_URL)
@@ -156,98 +169,104 @@ export default function Join() {
       : <Redirect href="/" />
   }
 
+  // Los campos de número y servidor son iguales en los modos que los usan.
+  const phoneField = (hint?: string) => (
+    <Field label="Your mobile number" value={phone} onChangeText={setPhone}
+      keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber"
+      placeholder="(312) 555-0142" hint={hint} />
+  )
+  const serverField = (
+    <Field label="Server" value={server} onChangeText={setServer}
+      keyboardType="url" autoCapitalize="none" autoCorrect={false}
+      textContentType="URL" />
+  )
+  const errorNotice = error ? <Notice tone="urgent">{error}</Notice> : null
+
   return (
-    <Screen>
-      <View style={{ gap: 6, marginTop: 24 }}>
-        <Eyebrow>Drivers</Eyebrow>
-        <Title>{step === 'number' ? 'Sign in with your number'
-          : fromLink ? 'You’re invited' : 'Join your shop'}</Title>
-        <Body muted>
-          Report problems with your truck and see when your next PM is due.
-          Your shop pays for it — you just need your phone.
-        </Body>
-      </View>
-      {notice ? <ErrorText>{notice}</ErrorText> : null}
+    <Screen inTabs={false} gap={24}>
+      <Logo />
+      <ScreenHeader eyebrow="Drivers"
+        title={step === 'number' ? 'Sign in with your number'
+          : fromLink ? 'You’re invited' : 'Join your shop'}
+        sub={'Report problems with your truck and see when your next PM is due. '
+          + 'Your shop pays for it — you just need your phone.'} />
+      {/* Por qué se cerró la sesión: informa, no bloquea. */}
+      {notice ? <Notice>{notice}</Notice> : null}
 
       {step === 'code' && (
-        <Card>
-          <Field label="Code from your shop" value={code}
+        <Cell gap={16}>
+          <CodeField label="Code from your shop" value={code}
             onChangeText={(v) => { setCode(v); setAskName(false) }}
-            autoCapitalize="characters" autoCorrect={false}
             placeholder="K7QM-4XPA" />
-          <Field label="Your mobile number" value={phone} onChangeText={setPhone}
-            keyboardType="phone-pad" textContentType="telephoneNumber"
-            placeholder="(312) 555-0142" />
+          {phoneField()}
           {askName && (
             <>
-              <Body muted>
+              {/* Aparece después de tocar Continue: se anuncia. */}
+              <Txt tone="ink2" accessibilityLiveRegion="polite">
                 That’s your shop’s code. Add your name so they know who you
                 are: they approve you before you see your truck.
-              </Body>
+              </Txt>
               <Field label="Your full name" value={name} onChangeText={setName}
-                textContentType="name" autoCapitalize="words" />
+                autoCapitalize="words" autoComplete="name" textContentType="name" />
             </>
           )}
-          <Field label="Server" value={server} onChangeText={setServer}
-            autoCapitalize="none" autoCorrect={false} keyboardType="url" />
-          {error ? <ErrorText>{error}</ErrorText> : null}
+          {serverField}
+          {errorNotice}
           <Button title="Continue" onPress={submitCode} loading={busy}
             disabled={code.trim().length < 4 || !phoneOk
               || (askName && name.trim().length < 2)} />
-        </Card>
+        </Cell>
       )}
 
       {step === 'number' && (
-        <Card>
-          <Field label="Your mobile number" value={phone} onChangeText={setPhone}
-            keyboardType="phone-pad" textContentType="telephoneNumber"
-            placeholder="(312) 555-0142" />
-          <Body muted>
-            We text you a code to sign in. No text? Ask your shop for a new
-            code instead.
-          </Body>
-          <Field label="Server" value={server} onChangeText={setServer}
-            autoCapitalize="none" autoCorrect={false} keyboardType="url" />
-          {error ? <ErrorText>{error}</ErrorText> : null}
+        <Cell gap={16}>
+          {phoneField('We text you a code to sign in. No text? Ask your shop for a new '
+            + 'code instead.')}
+          {serverField}
+          {errorNotice}
           <Button title="Text me a code" onPress={submitNumber} loading={busy}
             disabled={!phoneOk} />
-        </Card>
+        </Cell>
       )}
 
       {step === 'verify' && (
-        <Card>
-          <Body>
+        <Cell gap={16}>
+          <Txt>
             {sentTo
               ? `We texted a 6-digit code to ${pretty(e164)} to confirm it’s `
                 + `your number (${sentTo}).`
               // Solo el número: el server no dice si existe (sin enumeración).
               : `If ${pretty(e164)} has a Rigsmith driver account, we just `
                 + 'texted it a 6-digit code.'}
-          </Body>
-          <Field label="Code" value={otp}
+          </Txt>
+          <CodeField label="Code" value={otp}
             onChangeText={(v) => setOtp(v.replace(/\D/g, ''))}
-            keyboardType="number-pad" textContentType="oneTimeCode"
-            autoComplete="sms-otp" maxLength={6} />
-          {error ? <ErrorText>{error}</ErrorText> : null}
+            autoCapitalize="none" keyboardType="number-pad"
+            textContentType="oneTimeCode" autoComplete="sms-otp" maxLength={6} />
+          {errorNotice}
           <Button title="Verify" onPress={verify} loading={busy}
             disabled={otp.trim().length !== 6} />
-          <Button variant="ghost" title="Text me a new code"
-            onPress={viaCode ? submitCode : submitNumber} disabled={busy} />
-          <Button variant="ghost" title="Change number"
-            onPress={() => { setError(''); setStep(viaCode ? 'code' : 'number') }} />
-        </Card>
+          <View style={st.links}>
+            <Button kind="quiet" size="md" title="Text me a new code"
+              onPress={viaCode ? submitCode : submitNumber} disabled={busy} />
+            <Button kind="quiet" size="md" title="Change number"
+              onPress={() => { setError(''); setStep(viaCode ? 'code' : 'number') }} />
+          </View>
+        </Cell>
       )}
 
-      {sms && step === 'code' && (
-        <Button variant="ghost" title="Already joined? Sign in with your number"
-          onPress={() => { setError(''); setStep('number') }} />
-      )}
-      {step === 'number' && (
-        <Button variant="ghost" title="I have a code from my shop"
-          onPress={() => { setError(''); setStep('code') }} />
-      )}
-      <Button variant="ghost" title="Shop staff? Sign in"
-        onPress={() => router.replace('/login')} />
+      <View style={st.links}>
+        {sms && step === 'code' && (
+          <Button kind="quiet" size="md" title="Already joined? Sign in with your number"
+            onPress={() => { setError(''); setStep('number') }} />
+        )}
+        {step === 'number' && (
+          <Button kind="quiet" size="md" title="I have a code from my shop"
+            onPress={() => { setError(''); setStep('code') }} />
+        )}
+        <Button kind="quiet" size="md" title="Shop staff? Sign in"
+          onPress={() => router.replace('/login')} />
+      </View>
     </Screen>
   )
 }
