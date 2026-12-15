@@ -24,6 +24,7 @@ Lo que NO hay que perder:
   - todo lo anterior también si el ELD falla o no hay ELD (solo CSV).
 """
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -747,6 +748,8 @@ def test_eld_error_and_csv_only_branches():
         raise RuntimeError("timeout")
 
     expected = app_defects.open_counts_by_unit()["TRACTOR212"]
+    live = _get("/api/dvir/open-defects")["source"]
+    assert live != "csv"
     try:
         samsara.load = samsara.load_window = samsara.list_fleet = eld_down
         data = _get("/api/dvir/open-defects")
@@ -777,7 +780,7 @@ def test_eld_error_and_csv_only_branches():
     finally:
         (samsara.load, samsara.load_window, samsara.list_fleet,
          samsara.is_available) = saved
-    assert _get("/api/dvir/open-defects")["source"] == "samsara"
+    assert _get("/api/dvir/open-defects")["source"] == live
     print("OK los de la app se suman también si el ELD falla o no hay ELD")
 
 
@@ -797,7 +800,20 @@ def test_count_before_deploy():
     assert out.returncode == 0, out.stderr[-2000:]
     line = next(ln for ln in out.stdout.splitlines() if "default" in ln)
     assert str(mine["open_groups"]) in line, out.stdout
-    print("OK conteo por taller antes de desplegar (función y script)")
+    # La misma cuenta en SQL, para psql antes de tener la imagen nueva: se
+    # corre tal cual la muestra el docstring del script.
+    doc = (_BACKEND / "scripts" / "count_app_defects.py").read_text(
+        encoding="utf-8")
+    query = re.search(r'psql [^\n]*-c "(.+?)"', doc, re.S).group(1)
+    con = sqlite3.connect(_TMP / "defects_app.db")
+    try:
+        by_slug = {r[0]: r[1:] for r in con.execute(query)}
+    finally:
+        con.close()
+    rows_n, units_n, texts_n = by_slug["default"]
+    assert (rows_n, units_n) == (mine["open_rows"], mine["units"]), by_slug
+    assert texts_n >= mine["open_groups"]
+    print("OK conteo por taller antes de desplegar (función, script y SQL)")
 
 
 if __name__ == "__main__":

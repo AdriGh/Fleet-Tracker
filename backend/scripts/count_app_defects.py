@@ -13,7 +13,27 @@ antes o de después de la migración.
 Uso (desde la carpeta backend/):
     py scripts/count_app_defects.py
 
-En el contenedor (Dokploy):
+En el servidor (Dokploy), ANTES de desplegar, el contenedor que corre es el
+de la versión anterior y no trae este script. Dos caminos:
+
+- Con la imagen nueva, contra la misma base (no toca el esquema):
+    docker compose build app
+    docker compose run --rm --no-deps app python scripts/count_app_defects.py
+
+- Sin la imagen nueva, la misma cuenta en SQL, con el usuario y la base del
+  .env (fleet / fleet si no se cambiaron). "filas" da lo mismo que el
+  script; "unidades" y "textos" son topes de "unidades" y "grupos", porque
+  el script junta los nombres que solo cambian en espacios o mayúsculas, los
+  re-reportes de una llanta aunque cambie la profundidad y los textos que
+  solo cambian en mayúsculas, espacios o puntuación final:
+    docker compose exec db psql -U fleet -d fleet -c "
+      SELECT o.slug, count(*) AS filas, count(DISTINCT d.unit) AS unidades,
+             count(DISTINCT d.unit || '|' || d.detail) AS textos
+      FROM defect d LEFT JOIN organization o ON o.id = d.org_id
+      WHERE d.source = 'walkaround' AND d.status = 'open'
+      GROUP BY o.slug ORDER BY filas DESC"
+
+Después de desplegar, el script dice cuántos siguen abiertos:
     docker compose exec app python scripts/count_app_defects.py
 """
 
