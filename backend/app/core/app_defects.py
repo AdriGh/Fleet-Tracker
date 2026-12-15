@@ -307,7 +307,8 @@ def _clean_ids(ids) -> list[int]:
 
 
 def _clean_note(note: str, missing: str) -> str:
-    text = (note or "").strip()
+    # Sin NUL: Postgres no lo acepta en un TEXT y el cierre daría 500.
+    text = (note or "").replace("\x00", "").strip()
     if not text:
         raise ValueError(missing)
     if len(text) > MAX_NOTE:

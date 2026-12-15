@@ -766,6 +766,35 @@ def test_crossed_changes_leave_one_event():
     print("OK dos cambios que se cruzan dejan un solo evento por fila")
 
 
+def test_odd_payloads_are_422_not_500():
+    """Ids que no pueden existir (fuera del INTEGER de la base, 0,
+    negativos) o que no son enteros (true, "12", 1.5) dan 422 y no tocan
+    nada; antes un id enorme llegaba a la base y daba 500. Una nota con NUL
+    se guarda sin él (Postgres no acepta NUL en un TEXT)."""
+    _walk("Tractor 255", lights="Plate lamp out")
+    ids = _app_rows(_get("/api/dvir/open-defects")["defects"],
+                    "Tractor 255")[0]["ids"]
+    for bad in ([2 ** 31], [2 ** 63], [0], [-1], [True], [str(ids[0])],
+                [1.5], ids + [2 ** 63]):
+        r = _close(bad)
+        assert r.status_code == 422, (bad, r.status_code, r.text)
+        r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                        json={"ids": bad, "note": "Closed by mistake"})
+        assert r.status_code == 422, (bad, r.status_code, r.text)
+    for bad in (2 ** 31, 2 ** 63, 0, -1):
+        r = client.get(f"/api/defects/{bad}/events", headers=_headers())
+        assert r.status_code == 422, (bad, r.status_code, r.text)
+    assert _events_count(ids) == {}
+    assert _close([2 ** 31 - 1]).status_code == 404     # el borde sí entra
+
+    r = _close(ids, note="WO\x00 2209: plate lamp replaced")
+    assert r.status_code == 200, r.text
+    ev = _get(f"/api/defects/{ids[0]}/events")["events"]
+    assert ev[-1]["note"] == "WO 2209: plate lamp replaced"
+    print("OK ids imposibles o que no son enteros dan 422 (no 500) y la "
+          "nota se guarda sin NUL")
+
+
 def test_archived_unit_is_hidden():
     """Una unidad archivada en Fleet no aparece, tampoco con los defectos
     de la app (que no traen el id del ELD)."""
@@ -1037,6 +1066,7 @@ if __name__ == "__main__":
     test_close_and_reopen()
     test_reopen_from_stats_restores_the_whole_close()
     test_crossed_changes_leave_one_event()
+    test_odd_payloads_are_422_not_500()
     test_archived_unit_is_hidden()
     test_archived_duplicate_keeps_live_unit()
     test_implicit_demo_rows_do_not_count()

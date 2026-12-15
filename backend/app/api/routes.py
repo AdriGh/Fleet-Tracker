@@ -8,8 +8,10 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
+from typing import Annotated
+
 from fastapi import (
-    APIRouter, File, Form, HTTPException, Query, Request, UploadFile,
+    APIRouter, File, Form, HTTPException, Path, Query, Request, UploadFile,
 )
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -2664,14 +2666,21 @@ def notify_broadcast(req: BroadcastIn):
 # no tienen id hasta la extensión E6 y los de un reporte diario importado
 # son el contenido de ese reporte. Escribir exige maint.edit (_scope_for).
 
+# Un id de defecto: entero de verdad (ni true ni "12": un cliente con un
+# bug no cierra el #1 por accidente) y dentro del INTEGER de la base. Fuera
+# de eso, 422; antes, un id enorme llegaba a la base y daba 500.
+_DB_INT_MAX = 2_147_483_647
+DefectId = Annotated[int, Field(strict=True, ge=1, le=_DB_INT_MAX)]
+
+
 class DefectCloseIn(BaseModel):
-    ids: list[int] = Field(default_factory=list)
+    ids: list[DefectId] = Field(default_factory=list)
     resolution: str = ""        # repaired | not_needed | duplicate
     note: str = ""
 
 
 class DefectReopenIn(BaseModel):
-    ids: list[int] = Field(default_factory=list)
+    ids: list[DefectId] = Field(default_factory=list)
     note: str = ""
 
 
@@ -2709,9 +2718,9 @@ def defects_reopen(body: DefectReopenIn, request: Request):
 
 
 @router.get("/defects/{defect_id}/events")
-def defect_events(defect_id: int):
+def defect_events(defect_id: Annotated[int, Path(ge=1, le=_DB_INT_MAX)]):
     """La historia de un defecto (cierres y reaperturas, en orden). Un id
-    inexistente devuelve lista vacía."""
+    inexistente devuelve lista vacía; uno fuera de rango, 422."""
     return {"events": app_defects.events(defect_id)}
 
 
