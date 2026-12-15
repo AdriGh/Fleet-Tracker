@@ -73,6 +73,28 @@ interface UnitInfo { company: string; label: string; hints: UnitHints }
 
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`
 
+/** Lo que se manda de un paso, solo lo que ese paso tiene. Las llantas van
+ * con las calificadas; la lectura, con su valor; revisar y foto, con el
+ * veredicto y la nota. La firma no lleva nada más (su foto ya subió). La
+ * firma y la lectura no tienen veredicto (fase 2a): no se manda. */
+function resultOf(step: WalkStep, s: StepState, tires: TireDrafts, walk: string[]): StepResult {
+  switch (step.type) {
+    case 'tires':
+      return {
+        step_id: step.id,
+        tires: walk.filter((p) => tires[p]?.rating).map((p) => ({
+          pos: p, rating: tires[p].rating as TireRating, tread: tires[p].tread, note: tires[p].note,
+        })),
+      }
+    case 'read':
+      return { step_id: step.id, value: s.value }
+    case 'sign':
+      return { step_id: step.id }
+    default:
+      return { step_id: step.id, verdict: s.verdict, note: s.note }
+  }
+}
+
 const useStyles = makeStyles(() => ({
   // Pie de los pasos y la revisión: el error (si hay) arriba de los botones,
   // así se ve aunque el paso sea largo.
@@ -194,19 +216,7 @@ export default function Inspect() {
 
   const submit = () => guard(async () => {
     if (!run) return
-    const results: StepResult[] = run.steps.map((s) => {
-      if (s.type === 'tires') {
-        const d = tiresOf(s.id)
-        return {
-          step_id: s.id,
-          tires: run.layout.walk.filter((p) => d[p]?.rating).map((p) => ({
-            pos: p, rating: d[p].rating as TireRating, tread: d[p].tread, note: d[p].note,
-          })),
-        }
-      }
-      return { step_id: s.id, verdict: st(s.id).verdict, value: st(s.id).value,
-        note: st(s.id).note }
-    })
+    const results = run.steps.map((s) => resultOf(s, st(s.id), tiresOf(s.id), run.layout.walk))
     setResult(await api.submitWalkaround(run.id, results))
     setPhase('done')
   })
