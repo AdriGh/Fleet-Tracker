@@ -231,7 +231,7 @@ export default function WalkaroundPage({ onNavigate }: {
   const driversQ = useQuery({ queryKey: ['tms-drivers'], queryFn: listTmsDrivers })
   const wfQ = useQuery({ queryKey: ['workflow-active'], queryFn: getActiveWorkflow })
   const recentQ = useQuery({
-    queryKey: ['walkarounds-recent'], queryFn: recentWalkarounds,
+    queryKey: ['walkarounds-recent'], queryFn: () => recentWalkarounds(),
     enabled: phase === 'start',
   })
 
