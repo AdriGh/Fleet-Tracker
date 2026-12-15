@@ -23,6 +23,17 @@ Lo que NO hay que perder:
     fleet.edit, sin repetir;
   - "Entered by": el personal elige al chofer del roster del taller y el
     DVIR guarda quién lo cargó; el chofer de la app firma lo suyo.
+Regresiones de la revisión:
+  - el nombre que devuelve el roster se elige tal cual (dos espacios, un
+    espacio duro); uno que apunta a dos choferes, 400;
+  - la foto de una corrida abierta la borra solo quien la arrancó (403);
+  - la lápida de un Redact no se borra (409) y la galería de defectos y
+    OT no la trae salvo con ?include_redacted=1;
+  - en SQLite, una subida o un borrado que se cruzan con el envío no dejan
+    una foto suelta ni un DVIR sin la foto de su firma (409);
+  - /api/walkarounds/recent trae solo las abiertas y las enviadas (la web
+    de antes muestra el resto como "in progress"), salvo ?include_closed=1;
+  - una corrida web sin dueño guarda como "Entered by" a quien la envía.
 """
 import os
 import sys
@@ -41,7 +52,7 @@ os.environ["FLEET_SECRETS_DIR"] = str(_TMP / "secrets")
 os.environ["FLEET_DEMO"] = "1"
 
 from fastapi.testclient import TestClient            # noqa: E402
-from sqlalchemy import update                         # noqa: E402
+from sqlalchemy import event, update                  # noqa: E402
 
 from app import db                                   # noqa: E402
 from app.core import (                               # noqa: E402
@@ -379,8 +390,8 @@ def test_stale_runs_abandoned():
     listed = _start(h)
     _age(listed["id"])
     rec = client.get("/api/walkarounds/recent", headers=h).json()
-    row = next(w for w in rec["walkarounds"] if w["id"] == listed["id"])
-    assert row["status"] == "abandoned"
+    assert listed["id"] not in {w["id"] for w in rec["walkarounds"]}
+    assert _status(listed["id"]) == "abandoned"
     assert _submit(h, listed).status_code == 409
     assert _upload(h, _step(listed, "sign")["id"]).status_code == 409
     # Arrancar otra abandona las viejas del taller, pero no las de otro.
@@ -516,6 +527,246 @@ def test_entered_by_roster():
     print("OK Entered by: chofer del roster y quién lo cargó")
 
 
+# ----- Regresiones de la revisión de las fases 2a y 2b -----------------------
+
+def test_roster_names_with_odd_spaces():
+    """El nombre que devuelve /dvirs/roster se puede elegir tal cual,
+    aunque tenga dos espacios o un espacio duro, y escrito con espacios
+    comunes también. Si dos del roster solo difieren en los espacios, el
+    nombre escrito es ambiguo: 400."""
+    h = _h("dispatcher", None, MANAGER)
+    with _as_org(ORG):
+        for name in ("Driver  Six", "Driver\u00a0Seven", "Driver  Nine",
+                     "Driver\u00a0Nine"):
+            tms.save_driver(name, {"company": COMPANY, "truck": TRACTOR})
+    roster = client.get("/api/dvirs/roster", headers=h).json()["drivers"]
+    names = {d["name"] for d in roster}
+    for stored in ("Driver  Six", "Driver\u00a0Seven"):
+        assert stored in names, names
+        for sent in (stored, " ".join(stored.split()), f"  {stored} "):
+            r = client.post("/api/walkarounds", headers=h, json={
+                "unit": TRACTOR, "roster_name": sent})
+            assert r.status_code == 200, (repr(sent), r.text)
+            assert r.json()["driver"] == stored, r.json()["driver"]
+    r = client.post("/api/walkarounds", headers=h, json={
+        "unit": TRACTOR, "roster_name": "Driver Nine"})
+    assert r.status_code == 400 and "roster" in r.text, r.text
+    r = client.post("/api/walkarounds", headers=h, json={
+        "unit": TRACTOR, "roster_name": "Driver  Nine"})
+    assert r.status_code == 200 and r.json()["driver"] == "Driver  Nine"
+    print("OK roster: nombres con espacios raros se eligen tal cual")
+
+
+def test_delete_photos_only_by_run_owner():
+    """Mientras la corrida está abierta, sus fotos son de quien la arrancó:
+    otro usuario del taller (también el admin) no le borra la firma ni las
+    fotos, como no puede subirlas, enviarla ni cancelarla. Cerrada sin DVIR
+    (cancelada o abandonada), limpiarlas vuelve a ser de mantenimiento."""
+    ho = _h("mechanic", None, "Owner Mechanic")
+    hb = _h("mechanic", None, "Other Mechanic")
+    run = _start(ho)
+    photos = _fill(ho, run)
+    sign = photos["sign"]
+    sign_step = _step(run, "sign")["id"]
+    for h in (hb, _h("admin")):
+        r = client.delete(f"/api/evidence/{sign['id']}", headers=h)
+        assert r.status_code == 403, r.text
+    assert evidence.counts("walkstep", [sign_step]) == {sign_step: 1}
+    extra = _upload(ho, _step(run, "check")["id"]).json()["photos"][0]
+    assert client.delete(f"/api/evidence/{extra['id']}",
+                         headers=ho).status_code == 200
+    # La corrida de un chofer de la app: el taller no le borra la firma.
+    tok = _driver_token(ORG, "Driver Five", "+15125550115")
+    hd = {"Authorization": f"Bearer {tok}"}
+    mine = client.post("/api/me/walkarounds", json={"unit": TRACTOR},
+                       headers=hd).json()
+    up = client.post(f"/api/me/walksteps/{_step(mine, 'sign')['id']}/photos",
+                     headers=hd, files={"files": ("s.png", PNG, "image/png")})
+    assert up.status_code == 200, up.text
+    r = client.delete(f"/api/evidence/{up.json()['photos'][0]['id']}",
+                      headers=hb)
+    assert r.status_code == 403, r.text
+    # Cancelada: ya no es de nadie, mantenimiento limpia sus fotos.
+    assert client.post(f"/api/walkarounds/{run['id']}/cancel",
+                       headers=ho).status_code == 200
+    assert client.delete(f"/api/evidence/{sign['id']}",
+                         headers=hb).status_code == 200
+    print("OK borrar fotos de una corrida abierta: solo quien la arrancó")
+
+
+def test_tombstones_stay_and_leave_the_gallery():
+    """La lápida de un Redact es el registro de quién, cuándo y por qué:
+    no se borra (409), tampoco la de una foto que no estaba bloqueada. La
+    galería de hoy (defectos y OT) no la lista, como el conteo no la cuenta;
+    el detalle del DVIR y ?include_redacted=1 sí."""
+    hm = _h("mechanic")
+    ha = _h("admin", None, MANAGER)
+    run = _start(hm)
+    _fill(hm, run)
+    out = _submit(hm, run, "defect", "Mirror bracket loose")
+    assert out.status_code == 200, out.text
+    dvir_id = out.json()["dvir_id"]
+    defect_id = client.get(f"/api/dvirs/{dvir_id}",
+                           headers=hm).json()["defects"][0]["id"]
+    later = client.post(f"/api/defects/{defect_id}/photos", headers=hm,
+                        files={"files": ("w.jpg", JPG, "image/jpeg")})
+    later = later.json()["photos"][0]
+    assert later["locked"] is False
+    r = client.post(f"/api/evidence/{later['id']}/redact",
+                    json={"reason": "Face in the photo"}, headers=ha)
+    assert r.status_code == 200, r.text
+    for h in (hm, ha):
+        r = client.delete(f"/api/evidence/{later['id']}", headers=h)
+        assert r.status_code == 409 and "redact" in r.text.lower(), r.text
+    listed = client.get(f"/api/defects/{defect_id}/photos",
+                        headers=hm).json()["photos"]
+    assert later["id"] not in {p["id"] for p in listed}
+    assert listed and all(not p["redacted"] for p in listed)
+    full = client.get(f"/api/defects/{defect_id}/photos?include_redacted=1",
+                      headers=hm).json()["photos"]
+    tomb = next(p for p in full if p["id"] == later["id"])
+    assert tomb["redacted"] and tomb["redact_reason"] == "Face in the photo"
+    det = client.get(f"/api/dvirs/{dvir_id}", headers=hm).json()
+    assert later["id"] in {p["id"] for p in det["defects"][0]["photos"]}
+    # La foto de una corrida abierta, después del Redact, tampoco se borra.
+    open_run = _start(hm)
+    ph = _upload(hm, _step(open_run, "check")["id"]).json()["photos"][0]
+    assert client.post(f"/api/evidence/{ph['id']}/redact",
+                       json={"reason": "Wrong unit"},
+                       headers=ha).status_code == 200
+    assert client.delete(f"/api/evidence/{ph['id']}",
+                         headers=hm).status_code == 409
+    print("OK la lápida de un Redact queda y sale de la galería de hoy")
+
+
+@contextmanager
+def _right_before(sql_prefix: str, action):
+    """Corre `action` una vez, justo antes de que la primera sentencia que
+    empieza con `sql_prefix` llegue a la base (SQLite no bloquea con FOR
+    UPDATE: así se reproduce, sin dormir, un envío que se cruza)."""
+    fired = []
+
+    def hook(conn, cursor, statement, params, context, executemany):
+        if not fired and statement.lstrip().upper().startswith(sql_prefix):
+            fired.append(True)
+            action()
+
+    event.listen(db._engine, "before_cursor_execute", hook)
+    try:
+        yield fired
+    finally:
+        event.remove(db._engine, "before_cursor_execute", hook)
+
+
+def _locked_flags(step_id: int) -> list[bool]:
+    with db.SessionLocal() as s:
+        return [bool(x) for x in s.scalars(
+            db.select(db.EvidencePhoto.locked).where(
+                db.EvidencePhoto.parent == "walkstep",
+                db.EvidencePhoto.parent_id == step_id))]
+
+
+def test_upload_crossing_a_submit():
+    """Una foto que llega mientras se envía la corrida no queda suelta (sin
+    bloquear) en el paso de un DVIR firmado: 409 y sin archivo."""
+    hm, me = _h("mechanic"), _user("mechanic")
+    run = _start(hm)
+    _fill(hm, run)
+    sign = _step(run, "sign")["id"]
+    sent = []
+
+    def submit():
+        sent.append(walkarounds.submit(run["id"], _results(run),
+                                       actor_id=me["id"]))
+
+    files = _uploads()
+    with _right_before("INSERT INTO EVIDENCE_PHOTO", submit) as fired:
+        r = _upload(hm, sign)
+    assert fired and sent and sent[0]["dvir_id"]
+    assert r.status_code == 409, r.text
+    assert _uploads() == files
+    assert _locked_flags(sign) == [True]
+    print("OK una subida que se cruza con el envío: 409, nada suelto")
+
+
+def test_delete_crossing_a_submit():
+    """Un borrado que se cruza con el envío no deja un DVIR firmado sin la
+    foto de su firma: si el envío la bloqueó primero, 409."""
+    hm, me = _h("mechanic"), _user("mechanic")
+    run = _start(hm)
+    photos = _fill(hm, run)
+    sign_step = _step(run, "sign")["id"]
+    sent = []
+
+    def submit():
+        sent.append(walkarounds.submit(run["id"], _results(run),
+                                       actor_id=me["id"]))
+
+    with _right_before("DELETE FROM EVIDENCE_PHOTO", submit) as fired:
+        r = client.delete(f"/api/evidence/{photos['sign']['id']}",
+                          headers=hm)
+    assert fired and sent and sent[0]["dvir_id"]
+    assert r.status_code == 409, r.text
+    assert _locked_flags(sign_step) == [True]
+    with db.SessionLocal() as s:
+        assert s.get(db.Dvir, sent[0]["dvir_id"]).signed is True
+    print("OK un borrado que se cruza con el envío: 409, la firma queda")
+
+
+def test_recent_lists_open_and_sent_runs():
+    """La lista vieja de la web ("Recent walkarounds") muestra todo lo que
+    no es 'submitted' como "in progress": no le llegan las corridas que
+    terminaron sin DVIR (canceladas o abandonadas). El historial del chofer
+    (/api/me/walkarounds) sí las trae, con su estado."""
+    h = _h("mechanic")
+    open_run = _start(h)
+    cancelled = _start(h)
+    assert client.post(f"/api/walkarounds/{cancelled['id']}/cancel",
+                       headers=h).status_code == 200
+    stale = _start(h)
+    _age(stale["id"])
+    sent = _start(h)
+    _fill(h, sent)
+    assert _submit(h, sent).status_code == 200
+    rec = client.get("/api/walkarounds/recent", headers=h).json()
+    got = {w["id"]: w["status"] for w in rec["walkarounds"]}
+    assert got.get(open_run["id"]) == "in_progress", got
+    assert got.get(sent["id"]) == "submitted", got
+    assert cancelled["id"] not in got and stale["id"] not in got, got
+    assert _status(stale["id"]) == "abandoned"
+    tok = _driver_token(ORG, "Driver Ten", "+15125550120")
+    hd = {"Authorization": f"Bearer {tok}"}
+    mine = client.post("/api/me/walkarounds", json={"unit": TRACTOR},
+                       headers=hd).json()
+    assert client.post(f"/api/me/walkarounds/{mine['id']}/cancel",
+                       headers=hd).status_code == 200
+    hist = client.get("/api/me/walkarounds", headers=hd).json()
+    assert {w["id"]: w["status"] for w in hist["walkarounds"]}[
+        mine["id"]] == "cancelled"
+    print("OK la lista vieja de la web solo trae corridas abiertas y enviadas")
+
+
+def test_legacy_run_records_who_sent_it():
+    """Una corrida web abierta antes del despliegue (sin user_id) la puede
+    enviar cualquiera con dvir.inspect, como antes: el DVIR guarda como
+    "Entered by" a quien la envió (no queda sin quién)."""
+    mech = _user("mechanic", None, "Yard Mechanic")
+    hm = _h("mechanic", None, "Yard Mechanic")
+    old = walkarounds.start(TRACTOR, TECH, COMPANY)
+    assert old["user_id"] is None
+    _fill(hm, old)
+    r = _submit(hm, old)
+    assert r.status_code == 200, r.text
+    det = client.get(f"/api/dvirs/{r.json()['dvir_id']}", headers=hm).json()
+    assert (det["entered_by_user_id"], det["entered_by"],
+            det["driver_user_id"]) == (mech["id"], "Yard Mechanic", None)
+    # Sigue sin dueño: el reenvío de otro devuelve el mismo DVIR.
+    again = _submit(_h("dispatcher"), old)
+    assert again.status_code == 200 and again.json()["already_submitted"]
+    assert again.json()["dvir_id"] == r.json()["dvir_id"]
+    print("OK corrida de antes sin dueño: el DVIR guarda quién la envió")
+
+
 if __name__ == "__main__":
     test_locked_photos_and_redact()
     test_delete_takes_the_run_first()
@@ -524,4 +775,11 @@ if __name__ == "__main__":
     test_stale_runs_abandoned()
     test_dvir_inspect_scope()
     test_entered_by_roster()
+    test_roster_names_with_odd_spaces()
+    test_delete_photos_only_by_run_owner()
+    test_tombstones_stay_and_leave_the_gallery()
+    test_upload_crossing_a_submit()
+    test_delete_crossing_a_submit()
+    test_recent_lists_open_and_sent_runs()
+    test_legacy_run_records_who_sent_it()
     print("\nALL DVIR RUN TESTS PASSED")

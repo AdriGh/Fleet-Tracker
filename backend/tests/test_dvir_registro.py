@@ -26,6 +26,18 @@ Lo que NO hay que perder:
   - fleet_tz por taller (400 si no existe) define el día de la flota;
   - GET /api/dvirs (filtros, página, otro taller no se ve), el detalle, y
     /api/me/dvirs: el chofer ve solo los que firmó él.
+Regresiones de la revisión:
+  - el relleno enlaza con la corrida del día del defecto (la misma falla
+    varios días seguidos no es un empate; un envío que cruzó la medianoche
+    se lleva el de la víspera), lista cada empate entero y los DVIR a los
+    que les falta un defecto, y no depende del código de hoy (layouts ni
+    zona del ELD);
+  - después del SQL de --sql, `python -m app.core.dvir_backfill` completa
+    el relleno y se puede repetir;
+  - la firma y la lectura no tienen veredicto; la firma opcional de un
+    formulario viejo pasa a obligatoria; el detalle no lleva ';'; un DVIR
+    que ya existe para la corrida da 409 sin materializar nada;
+  - la zona que se guarda la usa enseguida el import del ELD.
 """
 import json
 import os
@@ -48,7 +60,7 @@ os.environ["FLEET_SECRETS_DIR"] = str(_TMP / "secrets")
 os.environ["FLEET_DEMO"] = "1"
 
 from fastapi.testclient import TestClient            # noqa: E402
-from sqlalchemy import delete                        # noqa: E402
+from sqlalchemy import delete, update                # noqa: E402
 
 from app import db                                   # noqa: E402
 from app.core import (                               # noqa: E402
@@ -389,10 +401,14 @@ def test_alembic_migrations_and_backfill():
     assert links[ids["d1"]][4] == r1[13]
     assert links[ids["d5"]][4].startswith("2026-11-20 06:00:00")
     assert links[ids["d6"]][4].startswith("2026-12-01 06:00:00")
-    assert f"defecto {ids['d1']} " in log and \
-        f"corridas [{ids['r1']}, {ids['r2']}] -> {ids['r1']}" in log, log
-    assert "repartidos por orden (empates, R12): 1" in log, log
+    # El log lista el grupo entero: las dos corridas y a cuál fue cada
+    # defecto (si el orden se equivocó con uno, se ve el otro).
+    assert (f"corridas [{ids['r1']}, {ids['r2']}]; defecto {ids['d1']} -> "
+            f"{ids['r1']}, defecto {ids['d3']} -> {ids['r2']}") in log, log
+    assert "repartidos por orden (empates, R12): 2 defectos en 1 grupo" \
+        in log, log
     assert f"defectos de la app sin corrida: 1 [{ids['d5']}]" in log, log
+    assert "DVIR con defectos sin enlazar (quedan 'unsafe'): 0" in log, log
     # Categorías de los pasos del formulario por defecto.
     assert _sql(path, "SELECT category FROM workflow_step ORDER BY pos") == \
         [("Lights",), ("Tires",), ("Air Lines",), ("",), ("",)]
@@ -442,9 +458,238 @@ def test_postgres_sql_offline():
                   "DEFAULT false NOT NULL",
                   "UPDATE evidence_photo SET locked=true",
                   "INSERT INTO role_scope (org_id, role, scope) SELECT "
-                  "DISTINCT", "UPDATE walkaround SET status='abandoned'"):
+                  "DISTINCT", "UPDATE walkaround SET status='abandoned'",
+                  # Lo que el SQL no trae lo completa este comando.
+                  "python -m app.core.dvir_backfill"):
         assert piece in out, piece
     print("OK SQL de Postgres (--sql) de las tres migraciones")
+
+
+def test_command_after_offline_sql():
+    """Lo que el SQL de --sql no trae (los DVIR, el enlace de los defectos,
+    opened_at y las fotos de esos defectos bloqueadas) lo completa
+    `python -m app.core.dvir_backfill`, y repetirlo no cambia nada."""
+    path = _TMP / "offline.db"
+    _alembic(path, "upgrade", "a4f8c2e6b9d1")
+    ids = _seed_old_data(path, datetime.now())
+    _alembic(path, "upgrade", "head")
+    dvirs_q = ("SELECT walkaround_id, driver_user_id, entered_by_user_id, "
+               "unit_kind, signed, result, status, signed_at, fleet_day "
+               "FROM dvir ORDER BY walkaround_id")
+    links_q = ("SELECT d.id, v.walkaround_id, d.walkaround_step_id, "
+               "d.category, d.tire_pos, d.opened_at FROM defect d "
+               "LEFT JOIN dvir v ON v.id = d.dvir_id ORDER BY d.id")
+    locked_q = "SELECT stored, locked FROM evidence_photo ORDER BY id"
+    online = [_sql(path, q) for q in (dvirs_q, links_q, locked_q)]
+    # Así queda una base a la que se le aplicó el SQL a mano: el esquema
+    # nuevo, las categorías, la firma bloqueada y nada de lo que lee datos.
+    _sql(path, "DELETE FROM dvir")
+    _sql(path, "UPDATE defect SET dvir_id = NULL, walkaround_step_id = "
+               "NULL, category = '', tire_pos = '', opened_at = NULL")
+    _sql(path, "UPDATE evidence_photo SET locked = 0 WHERE parent = 'defect'")
+
+    def command() -> str:
+        out = subprocess.run(
+            [sys.executable, "-m", "app.core.dvir_backfill"], cwd=_BACKEND,
+            env=_env(path, FLEET_SKIP_DB_INIT="1"), capture_output=True,
+            text=True, errors="replace", timeout=300)
+        assert out.returncode == 0, out.stderr[-3000:]
+        return out.stdout
+
+    first = command()
+    assert "DVIR creados: 4; defectos enlazados: 4" in first, first
+    assert "1 fotos bloqueadas" in first, first
+    assert [_sql(path, q) for q in (dvirs_q, links_q, locked_q)] == online
+    again = command()
+    assert "DVIR creados: 0; defectos enlazados: 0" in again, again
+    assert [_sql(path, q) for q in (dvirs_q, links_q, locked_q)] == online
+    assert ids["d1"] in [r[0] for r in online[1] if r[1] == ids["r1"]]
+    print("OK después del SQL de --sql, el comando completa el relleno")
+
+
+# ----- Relleno: el día de cada defecto y los empates (R12) -------------------
+
+def _old_db(name: str) -> tuple[Path, sqlite3.Connection, int]:
+    """Una base en la revisión de antes de la fase 2a, con el taller, sus
+    dos usuarios y el formulario por defecto. Devuelve la conexión abierta
+    para sembrar corridas y defectos."""
+    path = _TMP / name
+    _alembic(path, "upgrade", "a4f8c2e6b9d1")
+    con = sqlite3.connect(path)
+    _insert(con, "organization", id=1, slug="default",
+            name="Brazos Diesel Works", active=1,
+            created_at="2026-01-01 00:00:00", plan="fleet")
+    wf = _insert(con, "workflow", org_id=1, name="Pre-trip", active=1,
+                 updated_at="2026-01-01 00:00:00")
+    return path, con, wf
+
+
+def _old_run(con, wf: int, started: str, submitted: str, note: str = "",
+             bad: tuple = (), n: int | None = None, unit: str = TRACTOR,
+             layout: str = "tractor_6x4") -> int:
+    """Una corrida enviada de antes de la fase 2a: luces (con `note`, un
+    defecto), llantas (las `bad`, un defecto cada una) y la firma."""
+    rid = _insert(con, "walkaround", org_id=1, unit=unit, driver=TECH,
+                  company=COMPANY, workflow_id=wf, workflow_name="Pre-trip",
+                  status="submitted", started_at=started,
+                  submitted_at=submitted,
+                  defects_created=(len(bad) + bool(note)) if n is None else n,
+                  user_id=None)
+    tires = 0
+    for pos, (stype, label, verdict, value, text) in enumerate([
+            ("photo", "Lights & reflectors", "defect" if note else "ok", "",
+             note),
+            ("tires", "Tires & wheels", "defect" if bad else "ok", layout,
+             ""),
+            ("sign", "Driver signature", "", "", "")]):
+        sid = _insert(con, "walkaround_step", org_id=1, walkaround_id=rid,
+                      pos=pos, type=stype, label=label, required=1,
+                      verdict=verdict, value=value, note=text)
+        if stype == "tires":
+            tires = sid
+    for pos in bad:
+        _insert(con, "walkaround_tire", org_id=1, walkaround_id=rid,
+                step_id=tires, unit=unit, position=pos, rating="bad",
+                tread_32nds=None, note="", recorded_at=submitted)
+    return rid
+
+
+def _old_defect(con, day: str, detail: str, unit: str = TRACTOR) -> int:
+    return _insert(con, "defect", org_id=1, source="walkaround",
+                   company=COMPANY, block_date=day, date_label="12.1",
+                   driver=TECH, unit=unit, unit_kind="truck",
+                   dvir_type="Pre-trip (walkaround)", status="open",
+                   detail=detail, mechanic="", mechanic_notes="",
+                   resolution="")
+
+
+def test_backfill_links_by_day():
+    """El defecto va con la corrida que se envió su día: la misma falla
+    reportada varios días seguidos no es un empate. Un envío que cruzó la
+    medianoche se lleva el defecto de la víspera. Solo dos corridas del
+    mismo día con el mismo texto (o la misma llanta) empatan, y el log
+    lista el grupo entero; un DVIR al que le falta un defecto se lista."""
+    path, con, wf = _old_db("by_day.db")
+    lights = "Lights & reflectors — Left marker light out"
+    daily = {}
+    for day in range(1, 6):
+        d = f"2026-12-0{day}"
+        rid = _old_run(con, wf, f"{d} 07:00:00", f"{d} 07:20:00",
+                       "Left marker light out", ("LF",))
+        daily[rid] = (_old_defect(con, d, lights),
+                      _old_defect(con, d, "Tires - LF: bad"))
+    # Cruzó la medianoche: arrancó el 7 y se envió el 8 a las 00:00:01.
+    crossed = _old_run(con, wf, "2026-12-07 23:40:00", "2026-12-08 00:00:01",
+                       "Lens cracked")
+    morning = _old_run(con, wf, "2026-12-08 06:40:00", "2026-12-08 07:00:00",
+                       "Lens cracked")
+    lens = "Lights & reflectors — Lens cracked"
+    eve, next_day = (_old_defect(con, "2026-12-07", lens),
+                     _old_defect(con, "2026-12-08", lens))
+    # Empate de verdad: dos corridas el 10 con el mismo texto y la misma
+    # llanta.
+    p = _old_run(con, wf, "2026-12-10 07:00:00", "2026-12-10 07:20:00",
+                 "Mirror loose", ("RF",))
+    q = _old_run(con, wf, "2026-12-10 15:00:00", "2026-12-10 15:20:00",
+                 "Mirror loose", ("RF",))
+    mirror = "Lights & reflectors — Mirror loose"
+    m1, t1, m2, t2 = (_old_defect(con, "2026-12-10", mirror),
+                      _old_defect(con, "2026-12-10", "Tires - RF: bad"),
+                      _old_defect(con, "2026-12-10", mirror),
+                      _old_defect(con, "2026-12-10", "Tires - RF: bad"))
+    # Reportó dos defectos y queda uno solo.
+    short = _old_run(con, wf, "2026-12-12 07:00:00", "2026-12-12 07:20:00",
+                     "Wiper torn", n=2)
+    _old_defect(con, "2026-12-12", "Lights & reflectors — Wiper torn")
+    con.commit()
+    con.close()
+    log = _alembic(path, "upgrade", "head")
+
+    run_of = dict(_sql(path, "SELECT d.id, v.walkaround_id FROM defect d "
+                             "JOIN dvir v ON v.id = d.dvir_id"))
+    for rid, pair in daily.items():
+        assert [run_of[d] for d in pair] == [rid, rid], (rid, pair, run_of)
+    assert (run_of[eve], run_of[next_day]) == (crossed, morning)
+    assert (run_of[m1], run_of[t1], run_of[m2], run_of[t2]) == (p, p, q, q)
+    assert "repartidos por orden (empates, R12): 4 defectos en 2 grupos" \
+        in log, log
+    for a, b in ((m1, m2), (t1, t2)):
+        assert (f"corridas [{p}, {q}]; defecto {a} -> {p}, defecto {b} -> "
+                f"{q}") in log, log
+    short_dvir = _sql(path, "SELECT id, status FROM dvir WHERE "
+                            "walkaround_id = ?", (short,))
+    assert short_dvir[0][1] == "unsafe"
+    assert (f"DVIR con defectos sin enlazar (quedan 'unsafe'): 1 "
+            f"[{short_dvir[0][0]}]") in log, log
+    print("OK relleno: cada defecto con la corrida de su día; el empate de "
+          "verdad se lista entero")
+
+
+def test_backfill_frozen():
+    """El relleno no depende del código de hoy: con otros layouts y otra
+    zona por defecto en la app, deja lo mismo (lo que haga la app después
+    no mueve lo que hizo la migración). La zona por defecto fija es la hora
+    Central con su horario de verano, y es la que usa un taller con una
+    zona guardada que ya no existe (no tumba la migración)."""
+    from zoneinfo import ZoneInfo
+
+    import sqlalchemy as sa
+
+    from app.core import dvir_backfill, samsara, unit_layouts
+
+    path, con, wf = _old_db("frozen.db")
+    _insert(con, "org_setting", org_id=1, key="org_config",
+            value_json=json.dumps({"fleet_tz": "Mars/Olympus"}))
+    # Un tráiler enviado a las 03:00 UTC: el 1 en la hora Central y el 2 en
+    # UTC+14.
+    rid = _old_run(con, wf, "2026-12-02 02:40:00", "2026-12-02 03:00:00",
+                   "Marker out", ("2LO",), unit=TRAILER,
+                   layout="reefer_tandem")
+    _old_defect(con, "2026-12-02", "Lights & reflectors — Marker out",
+                TRAILER)
+    con.commit()
+    con.close()
+    _alembic(path, "upgrade", "head")
+    q = ("SELECT walkaround_id, unit_kind, signed_at, fleet_day FROM dvir")
+    before = _sql(path, q)
+    assert before == [(rid, "trailer", "2026-12-02 03:00:00.000000",
+                       "2026-12-01")], before
+    opened = _sql(path, "SELECT opened_at FROM defect")
+    _sql(path, "DELETE FROM dvir")
+    _sql(path, "UPDATE defect SET dvir_id = NULL, walkaround_step_id = "
+               "NULL, opened_at = NULL")
+
+    layouts, eld_tz = unit_layouts.LAYOUTS, samsara._FLEET_TZ
+    unit_layouts.LAYOUTS = {k: {**v, "kind": "truck"}
+                            for k, v in layouts.items()}
+    samsara._FLEET_TZ = ZoneInfo(FAR_EAST)
+    eng = sa.create_engine(f"sqlite:///{path.as_posix()}")
+    try:
+        with eng.begin() as conn:
+            rep = dvir_backfill.backfill_2a(conn,
+                                            server_tz=ZoneInfo("UTC"))
+    finally:
+        eng.dispose()
+        unit_layouts.LAYOUTS, samsara._FLEET_TZ = layouts, eld_tz
+    assert rep.dvirs == 1 and rep.linked == 1
+    assert _sql(path, q) == before
+    assert _sql(path, "SELECT opened_at FROM defect") == opened
+
+    # La zona fija: el cambio de hora de 2025 a 2030 (segundo domingo de
+    # marzo y primer domingo de noviembre), sin la base de zonas.
+    zone = dvir_backfill.DEFAULT_ZONE
+    for year, march, november in ((2025, 9, 2), (2026, 8, 1),
+                                  (2027, 14, 7), (2028, 12, 5),
+                                  (2029, 11, 4), (2030, 10, 3)):
+        for at, hours in ((datetime(year, 3, march, 7, 59), -6),
+                          (datetime(year, 3, march, 8, 0), -5),
+                          (datetime(year, 11, november, 6, 59), -5),
+                          (datetime(year, 11, november, 7, 0), -6),
+                          (datetime(year, 1, 15, 12, 0), -6),
+                          (datetime(year, 7, 15, 12, 0), -5)):
+            off = at.replace(tzinfo=timezone.utc).astimezone(zone).utcoffset()
+            assert off == timedelta(hours=hours), (at, off)
+    print("OK relleno fijo: no depende de los layouts ni de la zona de hoy")
 
 
 def test_dev_sqlite_mirror():
@@ -641,6 +886,111 @@ def test_close_reopen_recomputes_status():
     print("OK cerrar y reabrir recalculan el estado del DVIR")
 
 
+# ----- Regresiones de la revisión del envío ----------------------------------
+
+def test_sign_and_read_have_no_verdict():
+    """La firma y la lectura no tienen OK ni Defect: un veredicto que llegue
+    en esos pasos se ignora (no nace un defecto y la foto de la firma no se
+    va del paso de la firma)."""
+    run = _start()
+    _photos(run)
+    res = _results(run)
+    for r in res:
+        st = next(s for s in run["steps"] if s["id"] == r["step_id"])
+        if st["type"] in ("sign", "read"):
+            r.update(verdict="defect", note="Pen ran out")
+    out = walkarounds.submit(run["id"], res)
+    assert out["defects_created"] == 0, out
+    assert _dvir_row(out["dvir_id"]).result == "safe"
+    sign = next(s for s in out["steps"] if s["type"] == "sign")
+    read = next(s for s in out["steps"] if s["type"] == "read")
+    assert (sign["verdict"], sign["photos"]) == ("", 1)
+    assert (read["verdict"], read["value"]) == ("", "481200")
+    assert _dvir_row(out["dvir_id"]).signed is True
+    print("OK firma y lectura: sin veredicto, no dan defectos")
+
+
+def test_optional_signature_becomes_required():
+    """Un formulario de antes con la firma opcional: la copia de la corrida
+    la vuelve obligatoria, sin sumar una segunda firma."""
+    wf = workflows.active_workflow()
+    with db.SessionLocal() as s:
+        s.execute(update(db.WorkflowStep).where(
+            db.WorkflowStep.workflow_id == wf["id"],
+            db.WorkflowStep.type == "sign").values(required=False))
+        s.commit()
+    try:
+        run = _start()
+    finally:
+        with db.SessionLocal() as s:
+            s.execute(update(db.WorkflowStep).where(
+                db.WorkflowStep.workflow_id == wf["id"],
+                db.WorkflowStep.type == "sign").values(required=True))
+            s.commit()
+    signs = [st for st in run["steps"] if st["type"] == "sign"]
+    assert len(signs) == 1 and signs[0]["required"] is True, signs
+    assert len(run["steps"]) == len(wf["steps"])
+    _photos(run, sign=False)
+    try:
+        walkarounds.submit(run["id"], _results(run))
+        raise AssertionError("sin la firma debió fallar")
+    except ValueError as exc:
+        assert "signature is missing" in str(exc), str(exc)
+    print("OK firma opcional de un formulario viejo: obligatoria, una sola")
+
+
+def test_detail_without_semicolons():
+    """La web parte el detalle de un defecto en ítems por ';': el detalle
+    del paso no lo lleva (la nota del paso queda como se escribió)."""
+    run = _start()
+    _photos(run)
+    note = "Left marker out; right mirror cracked"
+    out = walkarounds.submit(run["id"], _results(run, "defect", note))
+    rows = [d for d in db.list_defects(unit=TRACTOR)
+            if d.get("dvir_id") == out["dvir_id"]]
+    assert [d["detail"] for d in rows] == \
+        ["Lights - Lights & reflectors: Left marker out, right mirror "
+         "cracked"], rows
+    photo = next(s for s in out["steps"] if s["type"] == "photo")
+    assert photo["note"] == note
+    print("OK el detalle del defecto no lleva ';'")
+
+
+def test_conflicting_dvir_is_409():
+    """Si la corrida ya tiene un DVIR (el índice único de walkaround_id),
+    el envío no da un 500 ni materializa nada: 409 y la corrida sigue
+    abierta, sin defectos y con sus fotos libres."""
+    run = _start()
+    _photos(run)
+    now = datetime.now()
+    with db.SessionLocal() as s:
+        stray = db.Dvir(org_id=ORG, source="app", walkaround_id=run["id"],
+                        company=COMPANY, driver=TECH, unit=TRACTOR,
+                        unit_kind="truck", signed=False, result="safe",
+                        status="safe", defects_count=0, signed_at=now,
+                        fleet_day=now.date(), created_at=now)
+        s.add(stray)
+        s.commit()
+        stray_id = stray.id
+    r = client.post(f"/api/walkarounds/{run['id']}/submit",
+                    json={"results": _results(run, "defect", "Lens out",
+                                              {"LF": 2})},
+                    headers=_headers("mechanic"))
+    assert r.status_code == 409, r.text
+    after = walkarounds.get(run["id"])
+    assert after["status"] == "in_progress" and after["dvir_id"] == stray_id
+    assert _defects_of(stray_id) == []
+    with db.SessionLocal() as s:
+        locked = s.scalars(db.select(db.EvidencePhoto.locked).where(
+            db.EvidencePhoto.parent == "walkstep",
+            db.EvidencePhoto.parent_id.in_(
+                [st["id"] for st in run["steps"]]))).all()
+        tires = s.scalars(db.select(db.WalkaroundTire.id).where(
+            db.WalkaroundTire.walkaround_id == run["id"])).all()
+    assert locked and not any(locked) and tires == []
+    print("OK un DVIR que ya existe para la corrida: 409 sin tocar nada")
+
+
 def test_fleet_tz():
     h = _headers("admin")
     r = client.post("/api/org", json={"fleet_tz": "Mars/Olympus",
@@ -649,8 +999,12 @@ def test_fleet_tz():
     assert client.get("/api/org", headers=h).json()["labor_rate"] != 99
     assert client.get("/api/org", headers=h).json()["fleet_tz"] == \
         fleet_time.default_name()
+    # El motor del import del ELD recuerda la zona unos segundos: guardar
+    # otra la olvida, y el import siguiente ya usa la nueva.
+    assert engine._fleet_tz().key == fleet_time.default_name()
     r = client.post("/api/org", json={"fleet_tz": FAR_EAST}, headers=h)
     assert r.status_code == 200 and r.json()["fleet_tz"] == FAR_EAST
+    assert engine._fleet_tz().key == FAR_EAST
     run = _start()
     _photos(run)
     out = walkarounds.submit(run["id"], _results(run, "defect", "Out"))
@@ -659,7 +1013,6 @@ def test_fleet_tz():
     assert dv.fleet_day == local.date()
     assert _defects_of(dv.id)[0].block_date == dv.fleet_day
     # El motor del reporte del ELD también lee la zona del taller.
-    engine._tz_cache.clear()
     assert engine.parse_signed_at("2026-05-15T08:27:00Z") == \
         datetime(2026, 5, 15, 22, 27)
     # Volver a la de por defecto la guarda vacía ("sin configurar").
@@ -669,7 +1022,7 @@ def test_fleet_tz():
     with db.SessionLocal() as s:
         raw = json.loads(s.get(db.OrgSetting, (ORG, "org_config")).value_json)
     assert raw["fleet_tz"] == ""
-    engine._tz_cache.clear()
+    assert engine._fleet_tz().key == fleet_time.default_name()
     print("OK fleet_tz: 400 si no existe, define el día de la flota")
 
 
@@ -799,11 +1152,18 @@ def test_me_dvirs_only_own():
 if __name__ == "__main__":
     test_alembic_migrations_and_backfill()
     test_postgres_sql_offline()
+    test_command_after_offline_sql()
+    test_backfill_links_by_day()
+    test_backfill_frozen()
     test_dev_sqlite_mirror()
     test_submit_creates_dvir_idempotent()
     test_signature_required_and_added()
     test_category_in_defect()
     test_close_reopen_recomputes_status()
+    test_sign_and_read_have_no_verdict()
+    test_optional_signature_becomes_required()
+    test_detail_without_semicolons()
+    test_conflicting_dvir_is_409()
     test_fleet_tz()
     test_dvirs_api()
     test_me_dvirs_only_own()
