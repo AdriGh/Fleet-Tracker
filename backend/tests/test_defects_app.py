@@ -188,8 +188,10 @@ def test_alembic_migration():
     assert not ({"resolution", "resolved_at"} & defect_cols())
     assert "defect_event" not in tables()
     assert sql("SELECT unit, status FROM defect") == [("Tractor 212", "open")]
+    # Un solo head (las fases siguientes encadenan desde a4f8c2e6b9d1).
     heads = alembic("heads")
-    assert heads.count("(head)") == 1 and "a4f8c2e6b9d1" in heads, heads
+    assert heads.count("(head)") == 1, heads
+    assert "a4f8c2e6b9d1" in alembic("history"), "sigue en la cadena"
     print("OK migración Alembic: sube, baja sin perder defectos y queda "
           "un solo head")
 

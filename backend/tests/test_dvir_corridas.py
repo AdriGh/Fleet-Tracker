@@ -175,7 +175,7 @@ def _uploads() -> int:
     return sum(1 for p in evidence.UPLOADS_DIR.rglob("*") if p.is_file())
 
 
-# ----- 2b: fotos bloqueadas y "Redact" -----------------------------------------
+# ----- 2b: fotos bloqueadas y "Redact" ---------------------------------------
 
 def test_locked_photos_and_redact():
     hm = _h("mechanic")
@@ -242,7 +242,7 @@ def test_locked_photos_and_redact():
     print("OK fotos bloqueadas (409) y Redact solo del admin, con lápida")
 
 
-# ----- 2b: corridas abiertas, de quien las arrancó ----------------------------
+# ----- 2b: corridas abiertas, de quien las arrancó ---------------------------
 
 def test_photos_only_on_open_runs_of_their_owner():
     ha_ = _h("mechanic")
@@ -374,7 +374,7 @@ def test_stale_runs_abandoned():
     print("OK a las 24 h una corrida abierta pasa a 'abandoned'")
 
 
-# ----- D8: el permiso dvir.inspect --------------------------------------------
+# ----- D8: el permiso dvir.inspect -------------------------------------------
 
 def test_dvir_inspect_scope():
     assert "dvir.inspect" in permissions.SCOPES
@@ -430,7 +430,7 @@ def test_dvir_inspect_scope():
     print("OK D8: dvir.inspect para hacer DVIR; el viewer no; matriz propia")
 
 
-# ----- "Entered by" -------------------------------------------------------------
+# ----- "Entered by" ----------------------------------------------------------
 
 def test_entered_by_roster():
     disp = _user("dispatcher", None, MANAGER)

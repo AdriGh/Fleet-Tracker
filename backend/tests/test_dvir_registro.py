@@ -160,7 +160,7 @@ def _defects_of(dvir_id: int) -> list[db.Defect]:
         return rows
 
 
-# ----- Migraciones -------------------------------------------------------------
+# ----- Migraciones -----------------------------------------------------------
 
 def _env(db_path: Path, **extra) -> dict:
     env = dict(os.environ)
@@ -505,7 +505,7 @@ def test_dev_sqlite_mirror():
     print("OK SQLite de dev de la fase 1: columnas nuevas y relleno, una vez")
 
 
-# ----- Envío ------------------------------------------------------------------
+# ----- Envío -----------------------------------------------------------------
 
 def test_submit_creates_dvir_idempotent():
     mech = _user("mechanic")
@@ -677,7 +677,7 @@ def test_fleet_tz():
     print("OK fleet_tz: 400 si no existe, define el día de la flota")
 
 
-# ----- Lectura: /api/dvirs y /api/me/dvirs -------------------------------------
+# ----- Lectura: /api/dvirs y /api/me/dvirs -----------------------------------
 
 def test_dvirs_api():
     h = _headers("viewer")          # leer no pide permisos
