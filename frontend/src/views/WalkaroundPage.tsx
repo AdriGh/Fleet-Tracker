@@ -16,6 +16,7 @@ import {
   type TireRating, type UnitLayout, type WalkaroundRun, type WalkStep,
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
+import { invalidateDefectQueries } from '../appDefects'
 import Skeleton from '../components/Skeleton'
 import UnitDiagram from '../components/UnitDiagram'
 import { Button } from '../components/ds'
@@ -368,8 +369,10 @@ export default function WalkaroundPage({ onNavigate }: {
       setPhase('done')
       notifyOk('Walkaround submitted', `${out.defects_created} defect(s) reported`)
       qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
-      qc.invalidateQueries({ queryKey: ['dvir-defects'] })
       qc.invalidateQueries({ queryKey: ['unit-odometer', run.unit] })
+      // Los defectos de este walkaround ya se ven en Defects, el perfil, el
+      // cajón, Fleet y el Dashboard: todo eso se refresca.
+      void invalidateDefectQueries(qc)
     } catch (e) {
       notifyErr("Couldn't submit", e)
     } finally {
