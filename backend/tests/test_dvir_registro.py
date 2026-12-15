@@ -35,7 +35,7 @@ import sys
 import tempfile
 import threading
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _BACKEND = Path(__file__).resolve().parent.parent
@@ -201,10 +201,6 @@ def _insert(con, table: str, **row) -> int:
     marks = ", ".join("?" for _ in row)
     return con.execute(f'INSERT INTO "{table}" ({cols}) VALUES ({marks})',
                        tuple(row.values())).lastrowid
-
-
-def _ts(text: str) -> str:
-    return text      # SQLite guarda DATETIME como texto ISO
 
 
 def _seed_old_data(path: Path, now: datetime) -> dict:
