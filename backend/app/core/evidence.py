@@ -17,8 +17,9 @@ Fase 2b de la fusión DVIR + walkaround: las fotos de una corrida enviada
 (firma y pasos OK incluidos, y las que pasaron a sus defectos) quedan
 `locked`: son parte de un DVIR firmado y borrarlas da 409. Solo un admin
 puede quitar una subida por error ("Redact"): se borra el archivo y la
-fila queda como lápida con quién, cuándo y por qué. Las que el taller sube
-después (antes y después de la OT) se borran como siempre.
+fila queda como lápida con quién, cuándo y por qué, que tampoco se borra.
+Las que el taller sube después (antes y después de la OT) se borran como
+siempre; las de una corrida abierta, solo quien la arrancó.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 
 from .. import config
 from ..db import (
@@ -56,6 +57,15 @@ MAX_REASON = 200                      # motivo de un "Redact"
 
 class PhotoLocked(Exception):
     """La foto es parte de un DVIR firmado: no se borra (la ruta da 409)."""
+
+
+class PhotoRedacted(PhotoLocked):
+    """La lápida de un "Redact": el registro de quién, cuándo y por qué se
+    quitó la foto no se borra (409, como una foto bloqueada)."""
+
+
+class PhotoForbidden(Exception):
+    """La foto es de una corrida abierta de otro usuario (la ruta da 403)."""
 
 
 class RunClosed(ValueError):
@@ -185,6 +195,13 @@ def save_photo(parent: str, parent_id: int, filename: str, data: bytes,
                 size=len(data), note=note.strip()[:200],
                 uploaded_at=datetime.now())
             session.add(photo)
+            if parent == "walkstep":
+                # SQLite no bloquea con FOR UPDATE: un envío pudo terminar
+                # entre la revisión de arriba y el INSERT. Ya con el INSERT
+                # hecho, nadie más escribe hasta este commit: se mira de
+                # nuevo y, si la corrida se cerró, la foto no queda.
+                session.flush()
+                _require_open_run(session, parent_id)
             session.commit()
             return _photo_dict(photo)
     except Exception:
@@ -196,11 +213,13 @@ def save_photo(parent: str, parent_id: int, filename: str, data: bytes,
 def _lock_run_of_step(session, step_id: int):
     """La corrida del paso, con su fila bloqueada (en Postgres), o None.
     Subir, borrar y enviar bloquean en el mismo orden: primero la corrida,
-    después sus fotos."""
+    después sus fotos. Se lee de nuevo aunque ya esté en la sesión (el
+    estado puede haber cambiado desde la primera lectura)."""
     st = session.get(WalkaroundStep, step_id)
     return None if st is None else session.scalars(
         select(Walkaround).where(Walkaround.id == st.walkaround_id)
-        .with_for_update()).first()
+        .with_for_update()
+        .execution_options(populate_existing=True)).first()
 
 
 def _require_open_run(session, step_id: int) -> None:
@@ -218,14 +237,20 @@ def _require_open_run(session, step_id: int) -> None:
                         "anymore.")
 
 
-def list_photos(parent: str, parent_id: int) -> list[dict]:
+def list_photos(parent: str, parent_id: int,
+                include_redacted: bool = False) -> list[dict]:
     """Fotos del padre en orden cronológico (la historia se lee de vieja a
-    nueva: reporte -> before -> after). Las quitadas vuelven como lápida."""
+    nueva: reporte -> before -> after). Las quitadas con "Redact" no vienen,
+    como no cuentan en `counts`: la galería de antes no sabe mostrar una
+    lápida (sin archivo y sin borrar). Con `include_redacted`, vienen como
+    lápida (el detalle de un DVIR las trae siempre: photos_by_parent)."""
+    conds = [EvidencePhoto.parent == parent,
+             EvidencePhoto.parent_id == parent_id]
+    if not include_redacted:
+        conds.append(EvidencePhoto.redacted_at.is_(None))
     with SessionLocal() as session:
         rows = session.scalars(
-            select(EvidencePhoto)
-            .where(EvidencePhoto.parent == parent,
-                   EvidencePhoto.parent_id == parent_id)
+            select(EvidencePhoto).where(*conds)
             .order_by(EvidencePhoto.uploaded_at, EvidencePhoto.id)).all()
         names = _redactor_names(session, rows)
         return [_photo_dict(p, names) for p in rows]
@@ -269,34 +294,72 @@ def photo_path(photo_id: int) -> tuple[Path, str] | None:
         return path, _MIME.get(path.suffix.lower(), "image/jpeg")
 
 
-def delete_photo(photo_id: int) -> bool:
+def _check_deletable(p: EvidencePhoto) -> None:
+    if p.redacted_at is not None:
+        raise PhotoRedacted(
+            "This photo was removed with Redact: its record of who, when "
+            "and why stays.")
+    if p.locked:
+        raise PhotoLocked(
+            "This photo is part of a signed DVIR and can't be deleted. "
+            "An admin can redact it.")
+
+
+def delete_photo(photo_id: int, actor_id: int | None = None) -> bool:
     """Borra la foto (fila y archivo). False si no existe; PhotoLocked si
-    es parte de un DVIR firmado (fase 2b: solo "Redact" la quita).
+    es parte de un DVIR firmado (fase 2b: solo "Redact" la quita) y
+    PhotoRedacted si es la lápida de un "Redact".
+
+    La foto de un paso de una corrida abierta es de quien la arrancó, como
+    subirla, enviar o cancelar: otro usuario (`actor_id`) recibe
+    PhotoForbidden. `actor_id` None = sin chequeo; las corridas web de antes
+    (sin dueño) siguen abiertas a cualquiera, y las cerradas sin DVIR
+    (canceladas o abandonadas) las limpia mantenimiento como siempre.
 
     La foto de un paso bloquea antes la fila de su corrida (en Postgres),
     en el mismo orden que el envío: si se cruzan, o el envío termina antes
     y el borrado ve la foto ya bloqueada (409), o el envío espera al
     borrado y valida sin esa foto. Nunca queda un DVIR firmado al que le
     falta una foto que contó al validar. La foto se vuelve a leer, ya
-    bloqueada, después de tomar la corrida."""
+    bloqueada, después de tomar la corrida, y el DELETE solo borra una que
+    sigue sin bloquear (en SQLite, que no bloquea con FOR UPDATE, el envío
+    pudo terminar en el medio)."""
     with SessionLocal() as session:
         p = session.get(EvidencePhoto, photo_id)
         if p is None:
             return False
-        if p.parent == "walkstep":
-            _lock_run_of_step(session, p.parent_id)
+        run = (_lock_run_of_step(session, p.parent_id)
+               if p.parent == "walkstep" else None)
         p = session.scalars(
             select(EvidencePhoto).where(EvidencePhoto.id == photo_id)
             .with_for_update()
             .execution_options(populate_existing=True)).first()
         if p is None:
             return False
-        if p.locked:
-            raise PhotoLocked(
-                "This photo is part of a signed DVIR and can't be deleted. "
-                "An admin can redact it.")
+        if (run is not None and run.status == "in_progress"
+                and actor_id is not None
+                and run.user_id not in (None, actor_id)):
+            raise PhotoForbidden(
+                "Only the person who started this inspection can remove "
+                "its photos.")
+        _check_deletable(p)
         path = UPLOADS_DIR / p.stored
-        session.delete(p)
+        gone = session.execute(
+            delete(EvidencePhoto)
+            .where(EvidencePhoto.id == photo_id,
+                   EvidencePhoto.locked == False,          # noqa: E712
+                   EvidencePhoto.redacted_at.is_(None))
+            .execution_options(synchronize_session=False)).rowcount
+        if gone != 1:
+            # Un envío o un "Redact" la tomó entre la lectura y el DELETE.
+            session.rollback()
+            p = session.get(EvidencePhoto, photo_id,
+                            populate_existing=True)
+            if p is None:
+                return False
+            _check_deletable(p)
+            raise PhotoLocked("This photo changed while deleting it. "
+                              "Try again.")
         session.commit()
     try:
         path.unlink(missing_ok=True)

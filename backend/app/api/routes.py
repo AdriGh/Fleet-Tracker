@@ -2761,10 +2761,12 @@ async def _evidence_upload(parent: str, parent_id: int,
 
 
 @router.get("/defects/{defect_id}/photos")
-def defect_photos_list(defect_id: int):
+def defect_photos_list(defect_id: int, include_redacted: bool = False):
     """Fotos de un defecto (tabla `defect`: los DVIR importados). Un id
-    inexistente devuelve lista vacía, igual que uno sin fotos."""
-    return {"photos": evidence.list_photos("defect", defect_id)}
+    inexistente devuelve lista vacía, igual que uno sin fotos. Las quitadas
+    con "Redact" vienen (como lápida) solo con ?include_redacted=1."""
+    return {"photos": evidence.list_photos("defect", defect_id,
+                                           include_redacted)}
 
 
 @router.post("/defects/{defect_id}/photos")
@@ -2776,8 +2778,8 @@ async def defect_photos_upload(defect_id: int,
 
 
 @router.get("/workorders/{wo_id}/photos")
-def wo_photos_list(wo_id: int):
-    return {"photos": evidence.list_photos("wo", wo_id)}
+def wo_photos_list(wo_id: int, include_redacted: bool = False):
+    return {"photos": evidence.list_photos("wo", wo_id, include_redacted)}
 
 
 @router.post("/workorders/{wo_id}/photos")
@@ -2798,12 +2800,18 @@ def evidence_file(photo_id: int):
 
 
 @router.delete("/evidence/{photo_id}")
-def evidence_delete(photo_id: Annotated[int, Path(ge=1, le=_DB_INT_MAX)]):
+def evidence_delete(photo_id: Annotated[int, Path(ge=1, le=_DB_INT_MAX)],
+                    request: Request):
     try:
-        deleted = evidence.delete_photo(photo_id)
+        deleted = evidence.delete_photo(photo_id,
+                                        actor_id=_actor_id(request))
     except evidence.PhotoLocked as exc:
-        # Fase 2b: parte de un DVIR firmado (solo "Redact" la quita).
+        # Fase 2b: parte de un DVIR firmado (solo "Redact" la quita) o la
+        # lápida de un "Redact" (el registro queda).
         raise HTTPException(status_code=409, detail=str(exc))
+    except evidence.PhotoForbidden as exc:
+        # La foto de una corrida abierta es de quien la arrancó.
+        raise HTTPException(status_code=403, detail=str(exc))
     if not deleted:
         raise HTTPException(status_code=404, detail="Photo not found")
     return {"ok": True}
