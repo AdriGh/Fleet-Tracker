@@ -22,7 +22,7 @@ from fastapi import Header
 
 from ..core import (
     alerts, app_config, app_defects, auth, batch, companies, cores, docscan,
-    demo_eld, driver_contacts, driver_invites, driver_portal, engine,
+    demo_eld, driver_contacts, driver_invites, driver_portal, dvirs, engine,
     evidence,
     excel, integrations_admin, inventory, local_config, lynx, mailer, maint,
     manual_units, media_host, notify_service, odometer, open_defects,
@@ -2751,6 +2751,10 @@ async def _evidence_upload(parent: str, parent_id: int,
             saved.append(evidence.save_photo(
                 parent, parent_id, f.filename or "photo.jpg", raw,
                 phase=phase, note=note, unit=unit))
+    except evidence.RunClosed as exc:
+        # Fase 2b: la corrida se envió, canceló o abandonó entre el chequeo
+        # de la ruta y el guardado (las fotos que ya entraron, quedan).
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {"photos": saved}
@@ -2794,10 +2798,33 @@ def evidence_file(photo_id: int):
 
 
 @router.delete("/evidence/{photo_id}")
-def evidence_delete(photo_id: int):
-    if not evidence.delete_photo(photo_id):
+def evidence_delete(photo_id: Annotated[int, Path(ge=1, le=_DB_INT_MAX)]):
+    try:
+        deleted = evidence.delete_photo(photo_id)
+    except evidence.PhotoLocked as exc:
+        # Fase 2b: parte de un DVIR firmado (solo "Redact" la quita).
+        raise HTTPException(status_code=409, detail=str(exc))
+    if not deleted:
         raise HTTPException(status_code=404, detail="Photo not found")
     return {"ok": True}
+
+
+class EvidenceRedactIn(BaseModel):
+    reason: str = Field("", max_length=2000)
+
+
+@router.post("/evidence/{photo_id}/redact")
+def evidence_redact(photo_id: Annotated[int, Path(ge=1, le=_DB_INT_MAX)],
+                    body: EvidenceRedactIn, request: Request):
+    """"Redact" (fase 2b, solo admin: settings.manage en _scope_for): borra
+    el archivo de una foto subida por error y deja la lápida (quién, cuándo
+    y por qué), también si es parte de un DVIR firmado."""
+    try:
+        photo = evidence.redact_photo(photo_id, _actor_id(request),
+                                      body.reason)
+    except evidence.RedactError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    return {"photo": photo}
 
 
 class EvidenceCountsIn(BaseModel):
@@ -2821,6 +2848,8 @@ class WorkflowStepIn(BaseModel):
     type: str            # check | photo | read | sign (valida core/workflows)
     label: str
     required: bool = False
+    # Fase 2a: categoría del diagrama (GET /workflows/categories); '' = sin.
+    category: str = ""
 
 
 class WorkflowIn(BaseModel):
@@ -2838,6 +2867,14 @@ def workflows_active():
     if wf is None:
         raise HTTPException(404, "No active workflow yet.")
     return wf
+
+
+@router.get("/workflows/categories")
+def workflows_categories():
+    """Las categorías del diagrama que puede llevar un paso (fase 2a): el
+    defecto del paso nace como "<categoría> - <etiqueta>: <nota>" y la web
+    lo pinta en su zona. Literal ANTES de /workflows/{wid}."""
+    return {"categories": list(workflows.CATEGORIES)}
 
 
 @router.get("/workflows")
@@ -2899,12 +2936,17 @@ def workflows_activate(wid: int):
 
 class WalkaroundStartIn(BaseModel):
     unit: str
-    driver: str
+    # Texto libre (como siempre): lo mandan las versiones viejas de la web y
+    # de la app. Con `roster_name` no hace falta.
+    driver: str = ""
     company: str = ""
     # Pistas del fleet para el layout de ejes por defecto (v2.21).
     kind: str = ""
     unit_type: str = ""
     subtype: str = ""
+    # D8 ("Entered by"): el chofer elegido del roster del taller (GET
+    # /api/dvirs/roster). Si viene, tiene que existir y manda sobre `driver`.
+    roster_name: str = Field("", max_length=128)
 
 
 class TireResultIn(BaseModel):
@@ -2926,25 +2968,37 @@ class WalkaroundSubmitIn(BaseModel):
     results: list[WalkaroundResultIn]
 
 
+RunId = Annotated[int, Path(ge=1, le=_DB_INT_MAX)]
+
+
+def _run_error(exc: walkarounds.RunError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=str(exc))
+
+
 @router.get("/walkarounds/recent")
 def walkarounds_recent():
     """Últimas corridas (pantalla de inicio del walkaround). Literal ANTES
-    de /{run_id} — mismo porqué que /workflows/active."""
+    de /{run_id} — mismo porqué que /workflows/active. Las abiertas hace más
+    de 24 h pasan a 'abandoned' al listar (V3)."""
     return {"walkarounds": walkarounds.recent()}
 
 
 @router.post("/walkarounds")
-def walkaround_start(body: WalkaroundStartIn):
-    """Arranca una corrida: snapshot del workflow activo."""
+def walkaround_start(body: WalkaroundStartIn, request: Request):
+    """Arranca una corrida: snapshot del workflow activo. Exige dvir.inspect
+    (D8, en _scope_for) y queda a nombre de quien la arranca: solo esa
+    persona la envía, la cancela o le sube fotos (fase 2b)."""
     try:
         return walkarounds.start(body.unit, body.driver, body.company,
-                                 body.kind, body.unit_type, body.subtype)
+                                 body.kind, body.unit_type, body.subtype,
+                                 user_id=_actor_id(request),
+                                 roster_name=body.roster_name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/walkarounds/{run_id}")
-def walkaround_get(run_id: int):
+def walkaround_get(run_id: RunId):
     run = walkarounds.get(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Walkaround not found")
@@ -2952,22 +3006,83 @@ def walkaround_get(run_id: int):
 
 
 @router.post("/walkarounds/{run_id}/submit")
-def walkaround_submit(run_id: int, body: WalkaroundSubmitIn):
-    """Valida y materializa: defectos con evidencia + odómetro + firma."""
+def walkaround_submit(run_id: RunId, body: WalkaroundSubmitIn,
+                      request: Request):
+    """Valida y materializa: el DVIR, sus defectos con evidencia, el
+    odómetro y la firma. Idempotente: un reenvío devuelve lo mismo, con el
+    mismo dvir_id (`already_submitted`)."""
     try:
         return walkarounds.submit(
-            run_id, [r.model_dump() for r in body.results])
+            run_id, [r.model_dump() for r in body.results],
+            actor_id=_actor_id(request))
+    except walkarounds.RunError as exc:
+        raise _run_error(exc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@router.post("/walkarounds/{run_id}/cancel")
+def walkaround_cancel(run_id: RunId, request: Request):
+    """Cancela una corrida abierta (fase 2b): no es un DVIR. Solo quien la
+    arrancó; 409 si ya se envió."""
+    try:
+        return walkarounds.cancel(run_id, actor_id=_actor_id(request))
+    except walkarounds.RunError as exc:
+        raise _run_error(exc)
+
+
 @router.post("/walksteps/{step_id}/photos")
-async def walkstep_photos_upload(step_id: int,
+async def walkstep_photos_upload(step_id: RunId, request: Request,
                                  files: list[UploadFile] = File(...),
                                  note: str = Form("")):
     """Fotos de un paso DURANTE la corrida (la firma también entra por acá:
-    el canvas del teléfono se sube como PNG del paso 'sign')."""
+    el canvas del teléfono se sube como PNG del paso 'sign'). Fase 2b: solo
+    con la corrida abierta y solo quien la arrancó."""
+    try:
+        walkarounds.check_step(step_id, actor_id=_actor_id(request))
+    except walkarounds.RunError as exc:
+        raise _run_error(exc)
     return await _evidence_upload("walkstep", step_id, files, "report", note)
+
+
+# ----- Registro DVIR (fase 2a de la fusión DVIR + walkaround) -----
+# Lecturas: cualquier usuario del taller (sin scope en _scope_for). El
+# chofer de la app ve los suyos por /api/me/dvirs.
+
+DvirId = Annotated[int, Path(ge=1, le=_DB_INT_MAX)]
+_DVIR_STATUS = "^(safe|unsafe|resolved)$"
+_DVIR_RESULT = "^(safe|defects)$"
+
+
+@router.get("/dvirs")
+def dvirs_list(unit: str = Query("", max_length=64),
+               driver: str = Query("", max_length=128),
+               status: str = Query("", pattern=f"{_DVIR_STATUS}|^$"),
+               result: str = Query("", pattern=f"{_DVIR_RESULT}|^$"),
+               since: date | None = None, until: date | None = None,
+               limit: int = Query(50, ge=1, le=200),
+               offset: int = Query(0, ge=0, le=1_000_000)):
+    """DVIR del taller, el más nuevo primero. `since`/`until`: días de la
+    flota (inclusive). Reemplaza a /walkarounds/recent."""
+    return dvirs.list_dvirs(unit=unit, driver=driver, status=status,
+                            result=result, since=since, until=until,
+                            limit=limit, offset=offset)
+
+
+@router.get("/dvirs/roster")
+def dvirs_roster():
+    """Los choferes del roster del taller, para elegir por quién se hace un
+    DVIR (D8, "Entered by"). Literal ANTES de /dvirs/{dvir_id}."""
+    return {"drivers": dvirs.roster()}
+
+
+@router.get("/dvirs/{dvir_id}")
+def dvirs_get(dvir_id: DvirId):
+    """Un DVIR con sus pasos (fotos y firma), llantas y defectos."""
+    out = dvirs.get_dvir(dvir_id)
+    if out is None:
+        raise HTTPException(status_code=404, detail="DVIR not found")
+    return out
 
 
 # ----- App de choferes (v2.23 — docs/APP-MOVIL.md §3 y §5) -----
@@ -3262,7 +3377,7 @@ async def me_walkaround_start(body: MeWalkaroundStartIn, request: Request):
 
 
 @router.get("/me/walkarounds/{run_id}")
-def me_walkaround_get(run_id: int, request: Request):
+def me_walkaround_get(run_id: RunId, request: Request):
     user = _require_driver(request)
     try:
         return driver_portal.get_walkaround(user["id"], run_id)
@@ -3271,8 +3386,10 @@ def me_walkaround_get(run_id: int, request: Request):
 
 
 @router.post("/me/walkarounds/{run_id}/submit")
-def me_walkaround_submit(run_id: int, body: WalkaroundSubmitIn,
+def me_walkaround_submit(run_id: RunId, body: WalkaroundSubmitIn,
                          request: Request):
+    """Envía SU corrida. Idempotente (fase 2a): un reenvío devuelve lo
+    mismo, con el mismo dvir_id."""
     user = _require_driver(request)
     try:
         return driver_portal.submit_walkaround(
@@ -3283,8 +3400,18 @@ def me_walkaround_submit(run_id: int, body: WalkaroundSubmitIn,
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@router.post("/me/walkarounds/{run_id}/cancel")
+def me_walkaround_cancel(run_id: RunId, request: Request):
+    """Cancela SU corrida abierta (fase 2b). 409 si ya se envió."""
+    user = _require_driver(request)
+    try:
+        return driver_portal.cancel_walkaround(user["id"], run_id)
+    except driver_invites.InviteError as exc:
+        return _invite_response(exc)
+
+
 @router.post("/me/walksteps/{step_id}/photos")
-async def me_walkstep_photos(step_id: int, request: Request,
+async def me_walkstep_photos(step_id: RunId, request: Request,
                              files: list[UploadFile] = File(...),
                              note: str = Form("")):
     user = _require_driver(request)
@@ -3293,3 +3420,26 @@ async def me_walkstep_photos(step_id: int, request: Request,
     except driver_invites.InviteError as exc:
         return _invite_response(exc)
     return await _evidence_upload("walkstep", step_id, files, "report", note)
+
+
+@router.get("/me/dvirs")
+def me_dvirs(request: Request, days: int = Query(30, ge=1, le=366),
+             limit: int = Query(50, ge=1, le=200)):
+    """Los DVIR que firmó el chofer en este taller (fase 2a), de los
+    últimos `days` días de la flota."""
+    user = _require_driver(request)
+    try:
+        return {"dvirs": driver_portal.my_dvirs(user["id"], days=days,
+                                                limit=limit)}
+    except driver_invites.InviteError as exc:
+        return _invite_response(exc)
+
+
+@router.get("/me/dvirs/{dvir_id}")
+def me_dvir_get(dvir_id: DvirId, request: Request):
+    """Uno de SUS DVIR, de solo lectura. 404 si no es suyo."""
+    user = _require_driver(request)
+    try:
+        return driver_portal.get_dvir(user["id"], dvir_id)
+    except driver_invites.InviteError as exc:
+        return _invite_response(exc)
