@@ -7,6 +7,33 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.25.0] - 2026-12-15
+
+Rediseño de la app móvil con el mismo estilo fusión que la web. Solo cambia
+`mobile/`: las llamadas a la API y los flujos son los mismos.
+
+### Cambiado
+- **Tema claro y oscuro** que siguen al del teléfono. El oscuro se diseñó
+  aparte, y su botón principal es una placa con borde y texto claros, como el
+  de la web, en lugar de un bloque blanco.
+- **Todas las pantallas** usan los mismos tokens, celdas y tipografía que la
+  web: login, unirse a un taller, agregar un taller, My unit del chofer y del
+  personal, Inspect, Account e Invite drivers. El rojo queda solo para
+  defectos, llantas malas, vencidos y errores.
+- **Inspect:**
+  - el inicio muestra la unidad y explica cuándo se mandan las fotos y los
+    defectos;
+  - en las llantas, el mapa es más compacto, y *Previous tire* y *Next tire*
+    van debajo de la condición;
+  - si el paso de llantas es opcional, avanzar dice *Skip tires* o
+    *Skip the rest*;
+  - la revisión dice con palabras el estado de cada paso.
+- **My unit:** PM y DOT van en celdas. Si algo no carga, el personal ve el
+  error y puede reintentar.
+- **Uso en el patio:** objetivos táctiles de 48 dp o más, texto operativo de
+  15 o más, anillo de foco visible, roles para lectores de pantalla y respeto
+  por "reducir movimiento".
+
 ## [2.24.0] - 2026-12-14
 
 Rediseño de la app web con el estilo que eligió el dueño: la fusión de
