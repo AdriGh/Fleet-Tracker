@@ -3,8 +3,8 @@
 // movimiento" y la hoja de estilo de web. Es el único archivo con colores:
 // fuera de acá no hay ni un hex ni un rgba.
 //
-// El esquema sale de useColorScheme(): 'dark' → oscuro; cualquier otro valor
-// (incluido null) → claro. No hace falta un proveedor propio: el esquema del
+// El esquema sale de useColorScheme(): 'dark' -> oscuro; cualquier otro valor
+// (incluido null) -> claro. No hace falta un proveedor propio: el esquema del
 // sistema es global (app.json: userInterfaceStyle "automatic") y cada
 // componente que lo lee con useTheme() se vuelve a pintar cuando cambia.
 import { useEffect, useState } from 'react'
@@ -265,7 +265,7 @@ const THEMES: Readonly<Record<Scheme, Theme>> = {
   dark: buildTheme('dark'),
 }
 
-/** Tema del sistema: 'dark' → oscuro; cualquier otro valor (incluido null) → claro. */
+/** Tema del sistema: 'dark' -> oscuro; cualquier otro valor (incluido null) -> claro. */
 export function useTheme(): Theme {
   return THEMES[useColorScheme() === 'dark' ? 'dark' : 'light']
 }
@@ -331,7 +331,7 @@ export function webChromeCss(): string {
   ].join('\n')
 }
 
-// ─── Puente de transición: se borra en la fase C ─────────────────────────
+// --- Puente de transición: se borra en la fase C ---
 // Las pantallas que todavía no migraron (myunit, inspect y resto, fase B)
 // leen `colors.x` en StyleSheet.create al nivel del módulo. Si estos alias
 // quedaran con los valores oscuros de antes (como pedía la spec §2.7), en
