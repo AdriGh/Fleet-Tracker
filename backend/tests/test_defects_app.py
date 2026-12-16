@@ -1033,19 +1033,23 @@ def test_group_of_is_the_whole_group():
     assert sorted(group(ids[0]), reverse=True) == sorted(ids + new,
                                                          reverse=True)
 
-    # Una unidad archivada: open-defects no la trae, group_of sí.
+    # Una unidad archivada: open-defects no la trae, group_of sí, y entero.
+    # El grupo se elige por su texto: la 418 ya tiene otro de luces, de un
+    # solo reporte (test_archived_unit_is_hidden).
     _walk("418", lights="Left marker light out")
     _walk("418", lights="Left marker light out")
     g418 = next(g for g in _app_rows(
         _get("/api/dvir/open-defects")["defects"], "418")
-        if g["detail"].startswith("Lights"))
+        if g["detail"].endswith("Left marker light out"))
+    assert g418["reports"] == 2, g418
     r = client.post("/api/fleet/archive", headers=_headers(),
                     json={"id": "demo-418", "action": "archive"})
     assert r.status_code == 200, r.text
     try:
         assert not _app_rows(_get("/api/dvir/open-defects")["defects"],
                              "418")
-        assert sorted(group(g418["ids"][-1]), reverse=True) == g418["ids"]
+        for one in g418["ids"]:
+            assert sorted(group(one), reverse=True) == g418["ids"], one
     finally:
         r = client.post("/api/fleet/archive", headers=_headers(),
                         json={"id": "demo-418", "action": "unarchive"})
