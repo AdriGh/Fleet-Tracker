@@ -46,24 +46,33 @@ export default function EldPreviewModal(
     }
   }, [companies])
 
+  // Cada Fetch lleva un número. Si la fecha o la empresa cambian mientras
+  // carga, la respuesta (o el error) de antes ya no se muestra: si no, la
+  // vista previa de otro día quedaba con "Import" habilitado para este.
+  const req = useRef(0)
+
   async function run() {
     if (!date) { setErr('Choose a date.'); return }
+    const mine = ++req.current
     setBusy(true)
     setErr(null)
     setRes(null)
     setDone(null)
     try {
-      setRes(await eldPreview(date, company || undefined))
+      const out = await eldPreview(date, company || undefined)
+      if (mine === req.current) setRes(out)
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Couldn't fetch from the ELD.")
+      if (mine === req.current) setErr(e instanceof Error ? e.message : "Couldn't fetch from the ELD.")
     } finally {
-      setBusy(false)
+      if (mine === req.current) setBusy(false)
     }
   }
 
   // Otra fecha u otra empresa: la vista previa de antes ya no es lo que se
   // importaría, así que se borra y "Import" espera un Fetch nuevo.
   function resetPreview() {
+    req.current += 1
+    setBusy(false)
     setRes(null)
     setDone(null)
     setErr(null)
