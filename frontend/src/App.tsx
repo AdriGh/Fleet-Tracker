@@ -420,13 +420,19 @@ export default function App() {
           label: i.label,
           plan: i.feature && !plan.has(i.feature) ? REQUIRED_PLAN[i.feature] : undefined,
         }
-        return i.id !== 'dvir' ? [page] : [
-          { ...page, keywords: 'inspections daily reports compliance' },
-          { id: 'walkaround', label: 'New DVIR', side: 'DVIR', keywords: 'walkaround pre-trip inspection' },
+        if (i.id !== 'dvir') return [page]
+        const extra: PalettePage[] = [
+          { id: 'dvir-compliance', label: 'Compliance', side: 'DVIR', keywords: 'dvir no dvir unsafe safe rate' },
+          { id: 'dvir-daily', label: 'Daily reports', side: 'DVIR', keywords: 'dvir recent dvirs eld import excel' },
           { id: 'workflows', label: 'Form', side: 'DVIR', keywords: 'dvir form driver workflows pre-trip' },
         ]
+        // New DVIR solo para quien puede hacer uno (dvir.inspect), como el botón.
+        if (perms.can('dvir.inspect')) {
+          extra.unshift({ id: 'walkaround', label: 'New DVIR', side: 'DVIR', keywords: 'walkaround pre-trip inspection' })
+        }
+        return [{ ...page, keywords: 'inspections dvirs' }, ...extra]
       })
-  ), [plan])
+  ), [plan, perms])
 
   useShellShortcuts({
     onPalette: openPalette,
