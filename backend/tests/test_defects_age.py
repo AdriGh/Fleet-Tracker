@@ -12,10 +12,14 @@ Lo que NO hay que perder:
     `block_date`, el reporte más nuevo; sin fechas, `opened_at` es None;
   - en la ventana de estadísticas cada fila es un defecto: su `opened_at`
     es su propia creación;
+  - `opened_at` es el día de la flota (la zona del taller), no el de UTC:
+    un defecto de la noche es de ese día; nunca queda después de
+    `block_date`;
   - la demo del ELD trae `opened_at` coherente con sus `reports`;
   - open-defects y defect-stats pasan el `opened_at` del ELD tal cual, y en
-    las filas de los archivos ponen la fecha del bloque (None si el archivo
-    no trae fecha); vale también si el ELD falla o no está.
+    las filas de los archivos ponen el día más viejo de sus re-reportes
+    (None si el archivo no trae fecha); vale también si el ELD falla o no
+    está.
 """
 import asyncio
 import os
@@ -39,8 +43,9 @@ from fastapi.testclient import TestClient            # noqa: E402
 
 from app import db                                   # noqa: E402
 from app.core import (                               # noqa: E402
-    app_defects, auth, demo_eld, open_defects, samsara, tenant,
+    app_defects, auth, demo_eld, open_defects, tenant,
 )
+from app.core import samsara as eld                  # noqa: E402  (el módulo del ELD)
 from app.main import app                             # noqa: E402
 
 ORG = db.default_org_id()
@@ -48,6 +53,8 @@ tenant.set_current_org(ORG)
 client = TestClient(app)        # sin `with`: no arranca el loop de alertas
 
 COMPANY = "BRAZOS DIESEL WORKS"
+# El `source` de open-defects y defect-stats cuando la lista viene del ELD.
+ELD_SOURCE = "samsara"
 TODAY = date.today()
 _user: dict = {}
 
@@ -76,7 +83,7 @@ def _get(path: str) -> dict:
 def _eld_stream(records: list[dict]):
     """El módulo del ELD sin red: reference-data fija y `records` como el
     stream de defectos."""
-    saved = (samsara._reference, samsara._paged)
+    saved = (eld._reference, eld._paged)
 
     async def reference(_client, _cfg):
         return {"assets": {"a-212": {"name": "Tractor 212", "type": "vehicle"},
@@ -87,11 +94,11 @@ def _eld_stream(records: list[dict]):
     async def paged(_client, _cfg, _path):
         return [dict(r) for r in records]
 
-    samsara._reference, samsara._paged = reference, paged
+    eld._reference, eld._paged = reference, paged
     try:
         yield
     finally:
-        samsara._reference, samsara._paged = saved
+        eld._reference, eld._paged = saved
 
 
 _CFG = {"api_token": "tok-test", "company": COMPANY, "open_only": True}
@@ -127,7 +134,7 @@ def test_org_open_first_report():
          "createdAtTime": _stamp(1), "updatedAtTime": _stamp(3)},
     ]
     with _eld_stream(records):
-        rows = asyncio.run(samsara._org_open(None, dict(_CFG), "s", "e"))
+        rows = asyncio.run(eld._org_open(None, dict(_CFG), "s", "e"))
     by = {(r["unit"], r["detail"]): r for r in rows}
     assert len(rows) == 4, rows
 
@@ -151,6 +158,30 @@ def test_org_open_first_report():
     print("OK el ELD devuelve el primer reporte de cada grupo abierto")
 
 
+def test_opened_at_is_the_fleet_day():
+    """Un defecto creado a las 3:30 UTC es de la noche anterior en la hora
+    Central (la zona por defecto): `opened_at` es ese día; `block_date`
+    sigue siendo el de UTC."""
+    records = [
+        {"vehicle": TRACTOR, "defectTypeId": "t-air",
+         "comment": "Air leak at glad hand", "createdAtTime": _stamp(2, "03:30:00")},
+        {"trailer": TRAILER, "defectTypeId": "t-lights",
+         "comment": "Marker light out", "createdAtTime": _stamp(4, "18:00:00")},
+    ]
+    with _eld_stream(records):
+        rows = asyncio.run(eld._org_open(None, dict(_CFG), "s", "e"))
+        window = asyncio.run(eld._org_window(
+            None, dict(_CFG), "s", "e", TODAY - timedelta(days=7)))
+    for got in (rows, window):
+        by = {r["unit"]: r for r in got}
+        assert by["Tractor 212"]["opened_at"] == _day(3)
+        assert by["Tractor 212"]["block_date"] == _day(2)
+        assert by["Trailer 4127"]["opened_at"] == \
+            by["Trailer 4127"]["block_date"] == _day(4)
+        assert all(r["opened_at"] <= r["block_date"] for r in got)
+    print("OK opened_at del ELD es el día de la flota, no el de UTC")
+
+
 def test_org_window_rows_carry_their_day():
     """En la ventana de estadísticas cada fila es un defecto: su primer
     reporte es su creación."""
@@ -165,7 +196,7 @@ def test_org_window_rows_carry_their_day():
          "createdAtTime": _stamp(20)},              # fuera de la ventana
     ]
     with _eld_stream(records):
-        rows = asyncio.run(samsara._org_window(
+        rows = asyncio.run(eld._org_window(
             None, dict(_CFG), "s", "e", TODAY - timedelta(days=7)))
     assert sorted((r["unit"], r["status"], r["opened_at"], r["block_date"])
                   for r in rows) == [
@@ -201,9 +232,10 @@ def test_tag_rows_contract():
     assert [r["opened_at"] for r in eld] == [_day(6), None]
     assert all(r["demo"] is True and r["id"] is None for r in eld)
     csv_rows = tag([{"block_date": _day(2), "reports": 2},
-                    {"block_date": "1970-01-01"}], "csv")
-    assert [r["opened_at"] for r in csv_rows] == [_day(2), None]
-    assert [r["reports"] for r in csv_rows] == [2, 1]
+                    {"block_date": "1970-01-01"},
+                    {"block_date": _day(2), "opened_at": _day(5)}], "csv")
+    assert [r["opened_at"] for r in csv_rows] == [_day(2), None, _day(5)]
+    assert [r["reports"] for r in csv_rows] == [2, 1, 1]
     print("OK tag_rows: el ELD pasa su primer reporte y el archivo su bloque")
 
 
@@ -216,7 +248,7 @@ def test_api_eld_rows_carry_opened_at():
     """Con el ELD de demo, open-defects y defect-stats pasan el primer
     reporte de cada fila del ELD."""
     data = _get("/api/dvir/open-defects")
-    assert data["source"] == "samsara" and data["demo"] is False
+    assert data["source"] == ELD_SOURCE and data["demo"] is False
     eld = _by_key(data["defects"], "eld")
     want = {(r["unit"], r["detail"]): r for r in demo_eld.open_defects()}
     assert eld.keys() == want.keys()
@@ -254,14 +286,15 @@ def _csv_day(n: int) -> str:
 
 
 def test_csv_rows_use_block_date():
-    """Las filas del archivo: `opened_at` es la fecha del bloque, en las
-    tres ramas (con ELD, si el ELD falla y sin ELD)."""
+    """Las filas del archivo: `opened_at` es el día más viejo de sus
+    re-reportes y `block_date` el más nuevo, en las tres ramas (con ELD, si
+    el ELD falla y sin ELD)."""
     lines = [
         f"Trailer 4127,x1,{_csv_day(6)},Lights,Marker light out,d1",
         f"Trailer 4127,x1,{_csv_day(2)},Lights,Marker light out,d2",
         "Trailer 4127,x1,,Doors,Rear door seal torn,d3",
     ]
-    saved = (samsara.load, samsara.load_window, samsara.is_available)
+    saved = (eld.load, eld.load_window, eld.is_available)
 
     async def eld_down(*_args, **_kwargs):
         raise RuntimeError("timeout")
@@ -270,7 +303,7 @@ def test_csv_rows_use_block_date():
         csv_rows = _by_key(rows, "csv")
         light = csv_rows[("Trailer 4127", "Lights - Marker light out")]
         assert light["status"] == status and light["reports"] == 2
-        assert light["opened_at"] == light["block_date"] == _day(2)
+        assert light["opened_at"] == _day(6) and light["block_date"] == _day(2)
         door = csv_rows.get(("Trailer 4127", "Doors - Rear door seal torn"))
         if door is not None:        # sin fecha: no entra en la ventana
             assert door["opened_at"] is None
@@ -278,11 +311,11 @@ def test_csv_rows_use_block_date():
     with _csv_file(lines):
         try:
             data = _get("/api/dvir/open-defects")
-            assert data["source"] == "samsara"
+            assert data["source"] == ELD_SOURCE
             check(data["defects"], "Open")
             check(_get("/api/dvir/defect-stats?days=7")["defects"], "Unsafe")
 
-            samsara.load = samsara.load_window = eld_down
+            eld.load = eld.load_window = eld_down
             data = _get("/api/dvir/open-defects")
             assert data["source"] == "csv" and "error" in data
             check(data["defects"], "Open")
@@ -290,18 +323,19 @@ def test_csv_rows_use_block_date():
             assert stats["source"] == "csv"
             check(stats["defects"], "Unsafe")
 
-            samsara.is_available = lambda: False
+            eld.is_available = lambda: False
             data = _get("/api/dvir/open-defects")
             assert data["source"] == "csv" and "error" not in data
             check(data["defects"], "Open")
             check(_get("/api/dvir/defect-stats?days=7")["defects"], "Unsafe")
         finally:
-            samsara.load, samsara.load_window, samsara.is_available = saved
-    print("OK las filas del archivo usan la fecha del bloque")
+            eld.load, eld.load_window, eld.is_available = saved
+    print("OK las filas del archivo usan el primer re-reporte")
 
 
 if __name__ == "__main__":
     test_org_open_first_report()
+    test_opened_at_is_the_fleet_day()
     test_org_window_rows_carry_their_day()
     test_demo_rows_first_report()
     test_tag_rows_contract()

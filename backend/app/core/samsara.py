@@ -330,6 +330,23 @@ def _parse_day(raw: str) -> datetime.date | None:
         return None
 
 
+def _fleet_first_day(raw: str) -> datetime.date | None:
+    """El día de la flota de una hora del ELD (ISO en UTC), para `opened_at`
+    (fase 5): un defecto creado a las 9 p. m. en la zona de la flota es de
+    ese día, no del siguiente en UTC, como los de la app. La zona es la del
+    taller (la del import). Sin hora o sin zona, el día tal cual."""
+    if not raw:
+        return None
+    try:
+        at = datetime.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return _parse_day(raw)
+    if at.tzinfo is None:
+        return at.date()
+    from . import engine        # diferido, como engine con este módulo
+    return at.astimezone(engine._fleet_tz()).date()
+
+
 async def _org_open(
     client: httpx.AsyncClient, cfg: dict, start: str, end: str,
 ) -> list[dict]:
@@ -369,7 +386,8 @@ async def _org_open(
             dtype = _infer_type(comment, kind)
         key = (name, dtype, comment.lower())
         day = _parse_day(r.get("updatedAtTime") or r.get("createdAtTime"))
-        created = _parse_day(r.get("createdAtTime") or r.get("updatedAtTime"))
+        created = _fleet_first_day(
+            r.get("createdAtTime") or r.get("updatedAtTime"))
 
         cur = seen.get(key)
         if cur is None:
@@ -471,11 +489,13 @@ async def _org_window(
         if not dtype:
             dtype = _infer_type(comment, kind)
         detail = f"{dtype} - {comment}" if comment else dtype
+        # Una fila por defecto: su primer reporte es su creación, en el día
+        # de la flota (nunca después de block_date, que sigue en UTC).
+        opened = min(_fleet_first_day(r.get("createdAtTime")) or day, day)
         out.append({
             "date_label": f"{day.month}.{day.day}",
             "block_date": day.isoformat(),
-            # Una fila por defecto: su primer reporte es su creación.
-            "opened_at": day.isoformat(),
+            "opened_at": opened.isoformat(),
             "company": cfg["company"] or company_of(name),
             "driver": "",
             "unit": name,
