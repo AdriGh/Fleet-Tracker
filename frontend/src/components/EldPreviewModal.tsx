@@ -61,7 +61,17 @@ export default function EldPreviewModal(
     }
   }
 
+  // Otra fecha u otra empresa: la vista previa de antes ya no es lo que se
+  // importaría, así que se borra y "Import" espera un Fetch nuevo.
+  function resetPreview() {
+    setRes(null)
+    setDone(null)
+    setErr(null)
+    setShowRaw(false)
+  }
+
   async function doImport() {
+    if (!date) { setErr('Choose a date.'); return }
     if (!company) { setErr('Choose a company to import.'); return }
     setImporting(true)
     setErr(null)
@@ -100,12 +110,12 @@ export default function EldPreviewModal(
           <label className="fx-field">
             <span className="fx-field-label">Date</span>
             <input type="date" className="fx-input" value={date}
-              onChange={(e) => setDate(e.target.value)} />
+              onChange={(e) => { setDate(e.target.value); resetPreview() }} />
           </label>
           <label className="fx-field">
             <span className="fx-field-label">Company</span>
             <select className="fx-select" value={company}
-              onChange={(e) => setCompany(e.target.value)}>
+              onChange={(e) => { setCompany(e.target.value); resetPreview() }}>
               <option value="">All companies (preview only)</option>
               {companies.map((c) => (
                 <option key={c.key} value={c.key}>{c.label}</option>

@@ -34,8 +34,8 @@ export function AppDefectsNotice({ count, canEdit, onShow, onDismissed }: {
         <Icon name="defects" size={18} />
         <p>
           {count === 1
-            ? '1 defect reported in a walkaround in the Rigsmith app now shows here.'
-            : `${count.toLocaleString('en-US')} defects reported in walkarounds in the Rigsmith app now show here.`}
+            ? '1 defect reported in a DVIR in the Rigsmith app now shows here.'
+            : `${count.toLocaleString('en-US')} defects reported in DVIRs in the Rigsmith app now show here.`}
           {canEdit && (count === 1
             ? ' Close it if it’s already repaired.'
             : ' Close the ones already repaired.')}

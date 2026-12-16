@@ -22,8 +22,8 @@ export function SourceChip({ defect }: { defect: Defect }) {
   }
   if (defect.source === 'walkaround') {
     return (
-      <Pill tone="outline" size="sm" title="Reported in a walkaround in the Rigsmith app">
-        App<span className="sr-only">: reported in a walkaround in the Rigsmith app</span>
+      <Pill tone="outline" size="sm" title="Reported in a DVIR in the Rigsmith app">
+        App<span className="sr-only">: reported in a DVIR in the Rigsmith app</span>
       </Pill>
     )
   }

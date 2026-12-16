@@ -3,7 +3,7 @@
 // por unidad con las OT vivas. Sin JSX.
 import { useQuery } from '@tanstack/react-query'
 import { getOpenDefectsFeed, listWorkOrders, type Defect, type WorkOrder } from '../../api'
-import { countable, normUnit } from '../../appDefects'
+import { countable, normUnit, walkType } from '../../appDefects'
 import { useAppDefectRows } from '../../components/defects/useAppDefectRows'
 import { ageDays } from '../../cockpit/time'
 import { LIVE_STATUSES, isTruncated } from '../../cockpit/wo'
@@ -163,7 +163,7 @@ export function defectWoBody(d: Defect) {
     company: d.company,
     source: 'defect',
     title: defectText(d).slice(0, 90),
-    complaint: `From open defect (${d.dvir_type || 'DVIR'}): ${marker}`,
+    complaint: `From open defect (${walkType(d.dvir_type) || 'DVIR'}): ${marker}`,
   }
 }
 

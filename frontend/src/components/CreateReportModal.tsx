@@ -332,12 +332,12 @@ export default function CreateReportModal({ onClose, onCreated }: Props) {
                 <label style={{ display: 'flex', alignItems: 'center',
                   gap: 8, marginRight: 'auto' }}>
                   <span style={{ fontSize: 13, color: 'var(--muted,#667)' }}>
-                    Plantilla
+                    Template
                   </span>
                   <select className="cell-input" value={template}
                     onChange={(e) => setTemplate(e.target.value)}
                     style={{ width: 'auto' }}>
-                    <option value="standard">Standard (con Pre-trip)</option>
+                    <option value="standard">Standard (with Pre-trip)</option>
                     <option value="legacy">Legacy (DVIR + Activity)</option>
                   </select>
                 </label>

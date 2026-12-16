@@ -81,11 +81,12 @@ export function defectText(detail: string | null | undefined): string {
   return `${p.lead}${p.sep}${p.rest}`.trim()
 }
 
-/** "Pre-trip (walkaround)" → "Pre-trip walkaround"; los demás tipos, tal cual. */
+/** "Pre-trip (walkaround)" (lo que guardan los defectos de la app) →
+ * "Pre-trip DVIR"; los demás tipos, tal cual. */
 export function walkType(dvirType: string | null | undefined): string {
   const t = (dvirType ?? '').trim()
   const m = /^(.*?)\s*\(walkaround\)$/i.exec(t)
-  return m ? `${m[1] || 'Pre-trip'} walkaround` : t
+  return m ? `${m[1] || 'Pre-trip'} DVIR` : t
 }
 
 const sameText = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').replace(/[.,;]+$/, '').trim()

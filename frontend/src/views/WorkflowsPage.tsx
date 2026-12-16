@@ -397,7 +397,7 @@ export default function WorkflowsPage({ onDirtyChange }: {
                   }}>
                   {summaries.map((w) => (
                     <option key={w.id} value={w.id}>
-                      {w.name}{w.active ? ' (active)' : ''} · {w.n_steps} steps
+                      {w.name}{w.active ? ' (active)' : ''} · {w.n_steps} {w.n_steps === 1 ? 'step' : 'steps'}
                     </option>
                   ))}
                 </select>
@@ -640,9 +640,9 @@ export default function WorkflowsPage({ onDirtyChange }: {
             <div className="wf-phone-screen">
               <div className="wf-drv-head">
                 <span className="wf-drv-eyebrow">
-                  {(draft?.name || 'Pre-trip')} · Unit 418
+                  {(draft?.name || 'Pre-trip')} · Tractor 212
                 </span>
-                <strong>{draft?.steps.length ?? 0} steps</strong>
+                <strong>{draft?.steps.length ?? 0} {draft?.steps.length === 1 ? 'step' : 'steps'}</strong>
               </div>
               <div className="wf-drv-steps">
                 {draft?.steps.map((s, i) => (
