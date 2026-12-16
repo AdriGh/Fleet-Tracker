@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   activateWorkflow, createWorkflow, deleteWorkflow, getWorkflow,
-  listWorkflows, updateWorkflow,
+  listWorkflowCategories, listWorkflows, updateWorkflow,
   type Workflow, type WorkflowStepInput, type WorkflowStepType,
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
 import { Badge, Button } from '../components/ds'
+import { Btn } from '../components/cockpit'
+import '../styles/dvir-f2.css'
 
 // Editor de workflows del driver (v2.15, elemento 03 del board — el moat).
 // Dos columnas como el prototipo S3: izquierda el editor (paleta de tipos,
@@ -14,6 +16,16 @@ import { Badge, Button } from '../components/ds'
 // EN VIVO — mismo estado del editor, refresco instantáneo. El guardado es
 // replace-all (name + lista completa); dirty por comparación JSON contra lo
 // último que devolvió el server.
+//
+// Fase 2 de la fusión DVIR + walkaround: cada paso de chequeo o de foto
+// lleva su categoría (dónde cae su defecto en el diagrama de la unidad; las
+// llantas siempre son "Tires" y la firma y la lectura no llevan), y el
+// formulario necesita al menos una firma obligatoria: sin ella no hay DVIR
+// (el backend no lo guarda).
+
+/** El texto del backend para la regla de la firma (workflows._clean_steps). */
+const SIGN_RULE = "The form needs a required signature step: without it there's no DVIR."
+const TIRES_CATEGORY = 'Tires'
 
 const STROKE = {
   fill: 'none' as const,
@@ -85,6 +97,7 @@ interface DraftStep {
   type: WorkflowStepType
   label: string
   required: boolean
+  category: string
 }
 
 interface Draft {
@@ -95,14 +108,28 @@ interface Draft {
 let uid = 0
 const nextKey = () => ++uid
 
-const toInputs = (steps: { type: WorkflowStepType; label: string;
-  required: boolean }[]): WorkflowStepInput[] =>
-  steps.map(({ type, label, required }) => ({ type, label, required }))
+type StepLike = {
+  type: WorkflowStepType; label: string; required: boolean; category?: string
+}
+
+/** La categoría que vale para el tipo de paso (la misma regla del backend). */
+const stepCategory = (s: StepLike): string =>
+  s.type === 'tires' ? TIRES_CATEGORY
+    : s.type === 'sign' || s.type === 'read' ? '' : (s.category ?? '')
+
+// La categoría viaja siempre ('' la borra): sin el campo, el backend
+// conservaría la de antes.
+const toInputs = (steps: StepLike[]): WorkflowStepInput[] =>
+  steps.map((s) => ({
+    type: s.type, label: s.label, required: s.required, category: stepCategory(s),
+  }))
 
 // Firma canónica para el dirty-check: solo lo que viaja al guardar.
-const serialize = (name: string, steps: { type: WorkflowStepType;
-  label: string; required: boolean }[]) =>
+const serialize = (name: string, steps: StepLike[]) =>
   JSON.stringify({ name, steps: toInputs(steps) })
+
+const hasRequiredSign = (steps: StepLike[]) =>
+  steps.some((s) => s.type === 'sign' && s.required)
 
 function Toggle({ on, label, onToggle }: {
   on: boolean; label: string; onToggle: () => void
@@ -131,6 +158,13 @@ export default function WorkflowsPage() {
 
   const listQ = useQuery({ queryKey: ['workflows'], queryFn: listWorkflows })
   const summaries = listQ.data
+  // La lista cerrada de categorías del diagrama (no cambia en la sesión).
+  const catQ = useQuery({
+    queryKey: ['workflow-categories'], queryFn: listWorkflowCategories,
+    staleTime: Infinity,
+  })
+  const categories = catQ.data ?? []
+  const fid = useId()
 
   // Selección inicial (o tras borrar el elegido): el activo, si no el primero.
   useEffect(() => {
@@ -156,6 +190,7 @@ export default function WorkflowsPage() {
       name: wf.name,
       steps: wf.steps.map((s) => ({
         key: nextKey(), type: s.type, label: s.label, required: s.required,
+        category: s.category ?? '',
       })),
     })
     setSelKey(null)
@@ -177,9 +212,11 @@ export default function WorkflowsPage() {
     onSuccess: () => { notifyOk('Workflow saved'); invalidate() },
     onError: (e) => notifyErr('Could not save the workflow', e),
   })
+  // Uno nuevo nace con la firma obligatoria: sin ella el backend no lo guarda.
   const createM = useMutation({
     mutationFn: () => createWorkflow('New workflow', [
-      { type: 'check', label: 'Checklist item', required: false },
+      { type: 'check', label: 'Checklist item', required: false, category: '' },
+      { type: 'sign', label: 'Driver signature', required: true, category: '' },
     ]),
     onSuccess: (created) => {
       invalidate()
@@ -213,8 +250,11 @@ export default function WorkflowsPage() {
   }
 
   const addStep = (type: WorkflowStepType) => {
+    // La firma entra obligatoria (es lo que hace el DVIR); el resto, no.
     const step: DraftStep = {
-      key: nextKey(), type, label: STEP_TYPES[type].name, required: false,
+      key: nextKey(), type, label: STEP_TYPES[type].name,
+      required: type === 'sign',
+      category: type === 'tires' ? TIRES_CATEGORY : '',
     }
     setDraft((d) => d && ({ ...d, steps: [...d.steps, step] }))
     setSelKey(step.key)
@@ -249,6 +289,9 @@ export default function WorkflowsPage() {
     }
     if (draft.steps.some((s) => !s.label.trim())) {
       notifyErr('Every step needs a label.'); return
+    }
+    if (!hasRequiredSign(draft.steps)) {
+      notifyErr(SIGN_RULE); return
     }
     saveM.mutate()
   }
@@ -345,6 +388,28 @@ export default function WorkflowsPage() {
             ))}
           </div>
 
+          {/* La regla de la firma, a la vista antes de guardar (role=status:
+              se anuncia al aparecer, por ejemplo al apagar "Required"). */}
+          <div role="status">
+            {draft && !hasRequiredSign(draft.steps) && (
+              <div className="fx-note fx-note--warn dvr-wf-sign">
+                <p className="dvr-wf-sign-text">
+                  This form has no required Signature step, so it can&rsquo;t
+                  be saved: without a signature a walkaround doesn&rsquo;t make
+                  a DVIR.{' '}
+                  {draft.steps.some((s) => s.type === 'sign')
+                    ? 'Turn on “Required” in a Signature step.'
+                    : 'Add one from the palette above.'}
+                </p>
+                {!draft.steps.some((s) => s.type === 'sign') && (
+                  <Btn size="sm" className="dvr-t44" onClick={() => addStep('sign')}>
+                    Add a signature step
+                  </Btn>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="wf-steps">
             {!draft && <p className="wf-empty">Loading…</p>}
             {draft && draft.steps.length === 0 && (
@@ -368,7 +433,10 @@ export default function WorkflowsPage() {
                 <span className="wf-step-ico">{STEP_TYPES[s.type].ico}</span>
                 <span className="wf-step-lbl">
                   <b>{s.label || STEP_TYPES[s.type].name}</b>
-                  <span>{STEP_TYPES[s.type].name}</span>
+                  <span>
+                    {STEP_TYPES[s.type].name}
+                    {stepCategory(s) ? ` · ${stepCategory(s)}` : ''}
+                  </span>
                 </span>
                 <span className="wf-flags">
                   {s.type === 'photo' && <span className="wf-flag on">PHOTO</span>}
@@ -434,6 +502,48 @@ export default function WorkflowsPage() {
                     })}
                   />
                 </div>
+              )}
+              {/* Fase 2: dónde cae el defecto de este paso en el diagrama. */}
+              {(selStep.type === 'check' || selStep.type === 'photo') && (
+                <div className="dvr-wf-cat">
+                  <div className="dvr-wf-cat-row">
+                    <label className="fx-field-label" htmlFor={`${fid}-cat`}>
+                      Defect category
+                    </label>
+                    <select id={`${fid}-cat`} className="fx-select dvr-t44"
+                      value={selStep.category}
+                      aria-describedby={`${fid}-cat-help`}
+                      onChange={(e) =>
+                        patchStep(selStep.key, { category: e.target.value })}>
+                      <option value="">No category</option>
+                      {categories.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                      {/* Una que ya no está en la lista se ve tal cual; al
+                          guardar, el backend dice que hay que elegir otra. */}
+                      {selStep.category && !categories.includes(selStep.category) && (
+                        <option value={selStep.category}>{selStep.category}</option>
+                      )}
+                    </select>
+                  </div>
+                  <span className="fx-field-help" id={`${fid}-cat-help`}>
+                    {catQ.isError
+                      ? 'Couldn’t load the list of categories. Reload to try again.'
+                      : 'Where a defect from this step shows on the unit diagram.'}
+                  </span>
+                </div>
+              )}
+              {selStep.type === 'tires' && (
+                <div className="dvr-wf-cat-row">
+                  <span>Defect category</span>
+                  <span className="dvr-wf-fixed">Tires, by tire position</span>
+                </div>
+              )}
+              {selStep.type === 'sign' && (
+                <p className="fx-field-help dvr-wf-cat-note">
+                  The signature closes the DVIR. At least one Signature step
+                  has to be required.
+                </p>
               )}
             </div>
           )}

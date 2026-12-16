@@ -184,3 +184,22 @@
 @media (forced-colors: active) {
   .dvr-tomb, .dvr-target, .dvr-lb-bar, .dvr-lb-close { border: 1px solid CanvasText; }
 }
+
+/* ---- Driver Workflows: categoría y regla de la firma -------------------------------------- */
+.dvr-wf-cat { display: grid; gap: var(--s-1); }
+.dvr-wf-cat-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); font-size: var(--t-14); color: var(--ink); }
+.dvr-wf-cat-row .fx-field-label { font-weight: 400; }
+.dvr-wf-cat .fx-select { width: auto; flex: 1; max-width: 320px; }
+.dvr-wf-cat > .fx-field-help { text-align: right; }
+.dvr-wf-fixed { color: var(--ink-2); }
+.dvr-wf-cat-note { margin: 0; }
+.dvr-wf-sign {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3);
+  margin: var(--s-3) var(--s-3) 0;
+}
+.dvr-wf-sign-text { margin: 0; flex: 1 1 260px; }
+@media (max-width: 520px) {
+  .dvr-wf-cat-row { flex-wrap: wrap; }
+  .dvr-wf-cat .fx-select { max-width: none; }
+  .dvr-wf-cat > .fx-field-help { text-align: left; }
+}
