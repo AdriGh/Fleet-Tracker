@@ -403,10 +403,12 @@ export default function App() {
     focusMain()
   }), [focusMain, confirmLeave])
   // Con guard, el foco va al contenido solo si se sale: si no, quedaba
-  // detrás del diálogo "Leave without submitting?".
-  const palOpenWo = useCallback((id: number) => confirmLeave(() => {
+  // detrás del diálogo "Leave without submitting?". El anuncio de la OT
+  // (onOpened), lo mismo: con Stay no se abrió.
+  const palOpenWo = useCallback((id: number, onOpened?: () => void) => confirmLeave(() => {
     goTo('workorders', { kind: 'wo-open', id })
     focusMain()
+    onOpened?.()
   }), [goTo, focusMain, confirmLeave])
   const palNavigate = useCallback((id: string) => confirmLeave(() => {
     goTo(id)

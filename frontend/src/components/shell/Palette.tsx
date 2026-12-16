@@ -35,7 +35,9 @@ type Props = {
   onClose: (restore: boolean) => void
   onPickDriver: (name: string) => void
   onOpenUnit: (unit: string) => void
-  onOpenWo: (id: number) => void
+  /** `onOpened` corre solo si la OT se abre: con una corrida a medias o
+   *  cambios sin guardar, primero pregunta y puede quedarse. */
+  onOpenWo: (id: number, onOpened?: () => void) => void
   onNavigate: (id: string) => void
   /** Páginas del nav, con el mismo filtrado que el sidebar. plan = plan que la trae si está bloqueada. */
   pages: PalettePage[]
@@ -151,7 +153,7 @@ export default function Palette({
     const woOpt = (w: WorkOrder): Opt => ({
       key: `w:${w.id}`, kind: 'wo', icon: 'workorders', code: `#${woNo(w)}`,
       main: w.title || w.unit || 'Work order', side: woSide(w),
-      run: () => { onOpenWo(w.id); announce(`Opened WO #${woNo(w)} in Work Orders`) },
+      run: () => onOpenWo(w.id, () => announce(`Opened WO #${woNo(w)} in Work Orders`)),
     })
     const unitOpt = (u: FleetUnit): Opt => ({
       key: `u:${u.id || u.unit}`, kind: 'unit',
