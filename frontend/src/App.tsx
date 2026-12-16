@@ -646,10 +646,13 @@ export default function App() {
         tagline={branding?.tagline || 'Your fleet, forged right.'}
         onSignOut={() => confirmLeave(() => {
           // Con New DVIR a mitad o Form con cambios, pregunta primero.
-          logout()
-          setSessionUser(null)
-          qc.removeQueries()
-          statusQuery.refetch()
+          // /auth/status va después del logout: si sale antes, todavía lleva
+          // la cookie, dice authenticated y la sesión vuelve.
+          void logout().finally(() => {
+            setSessionUser(null)
+            qc.removeQueries()
+            statusQuery.refetch()
+          })
         })}
         paletteOpen={palette.open}
         onOpenPalette={openPalette}
