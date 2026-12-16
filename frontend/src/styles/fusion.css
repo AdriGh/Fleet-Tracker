@@ -1127,8 +1127,9 @@ button.fx-stub:hover .fx-stub-go { transform: translateX(4px); }
 /* ==============================================================================================
    Toasts (sonner con richColors)
    En claro, el texto de éxito, info, aviso y error no llegaba a 4.5:1 sobre su fondo (4.3, 4.35,
-   3.1 y 4.4): se oscurece (5.6, 5.3, 6.1 y 5.3). La X pasa de 20 a 24 px. sonner inyecta su hoja
-   después de esta: `body` le gana en especificidad. En oscuro ya pasan (6.6 a 12.3).
+   3.1 y 4.4): se oscurece (5.6, 5.3, 6.1 y 5.3). La X pasa de 20 a 24 px y, con puntero grueso,
+   su área táctil llega a 44 px sin cambiar el dibujo. sonner inyecta su hoja después de esta:
+   `body` le gana en especificidad. En oscuro ya pasan (6.6 a 12.3).
    ============================================================================================== */
 body [data-sonner-toaster][data-sonner-theme='light'] {
   --success-text: hsl(140, 100%, 23%);
@@ -1137,6 +1138,12 @@ body [data-sonner-toaster][data-sonner-theme='light'] {
   --error-text: hsl(360, 100%, 40%);
 }
 body [data-sonner-toast][data-styled='true'] [data-close-button] { width: 24px; height: 24px; }
+@media (pointer: coarse) {
+  body [data-sonner-toast][data-styled='true'] [data-close-button]::after {
+    /* inset se mide desde el borde interior: 22 px + 2 × 11 = 44 px. */
+    content: ''; position: absolute; inset: -11px;
+  }
+}
 
 /* ==============================================================================================
    Preferencias del sistema
