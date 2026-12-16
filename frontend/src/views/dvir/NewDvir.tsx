@@ -459,7 +459,7 @@ export default function NewDvir({ onExit, onShowForm }: {
   onShowForm: () => void
 }) {
   const qc = useQueryClient()
-  const { navigate, openDvir } = useNav()
+  const { navigate, openDvir, setLeaveGuard } = useNav()
   // Fase: 'start' | índice de paso | 'review' | 'done'
   const [phase, setPhase] = useState<'start' | number | 'review' | 'done'>('start')
   const [run, setRun] = useState<WalkaroundRun | null>(null)
@@ -495,6 +495,23 @@ export default function NewDvir({ onExit, onShowForm }: {
     shownPhase.current = phase
     headRef.current?.focus()
   }, [phase])
+
+  // A mitad de una corrida (un paso o la revisión), salir pregunta primero:
+  // el menú, el buscador, el perfil de una unidad o cerrar la pestaña. La
+  // corrida queda "In progress" y no se puede seguir desde la web.
+  const inRun = run != null && phase !== 'start' && phase !== 'done'
+  const runUnit = run?.unit ?? ''
+  useEffect(() => {
+    if (!inRun) return
+    setLeaveGuard({
+      title: 'Leave without submitting?',
+      body: `The inspection of unit ${runUnit} isn’t submitted, so it isn’t a DVIR. `
+        + 'It stays under “In progress” and can’t be finished from here.',
+      confirmLabel: 'Leave without submitting',
+      cancelLabel: 'Stay',
+    })
+    return () => setLeaveGuard(null)
+  }, [inRun, runUnit, setLeaveGuard])
 
   // dvir.inspect (D8): arrancar, subir fotos, enviar y cancelar. Sin él (el
   // viewer) la pantalla solo muestra el formulario activo y las abiertas.
@@ -748,6 +765,8 @@ export default function NewDvir({ onExit, onShowForm }: {
       }
       qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
       qc.invalidateQueries({ queryKey: ['unit-odometer', run.unit] })
+      // El primer DVIR completa "Do your first DVIR" del onboarding.
+      qc.invalidateQueries({ queryKey: ['setup-status'] })
       // El DVIR nuevo entra en la lista DVIRs y sus defectos en Defects, el
       // perfil, el cajón, Fleet y el Dashboard (4.2: open-defects,
       // defect-stats, db-defects, unit-open-defects, unit-tires, fleet y
@@ -1068,7 +1087,7 @@ export default function NewDvir({ onExit, onShowForm }: {
         <div className="dvx-new-col">
           <div className="wk-runhead">
             {runTop('review')}
-            <h1 ref={headRef} tabIndex={-1} className="fx-h1">Review &amp; submit</h1>
+            <h1 ref={headRef} tabIndex={-1} className="fx-h1">Review &amp; sign</h1>
           </div>
           <div className="dvr-note dvr-runfor">
             <Icon name="driver" size={18} />
@@ -1134,7 +1153,7 @@ export default function NewDvir({ onExit, onShowForm }: {
               Back
             </Btn>
             <Btn kind="ink" disabled={runClosed} loading={busy} onClick={doSubmit}>
-              {busy ? 'Submitting…' : 'Sign off & submit'}
+              {busy ? 'Submitting…' : 'Sign & submit DVIR'}
             </Btn>
           </div>
         </div>
@@ -1191,6 +1210,9 @@ export default function NewDvir({ onExit, onShowForm }: {
                 backToStart()
               }}>
                 New DVIR
+              </Btn>
+              <Btn kind="quiet" icon={<Icon name="chevronsLeft" size={18} />} onClick={onExit}>
+                Back to DVIRs
               </Btn>
             </div>
           </div>

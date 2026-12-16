@@ -27,7 +27,7 @@ export const GUIDES: Guide[] = [
       'Open DVIR and press "New DVIR" (best on a phone or tablet). Pick the unit and the driver, then press "Start inspection".',
       'One step per screen: take the photo where required, mark OK or Defect. A defect asks for a note.',
       'The odometer step feeds cost-per-mile automatically; the signature closes the inspection.',
-      'Review and press "Sign off & submit": the DVIR shows up in DVIR → DVIRs, and every defect enters the Defects backlog with its photos already attached.',
+      'On "Review & sign", press "Sign & submit DVIR": the DVIR shows up in DVIR → DVIRs, and every defect enters the Defects backlog with its photos already attached.',
     ],
     tip: 'Photos are the anti "pencil-whipping": each step documents that the inspection actually happened.',
   },
