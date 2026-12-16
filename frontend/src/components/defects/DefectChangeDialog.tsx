@@ -2,7 +2,8 @@
 // Sirve para un grupo de re-reportes, para "Close all for this unit" y para
 // deshacer un cierre. La nota es obligatoria; los errores del backend (400,
 // 404, 409) se ven tal cual. Si otra persona cambió algo al mismo tiempo
-// (`skipped`), avisa y la lista se refresca.
+// (`skipped`), avisa. El diálogo se cierra apenas responde el servidor: la
+// lista cambia en el momento y las recargas siguen de fondo.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { closeDefects, reopenDefects, type DefectResolution } from '../../api'
@@ -10,11 +11,13 @@ import { RESOLUTIONS, invalidateDefectQueries, resolutionLabel } from '../../app
 import { notifyOk, notifyWarn } from '../../toast'
 import Modal from '../Modal'
 import { Btn } from '../cockpit'
+import { applyClosed, applyReopened } from './defectCache'
 import type { DefectChange } from './defectChange'
 import '../../styles/defects-app.css'
 
 const NOTE_MAX = 2000
 const SHOWN_LINES = 6
+const SHOWN_ALSO = 3
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 const NOTE_HELP: Record<DefectResolution | '', string> = {
@@ -26,10 +29,17 @@ const NOTE_HELP: Record<DefectResolution | '', string> = {
 
 const noop = () => {}
 
+/** El texto del error para la persona: sin red, uno claro; del backend, tal cual. */
+function errorText(err: unknown): string {
+  // fetch sin red falla con TypeError ("Failed to fetch"): no dice nada útil.
+  if (err instanceof TypeError) return 'Couldn’t reach Rigsmith. Check your connection and try again.'
+  return err instanceof Error && err.message ? err.message : 'Something went wrong. Try again.'
+}
+
 export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
   change: DefectChange
   onClose: () => void
-  /** Dónde va el foco si el botón que abrió el diálogo ya no está (el grupo se cerró). */
+  /** Dónde va el foco cuando el botón que abrió el diálogo ya no está (el grupo se cerró). */
   fallbackFocus?: () => HTMLElement | null
 }) {
   const qc = useQueryClient()
@@ -42,6 +52,14 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
   const rootRef = useRef<HTMLFormElement>(null)
   const fallbackRef = useRef(fallbackFocus)
   useEffect(() => { fallbackRef.current = fallbackFocus }, [fallbackFocus])
+  // Quien abrió el diálogo, tomado una sola vez (antes de que el foco entre).
+  const [opener] = useState<HTMLElement | null>(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  // Después de un cambio hecho, el foco va al respaldo: el botón que lo abrió sale de la lista.
+  const done = useRef(false)
+  // Un intento anterior pudo haber entrado aunque fallara la respuesta.
+  const failedBefore = useRef(false)
+  const restoreTimer = useRef<number | null>(null)
   const uid = useId()
   const id = (s: string) => `${uid}-${s}`
 
@@ -49,9 +67,14 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
   const noteMissing = !note.trim()
 
   // Foco inicial en el primer control, Tab atrapado en el diálogo y, al
-  // cerrar, el foco vuelve a quien lo abrió (o al respaldo si ya no está).
+  // cerrar, el foco vuelve a quien lo abrió (o al respaldo).
   useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // En desarrollo (StrictMode) el efecto corre dos veces: la vuelta del foco
+    // que agendó el primer desmontaje no tiene que pasar.
+    if (restoreTimer.current !== null) {
+      window.clearTimeout(restoreTimer.current)
+      restoreTimer.current = null
+    }
     const modal = rootRef.current?.closest<HTMLElement>('.modal') ?? null
     modal?.querySelector<HTMLElement>(isClose ? 'input[type="radio"]' : 'textarea')?.focus()
     const onKey = (e: KeyboardEvent) => {
@@ -74,13 +97,16 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('keydown', onKey)
-      // Después de pintar: la lista ya se refrescó sin el grupo cerrado.
-      window.setTimeout(() => {
-        if (opener && opener.isConnected) opener.focus()
-        else fallbackRef.current?.()?.focus()
+      // Después de pintar la lista nueva.
+      restoreTimer.current = window.setTimeout(() => {
+        restoreTimer.current = null
+        requestAnimationFrame(() => {
+          if (!done.current && opener && opener.isConnected) opener.focus()
+          else (fallbackRef.current?.() ?? (opener?.isConnected ? opener : null))?.focus()
+        })
       }, 0)
     }
-  }, [isClose])
+  }, [isClose, opener])
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -100,20 +126,32 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
     try {
       if (isClose) {
         const r = await closeDefects(change.ids, resolution as DefectResolution, note.trim())
-        if (r.closed.length > 0) notifyOk(`Closed as ${resolutionLabel(r.resolution)}`, `${change.unit} · ${what}`)
-        warnSkipped(r.skipped.length, r.closed.length, 'closed')
+        await applyClosed(qc, change.groups, r)
+        if (r.closed.length > 0) notifyOk(`Closed: ${resolutionLabel(r.resolution)}`, `${change.unit} · ${what}`)
+        warnSkipped(r.skipped.length, r.closed.length, 'closed', failedBefore.current)
       } else {
         const r = await reopenDefects(change.ids, note.trim())
+        await applyReopened(qc, r)
         if (r.reopened.length > 0) notifyOk('Reopened', `${change.unit} · ${what}`)
-        warnSkipped(r.skipped.length, r.reopened.length, 'reopened')
+        warnSkipped(r.skipped.length, r.reopened.length, 'reopened', failedBefore.current)
       }
-      await invalidateDefectQueries(qc)
+      done.current = true
       onClose()
+      // El resto (Fleet, el perfil, la tarjeta del Dashboard…) se recarga de fondo.
+      void invalidateDefectQueries(qc)
     } catch (err) {
-      // El mensaje del backend va tal cual. Una tanda pudo haber entrado: se refresca igual.
-      setError(err instanceof Error ? err.message : 'Something went wrong. Try again.')
+      // Una tanda pudo haber entrado: se refresca igual.
+      failedBefore.current = true
+      setError(errorText(err))
       void invalidateDefectQueries(qc)
       setBusy(false)
+      // Si el foco quedó fuera del diálogo, vuelve al botón de enviar.
+      requestAnimationFrame(() => {
+        const form = rootRef.current
+        if (form && !form.contains(document.activeElement)) {
+          form.querySelector<HTMLElement>('button[type="submit"]')?.focus()
+        }
+      })
     }
   }
 
@@ -124,6 +162,7 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
   const shown = change.lines.slice(0, SHOWN_LINES)
   const more = change.lines.length - shown.length
   const many = change.lines.length > 1
+  const also = !many ? (change.also ?? []) : []
 
   const title = !isClose ? 'Reopen defect'
     : change.scope === 'unit' ? `Close all for ${change.unit}` : 'Close defect'
@@ -132,7 +171,7 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
 
   return (
     <Modal title={title} className="fx-modal dfa-modal" width={520} onClose={busy ? noop : onClose}
-      describedBy={id('target')}>
+      describedBy={id('target')} closeLabel="Cancel">
       <form ref={rootRef} className="dfa-dialog" onSubmit={submit} noValidate>
         <div className="dfa-target" id={id('target')}>
           <span className="dfa-target-unit">{change.unit}</span>
@@ -140,6 +179,12 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
             {shown.map((l, i) => <li key={i}>{l}</li>)}
           </ul>
           {more > 0 && <span className="dfa-target-more">and {more} more</span>}
+          {also.length > 0 && (
+            <span className="dfa-target-more">
+              Also reported: {also.slice(0, SHOWN_ALSO).join('; ')}
+              {also.length > SHOWN_ALSO ? `; and ${also.length - SHOWN_ALSO} more` : ''}
+            </span>
+          )}
           {change.reports > change.lines.length && (
             <span className="dfa-target-more">
               {isClose
@@ -155,12 +200,13 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
             <legend className="fx-field-label">How was it resolved?</legend>
             {RESOLUTIONS.map((r) => (
               <label key={r.value} className="dfa-choice">
-                {/* Nombre: solo la opción; la ayuda va como descripción. */}
+                {/* Nombre: solo la opción; la ayuda va como descripción. Mientras
+                    se envía no se deshabilita (el foco se perdería): se ignora. */}
                 <input type="radio" name={id('resolution')} value={r.value}
-                  checked={resolution === r.value} disabled={busy}
+                  checked={resolution === r.value} aria-disabled={busy || undefined}
                   aria-labelledby={id(`label-${r.value}`)}
                   aria-describedby={id(`help-${r.value}`)}
-                  onChange={() => setResolution(r.value)} />
+                  onChange={() => { if (!busy) setResolution(r.value) }} />
                 <span className="dfa-choice-label" id={id(`label-${r.value}`)}>{r.label}</span>
                 <span className="dfa-choice-help" id={id(`help-${r.value}`)}>{r.help}</span>
               </label>
@@ -172,7 +218,7 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
         <div className="fx-field">
           <label className="fx-field-label" htmlFor={id('note')}>Note (required)</label>
           <textarea id={id('note')} className="fx-textarea" rows={4} maxLength={NOTE_MAX}
-            value={note} disabled={busy} aria-required="true"
+            value={note} readOnly={busy} aria-required="true"
             aria-invalid={noteError ? true : undefined}
             aria-describedby={[id('help'), noteError ? id('note-err') : '', id('count')].filter(Boolean).join(' ')}
             onChange={(e) => setNote(e.target.value)} />
@@ -198,8 +244,17 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
   )
 }
 
-function warnSkipped(skipped: number, done: number, verb: 'closed' | 'reopened') {
+function warnSkipped(skipped: number, done: number, verb: 'closed' | 'reopened', failedBefore: boolean) {
   if (skipped === 0) return
+  if (failedBefore) {
+    // Lo saltado puede venir del intento que falló: no se culpa a nadie.
+    if (done === 0) notifyWarn(`Already ${verb}`, 'Nothing else to change. The list is up to date now.')
+    else {
+      notifyWarn(`Some were already ${verb}`,
+        `${skipped} ${skipped === 1 ? 'report was' : 'reports were'} already ${verb}. The list is up to date now.`)
+    }
+    return
+  }
   if (done === 0) {
     notifyWarn('Nothing changed', `Someone else already ${verb} ${skipped === 1 ? 'it' : 'these'}. The list is up to date now.`)
   } else {

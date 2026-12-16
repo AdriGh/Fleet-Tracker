@@ -1,7 +1,7 @@
 // Qué se cierra o se reabre desde el diálogo (DefectChangeDialog): un grupo de
 // re-reportes, todos los grupos de la app de una unidad o un cierre entero.
 import type { Defect } from '../../api'
-import { groupIds } from '../../appDefects'
+import { defectText, groupIds } from '../../appDefects'
 
 export type DefectChange = {
   mode: 'close' | 'reopen'
@@ -14,26 +14,38 @@ export type DefectChange = {
   lines: string[]
   /** Reportes en total (la suma de los ×N). */
   reports: number
+  /** Las filas de los grupos: con ellas la lista cambia sin esperar la recarga. */
+  groups: Defect[]
+  /** Un solo grupo: lo que dijeron sus otros reportes, si no es lo mismo que la línea. */
+  also?: string[]
 }
 
-const line = (d: Defect) => d.detail || d.dvir_type || 'Defect'
+/** El texto de un grupo en una línea, sin la categoría repetida. */
+export const changeLine = (d: Defect) => defectText(d.detail) || d.dvir_type || 'Defect'
 
 /** "Close…" de un grupo: todos sus reportes abiertos. */
-export function closeGroupChange(unit: string, d: Defect): DefectChange {
-  return { mode: 'close', scope: 'group', unit, ids: groupIds(d), lines: [line(d)], reports: d.reports ?? 1 }
+export function closeGroupChange(unit: string, d: Defect, also: string[] = []): DefectChange {
+  return {
+    mode: 'close', scope: 'group', unit, ids: groupIds(d), lines: [changeLine(d)],
+    reports: d.reports ?? 1, groups: [d], also,
+  }
 }
 
-/** "Close all for this unit": todos los grupos de la app abiertos de la unidad. */
+/** "Close all for this unit…": todos los grupos de la app abiertos de la unidad. */
 export function closeUnitChange(unit: string, groups: Defect[]): DefectChange {
   return {
     mode: 'close', scope: 'unit', unit,
     ids: groups.flatMap(groupIds),
-    lines: groups.map(line),
+    lines: groups.map(changeLine),
     reports: groups.reduce((s, d) => s + (d.reports ?? 1), 0),
+    groups,
   }
 }
 
-/** "Reopen…" de una fila Resolved de defect-stats: sus ids ya son el cierre entero. */
-export function reopenChange(d: Defect): DefectChange {
-  return { mode: 'reopen', scope: 'group', unit: d.unit, ids: groupIds(d), lines: [line(d)], reports: d.reports ?? 1 }
+/** "Reopen…" de una fila Resolved: sus ids ya son el cierre entero. */
+export function reopenChange(d: Defect, unit: string = d.unit, also: string[] = []): DefectChange {
+  return {
+    mode: 'reopen', scope: 'group', unit, ids: groupIds(d), lines: [changeLine(d)],
+    reports: d.reports ?? 1, groups: [d], also,
+  }
 }
