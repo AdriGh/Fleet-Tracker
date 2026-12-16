@@ -14,11 +14,11 @@
 // dvir.inspect, por un chofer elegido del roster ("Entered by" = quien lo
 // carga). Cancelar es de verdad (no hace un DVIR), el envío se puede repetir
 // sin duplicar y los 400, 403 y 409 se muestran con el texto del backend.
-import { Fragment, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  authStatus, cancelWalkaround, errorStatus, getActiveWorkflow, listDvirRoster,
-  listFleet, recentWalkarounds, startWalkaround, submitWalkaround,
+  authStatus, cancelWalkaround, errorStatus, getActiveWorkflow, getWalkaround,
+  listDvirRoster, listFleet, recentWalkarounds, startWalkaround, submitWalkaround,
   uploadWalkstepPhoto,
   type DvirRosterDriver, type TireRating, type UnitLayout, type WalkaroundRecent,
   type WalkaroundRun, type WalkaroundStatus, type WalkStep,
@@ -56,7 +56,7 @@ const TYPE_HINT: Record<WalkStep['type'], string> = {
   photo: 'Take a photo of this zone, then mark it.',
   check: 'Inspect and mark it. Add a photo if something looks off.',
   read: 'Enter the reading from the dash.',
-  sign: 'Sign with your finger to close the inspection.',
+  sign: 'Sign with your finger or the mouse to close the inspection.',
   tires: 'Walk the unit tire by tire: tap one on the diagram or use Next tire.',
 }
 
@@ -357,44 +357,93 @@ function DriverPicker({
 }
 
 // ---- Firma: canvas con pointer events (dedo y mouse) ----------------------
-function SignPad({ padRef, onStroke }: {
-  padRef: React.RefObject<HTMLCanvasElement | null>
-  onStroke: () => void
+// Los trazos viven en el estado de la página (por paso): al volver al paso
+// la firma se redibuja, y lo que se sube sale de los trazos, nunca de un
+// canvas en blanco.
+type Stroke = { x: number; y: number }[]
+const SIGN_W = 640
+const SIGN_H = 240
+
+function paintSignature(c: HTMLCanvasElement, strokes: Stroke[]) {
+  const ctx = c.getContext('2d')
+  if (!ctx) return
+  ctx.clearRect(0, 0, c.width, c.height)
+  ctx.lineWidth = 3.5
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = '#18181b'
+  for (const line of strokes) {
+    if (line.length === 0) continue
+    ctx.beginPath()
+    ctx.moveTo(line[0].x, line[0].y)
+    for (const p of line.slice(1)) ctx.lineTo(p.x, p.y)
+    ctx.stroke()
+  }
+}
+
+/** Hay firma: al menos un trazo (un toque suelto no cuenta). */
+const isSigned = (strokes: Stroke[] | undefined) =>
+  (strokes ?? []).some((line) => line.length > 1)
+
+async function signatureBlob(strokes: Stroke[]): Promise<Blob | null> {
+  const c = document.createElement('canvas')
+  c.width = SIGN_W
+  c.height = SIGN_H
+  paintSignature(c, strokes)
+  return new Promise((res) => c.toBlob(res, 'image/png'))
+}
+
+function SignPad({ strokes, onStrokes, describedBy }: {
+  strokes: Stroke[]
+  onStrokes: (strokes: Stroke[]) => void
+  describedBy: string
 }) {
-  const drawing = useRef(false)
+  const ref = useRef<HTMLCanvasElement | null>(null)
+  const line = useRef<Stroke | null>(null)
+  useEffect(() => {
+    if (ref.current) paintSignature(ref.current, strokes)
+  }, [strokes])
   const pos = (e: React.PointerEvent, c: HTMLCanvasElement) => {
     const r = c.getBoundingClientRect()
     return { x: (e.clientX - r.left) * (c.width / r.width),
              y: (e.clientY - r.top) * (c.height / r.height) }
   }
+  const end = () => {
+    if (line.current) onStrokes([...strokes, line.current])
+    line.current = null
+  }
   return (
     <canvas
-      ref={padRef}
+      ref={ref}
       className="wk-signpad"
-      width={640} height={240}
+      width={SIGN_W} height={SIGN_H}
+      role="img"
+      aria-label={isSigned(strokes) ? 'Signature pad, signed' : 'Signature pad, empty'}
+      aria-describedby={describedBy}
       onPointerDown={(e) => {
-        const c = padRef.current
+        const c = ref.current
         if (!c) return
         c.setPointerCapture(e.pointerId)
-        drawing.current = true
-        const ctx = c.getContext('2d')!
-        const p = pos(e, c)
-        ctx.lineWidth = 3.5
-        ctx.lineCap = 'round'
-        ctx.lineJoin = 'round'
-        ctx.strokeStyle = '#18181b'
-        ctx.beginPath()
-        ctx.moveTo(p.x, p.y)
+        line.current = [pos(e, c)]
       }}
       onPointerMove={(e) => {
-        const c = padRef.current
-        if (!c || !drawing.current) return
-        const ctx = c.getContext('2d')!
+        const c = ref.current
+        if (!c || !line.current) return
         const p = pos(e, c)
+        const prev = line.current[line.current.length - 1]
+        line.current.push(p)
+        const ctx = c.getContext('2d')
+        if (!ctx) return
+        ctx.lineWidth = 3.5
+        ctx.lineCap = 'round'
+        ctx.strokeStyle = '#18181b'
+        ctx.beginPath()
+        ctx.moveTo(prev.x, prev.y)
         ctx.lineTo(p.x, p.y)
         ctx.stroke()
       }}
-      onPointerUp={() => { drawing.current = false; onStroke() }}
+      onPointerUp={end}
+      onPointerCancel={end}
     />
   )
 }
@@ -415,7 +464,10 @@ export default function WalkaroundPage({ onNavigate }: {
   // D8: el chofer se elige del roster; el nombre viaja tal cual vino.
   const [driverName, setDriverName] = useState('')
   const [busy, setBusy] = useState(false)
-  const [sigDrawn, setSigDrawn] = useState(false)
+  // Firma: los trazos por paso y los que ya subieron (los mismos = no se
+  // vuelve a subir; otros = se firmó de nuevo).
+  const [sigStrokes, setSigStrokes] = useState<Record<number, Stroke[]>>({})
+  const [sigSent, setSigSent] = useState<Record<number, Stroke[]>>({})
   const [startProblem, setStartProblem] = useState<RunProblem | null>(null)
   const [runProblem, setRunProblem] = useState<{
     p: RunProblem; action: 'submit' | 'cancel' | 'photo'
@@ -423,7 +475,6 @@ export default function WalkaroundPage({ onNavigate }: {
   const [cancelTarget, setCancelTarget] = useState<{
     id: number; unit: string; driver: string; current: boolean
   } | null>(null)
-  const padRef = useRef<HTMLCanvasElement | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const recentHeadRef = useRef<HTMLHeadingElement | null>(null)
   const uid = useId()
@@ -504,7 +555,8 @@ export default function WalkaroundPage({ onNavigate }: {
       setStates({})
       setTireDrafts({})
       setTireCursor({})
-      setSigDrawn(false)
+      setSigStrokes({})
+      setSigSent({})
       setRunProblem(null)
       setCancelTarget(null)
       setPhase(0)
@@ -527,6 +579,40 @@ export default function WalkaroundPage({ onNavigate }: {
     setCancelTarget(null)
     setPhase('start')
     qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
+  }
+
+  /** Las fotos de cada paso como las cuenta el server (tras un 400 del
+   * envío): una firma que no llegó se borra del pad y hay que volver a
+   * firmar, como en la app. */
+  async function syncCounts(r: WalkaroundRun) {
+    let fresh: WalkaroundRun
+    try {
+      fresh = await getWalkaround(r.id)
+    } catch {
+      return
+    }
+    const lost = fresh.steps
+      .filter((s) => s.type === 'sign' && s.photos === 0 && st(s.id).photos > 0)
+      .map((s) => s.id)
+    setStates((all) => {
+      const out = { ...all }
+      for (const s of fresh.steps) {
+        const cur = all[s.id] ?? { verdict: '', value: '', note: '', photos: 0 }
+        if (typeof s.photos === 'number' && s.photos !== cur.photos) {
+          out[s.id] = { ...cur, photos: s.photos }
+        }
+      }
+      return out
+    })
+    if (lost.length) {
+      const drop = (all: Record<number, Stroke[]>) => {
+        const out = { ...all }
+        for (const id of lost) delete out[id]
+        return out
+      }
+      setSigStrokes(drop)
+      setSigSent(drop)
+    }
   }
 
   // Una foto o la firma que el backend rechaza porque la corrida ya está
@@ -552,15 +638,17 @@ export default function WalkaroundPage({ onNavigate }: {
     }
   }
 
-  // La firma se sube al pasar de paso (no en cada trazo).
+  // La firma se sube al pasar de paso (no en cada trazo), desde los trazos.
+  // Si ya subió esa misma firma no se sube otra vez; firmada de nuevo, sí.
   async function uploadSignature(step: WalkStep): Promise<boolean> {
-    const c = padRef.current
-    if (!c || !sigDrawn) return st(step.id).photos > 0
-    const blob: Blob | null = await new Promise((res) => c.toBlob(res, 'image/png'))
+    const strokes = sigStrokes[step.id]
+    if (!isSigned(strokes)) return st(step.id).photos > 0
+    if (strokes === sigSent[step.id] && st(step.id).photos > 0) return true
+    const blob = await signatureBlob(strokes!)
     if (!blob) return false
     await uploadWalkstepPhoto(step.id, blob, 'signature.png')
     patch(step.id, { photos: st(step.id).photos + 1 })
-    setSigDrawn(false)
+    setSigSent((all) => ({ ...all, [step.id]: strokes! }))
     return true
   }
 
@@ -578,7 +666,7 @@ export default function WalkaroundPage({ onNavigate }: {
     if (step.type === 'read' && step.required
       && !(Number(s.value) > 0)) return false
     if (step.type === 'sign' && step.required
-      && !sigDrawn && s.photos === 0) return false
+      && !isSigned(sigStrokes[step.id]) && s.photos === 0) return false
     return true
   }
 
@@ -647,6 +735,9 @@ export default function WalkaroundPage({ onNavigate }: {
       void invalidateDefectQueries(qc)
     } catch (e) {
       setRunProblem({ p: problemOf(e, run), action: 'submit' })
+      // Un 400 ("Step N …: signature is missing."): los conteos de la
+      // pantalla pueden estar viejos; se leen del server.
+      if (errorStatus(e) === 400) await syncCounts(run)
     } finally {
       setBusy(false)
     }
@@ -1162,12 +1253,22 @@ export default function WalkaroundPage({ onNavigate }: {
 
       {step.type === 'sign' && (
         <div className="wk-signwrap">
-          <SignPad padRef={padRef} onStroke={() => setSigDrawn(true)} />
-          <button className="btn-link" onClick={() => {
-            const c = padRef.current
-            c?.getContext('2d')?.clearRect(0, 0, c.width, c.height)
-            setSigDrawn(false)
-          }}>Clear</button>
+          <SignPad strokes={sigStrokes[step.id] ?? []} describedBy={`${uid}-sign`}
+            onStrokes={(x) => setSigStrokes((all) => ({ ...all, [step.id]: x }))} />
+          <div className="dvr-signfoot">
+            <p className="dvr-field-help" id={`${uid}-sign`} role="status">
+              {isSigned(sigStrokes[step.id]) ? 'Signed.'
+                : state.photos > 0 ? 'Your signature is saved.'
+                  : 'Not signed yet. Draw your signature in the box.'}
+            </p>
+            <Btn kind="quiet" size="sm" className="dvr-t44"
+              icon={<Icon name="refresh" size={16} />}
+              aria-label="Clear signature"
+              disabled={!isSigned(sigStrokes[step.id]) || busy}
+              onClick={() => setSigStrokes((all) => ({ ...all, [step.id]: [] }))}>
+              Clear
+            </Btn>
+          </div>
         </div>
       )}
 

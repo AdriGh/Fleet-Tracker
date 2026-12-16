@@ -214,3 +214,6 @@
 /* ---- Walkaround y Driver Workflows: solo lectura, firma, foto ocupada y foco ------------- */
 .dvr-wf-ro { margin: var(--s-3) var(--s-3) 0; }
 .wf-toggle:disabled { opacity: 0.55; cursor: default; }
+/* Debajo del pad: si hay firma (role="status") y "Clear" de 44 px. */
+.dvr-signfoot { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); width: 100%; }
+.dvr-signfoot .dvr-field-help { flex: 1 1 auto; font-size: var(--t-14); }

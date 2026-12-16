@@ -3352,6 +3352,14 @@ export async function submitWalkaround(
 
 // Cancelar no hace un DVIR. Solo quien la arrancó (403); 409 si ya se envió;
 // una ya cancelada o abandonada vuelve 200 (sirve reintentar).
+// La corrida como la ve el server (fotos por paso incluidas): tras un 400
+// del envío, para no seguir con conteos viejos (una firma que no llegó).
+export async function getWalkaround(runId: number): Promise<WalkaroundRun> {
+  const res = await fetch(`/api/walkarounds/${runId}`)
+  if (!res.ok) throw await apiError(res)
+  return res.json()
+}
+
 export async function cancelWalkaround(runId: number): Promise<WalkaroundRun> {
   const res = await fetch(`/api/walkarounds/${runId}/cancel`, { method: 'POST' })
   if (!res.ok) throw await apiError(res)
