@@ -1121,7 +1121,10 @@ def test_group_of_is_the_whole_group():
         big_ids = sorted((d.id for d in big), reverse=True)
         s.commit()
     try:
-        assert group(big_ids[-1]) == big_ids
+        # Entero, en el orden que sea: lo que se prueba es el tope, y el
+        # detalle ordena los ids por su cuenta.
+        got = group(big_ids[-1])
+        assert sorted(got, reverse=True) == big_ids, (len(got), len(big_ids))
     finally:
         with db.SessionLocal() as s:
             s.query(db.Defect).filter(db.Defect.id.in_(big_ids)).delete(
