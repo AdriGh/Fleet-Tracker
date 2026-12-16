@@ -908,7 +908,8 @@ export default function DefectsPage() {
                                   <span className="dfa-unit-chips">
                                     {r.app.length > 0 && (
                                       <Pill tone="outline" size="sm"
-                                        title={`${r.app.length} reported in walkarounds in the Rigsmith app`}>
+                                        title={r.app.length === 1 ? '1 reported in a DVIR in the Rigsmith app'
+                                          : `${r.app.length} reported in DVIRs in the Rigsmith app`}>
                                         <span aria-hidden="true">App {r.app.length}</span>
                                         <span className="sr-only">
                                           {r.app.length === 1
