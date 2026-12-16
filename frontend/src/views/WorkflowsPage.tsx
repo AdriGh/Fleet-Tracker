@@ -4,10 +4,11 @@ import {
   activateWorkflow, createWorkflow, deleteWorkflow, getWorkflow,
   listWorkflowCategories, listWorkflows, updateWorkflow,
   type Workflow, type WorkflowStepInput, type WorkflowStepType,
+  type WorkflowSummary,
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
 import { Badge, Button } from '../components/ds'
-import { Btn } from '../components/cockpit'
+import { Btn, ConfirmDialog } from '../components/cockpit'
 import '../styles/dvir-f2.css'
 
 // Editor de workflows del driver (v2.15, elemento 03 del board — el moat).
@@ -151,6 +152,7 @@ export default function WorkflowsPage() {
   const [wid, setWid] = useState<number | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [selKey, setSelKey] = useState<number | null>(null)
+  const [askDelete, setAskDelete] = useState(false)
   // Qué versión del server está cargada en el borrador: al cambiar (otro
   // workflow, o refetch tras guardar) se recarga; un refetch de fondo con el
   // mismo updated_at NO pisa lo que el manager está editando.
@@ -219,14 +221,23 @@ export default function WorkflowsPage() {
       { type: 'sign', label: 'Driver signature', required: true, category: '' },
     ]),
     onSuccess: (created) => {
-      invalidate()
+      // El nuevo entra ya en la lista en caché: con la lista vieja, el efecto
+      // de selección no lo encontraba y volvía al activo (y Save o Delete
+      // caían sobre el activo).
+      qc.setQueryData<WorkflowSummary[]>(['workflows'], (list) => (
+        !list || list.some((w) => w.id === created.id) ? list : [...list, {
+          id: created.id, name: created.name, active: created.active,
+          n_steps: created.steps.length, updated_at: created.updated_at,
+        }]))
+      qc.setQueryData(['workflow', created.id], created)
       setWid(created.id)
+      invalidate()
       notifyOk('Workflow created', 'Name it and add your steps.')
     },
     onError: (e) => notifyErr('Could not create the workflow', e),
   })
   const deleteM = useMutation({
-    mutationFn: () => deleteWorkflow(wid as number),
+    mutationFn: (id: number) => deleteWorkflow(id),
     onSuccess: () => { setWid(null); invalidate(); notifyOk('Workflow deleted') },
     onError: (e) => notifyErr('Could not delete the workflow', e),
   })
@@ -241,6 +252,10 @@ export default function WorkflowsPage() {
 
   const summary = summaries?.find((w) => w.id === wid)
   const selStep = draft?.steps.find((s) => s.key === selKey) ?? null
+  // Al borrar el activo, el backend activa el de id más bajo que queda.
+  const fallback = summary?.active
+    ? [...(summaries ?? [])].filter((w) => w.id !== summary.id).sort((a, b) => a.id - b.id)[0]
+    : undefined
 
   const patchStep = (key: number, patch: Partial<DraftStep>) => {
     setDraft((d) => d && ({
@@ -361,14 +376,12 @@ export default function WorkflowsPage() {
                 + New
               </Button>
               <Button size="sm" variant="ghost"
-                disabled={(summaries?.length ?? 0) < 2}
+                disabled={(summaries?.length ?? 0) < 2 || wid == null}
                 title={(summaries?.length ?? 0) < 2
                   ? 'Your fleet needs at least one workflow'
                   : 'Delete this workflow'}
                 loading={deleteM.isPending}
-                onClick={() => {
-                  if (window.confirm('Delete this workflow?')) deleteM.mutate()
-                }}>
+                onClick={() => setAskDelete(true)}>
                 Delete
               </Button>
               <Button size="sm" variant="primary"
@@ -587,6 +600,30 @@ export default function WorkflowsPage() {
           </div>
         </aside>
       </div>
+      <ConfirmDialog
+        open={askDelete && summary != null}
+        title={`Delete “${summary?.name ?? ''}”?`}
+        body={summary?.active ? (
+          <p className="dvr-what">
+            It&rsquo;s the active form: walkarounds started from now on use
+            {fallback ? <> <b>{fallback.name}</b></> : ' another workflow'}{' '}
+            instead. This can&rsquo;t be undone.
+          </p>
+        ) : (
+          <p className="dvr-what">
+            Drivers don&rsquo;t use it now. This can&rsquo;t be undone.
+          </p>
+        )}
+        confirmLabel="Delete workflow"
+        cancelLabel="Keep it"
+        tone="danger"
+        busy={deleteM.isPending}
+        onConfirm={async () => {
+          if (summary) await deleteM.mutateAsync(summary.id).catch(() => {})
+          setAskDelete(false)
+        }}
+        onCancel={() => setAskDelete(false)}
+      />
     </div>
   )
 }
