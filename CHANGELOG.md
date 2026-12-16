@@ -7,6 +7,58 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.26.0] - 2026-12-15
+
+Fase 1 de la fusión DVIR + walkaround: los defectos que el chofer reporta en
+el walkaround de la app llegan a la web del taller, agrupados y con cierre y
+reapertura, y el chofer ve en la app que el taller los recibió.
+
+### Agregado
+- **Defectos de la app en la web del taller.** Defects, el cajón y el perfil
+  de la unidad, Fleet y el Dashboard muestran los defectos del walkaround de
+  la app junto a los del ELD. Los re-reportes se agrupan por unidad (las
+  llantas por posición y el resto por texto) con ×N, quién y cuándo los
+  reportó, y *Also reported* con los otros textos del grupo.
+- **Cerrar y reabrir.** *Close…*, *Close all for this unit…* y *Reopen…*
+  (con `maint.edit`) piden la resolución (*Repaired*, *No repair needed* o
+  *Duplicate*) y una nota. *History* muestra los reportes, los cierres y las
+  reaperturas. *Closed app defects* deja reabrir lo cerrado.
+- **Aviso** la primera vez que aparecen los defectos viejos de la app, con
+  *Show them* y *Dismiss* (se descarta por navegador).
+- **Actualización sola:** Defects y el Dashboard consultan cada 60 s y al
+  volver a la pestaña, y recargan si algo cambió.
+- **App del chofer:** *Reported problems* sale agrupado, con "Reported,
+  waiting for the shop." y *Show N more*. My unit se recarga al volver de la
+  inspección, al traer la app al frente y al tirar para actualizar; si la
+  recarga falla, la unidad queda a la vista con una nota y *Try again*.
+- **API**, todo aditivo: `POST /api/defects/close`, `POST /api/defects/reopen`
+  y `GET /api/defects/{id}/events`. open-defects y defect-stats suman `id`,
+  `ids`, `source`, `reports`, `opened_at` y `demo`; Fleet suma
+  `demo_open_defects`.
+- **Script** `backend/scripts/count_app_defects.py`: cuenta por taller los
+  defectos de la app abiertos. Se corre antes de desplegar.
+
+### Cambiado
+- *Defects without a work order* (Dashboard) cuenta una vez cada grupo de la
+  app y avisa si le pueden faltar reportes.
+- El mapa y la tarjeta de llantas aclaran que la calificación es la del
+  último walkaround.
+- Un taller nuevo arranca la inspección sin pasar por Form: el Pre-trip se
+  siembra una sola vez, aunque lleguen pedidos a la vez.
+- Los toasts del tema claro pasan AA; su X mide 24 px y tiene 44 px de área
+  táctil con puntero grueso.
+
+### Corregido
+- `parse_signed_at` entiende la hora ISO del ELD, y en la hora que se repite
+  al atrasar el reloj gana el DVIR firmado más tarde.
+- Reimportar o borrar un día de DVIR con fotos en sus defectos da 409. El
+  lote se revisa con una sola consulta.
+
+### Migración
+- Alembic `a4f8c2e6b9d1`, encima de `f2a3b4c5d6e7`: agrega
+  `defect.resolution`, `defect.resolved_at` y la tabla `defect_event`, con su
+  espejo en `db._migrate` para el SQLite de desarrollo.
+
 ## [2.25.0] - 2026-12-15
 
 Rediseño de la app móvil con el mismo estilo fusión que la web. Solo cambia
