@@ -112,9 +112,14 @@
 }
 .dvx-note p { margin: 0; flex: 1 1 320px; }
 .dvx-note b { color: var(--ink); font-weight: 600; }
-.dvx-blocks .dvx-b-co { width: 22%; }
-.dvx-blocks .dvx-b-day { width: 20%; }
+/* Los porcentajes dejan lugar a la columna de acciones (128 px) aun a 1024. */
+.dvx-blocks .dvx-b-co { width: 20%; }
+.dvx-blocks .dvx-b-day { width: 12%; }
 .dvx-blocks .dvx-b-n { width: 12%; }
+/* Si la columna de una métrica es angosta, la flecha baja a otra línea en vez
+   de quedar cortada. */
+.dvx-blocks th[aria-sort] { white-space: normal; padding-left: 8px; }
+.dvx-blocks th .ck-sort { flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
 .dvx-blocks .dvx-b-act1 { width: 80px; }
 .dvx-blocks .dvx-b-act2 { width: 128px; }
 .dvx-blocks td { padding-top: 6px; padding-bottom: 6px; height: 57px; }
