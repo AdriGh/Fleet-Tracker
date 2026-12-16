@@ -8,6 +8,7 @@ import {
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
 import { usePerms } from '../perms'
+import { useNav, type LeaveGuard } from '../cockpit/nav'
 import { Btn, ConfirmDialog, Icon, PanelState, Pill, Switch } from '../components/cockpit'
 import '../styles/dvir-f2.css'
 import '../styles/dvir-f3.css'
@@ -156,7 +157,19 @@ const serialize = (name: string, steps: StepLike[]) =>
 const hasRequiredSign = (steps: StepLike[]) =>
   steps.some((s) => s.type === 'sign' && s.required)
 
-export default function WorkflowsPage() {
+// Salir del editor con cambios sin guardar (otra pestaña, otra sección, el
+// perfil de una unidad o New DVIR): se pregunta, como al cambiar de formulario.
+const LEAVE_FORM: LeaveGuard = {
+  title: 'Discard your changes?',
+  body: 'The changes to this form aren’t saved yet.',
+  confirmLabel: 'Discard changes',
+  cancelLabel: 'Keep editing',
+}
+
+export default function WorkflowsPage({ onDirtyChange }: {
+  /** La página DVIR lo usa para no cambiar de pestaña con las flechas. */
+  onDirtyChange?: (dirty: boolean) => void
+} = {}) {
   const qc = useQueryClient()
   // Guardar, crear, borrar y activar son de admin (el backend da 403 al
   // resto): sin settings.manage el editor queda de solo lectura.
@@ -218,6 +231,16 @@ export default function WorkflowsPage() {
     if (!draft || !wf || wf.id !== wid) return false
     return serialize(draft.name, draft.steps) !== serialize(wf.name, wf.steps)
   }, [draft, wf, wid])
+  const { setLeaveGuard } = useNav()
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+    if (!dirty) return
+    setLeaveGuard(LEAVE_FORM)
+    return () => {
+      setLeaveGuard(null)
+      onDirtyChange?.(false)
+    }
+  }, [dirty, setLeaveGuard, onDirtyChange])
 
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ['workflows'] })

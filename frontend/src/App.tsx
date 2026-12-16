@@ -10,11 +10,11 @@ import {
 } from './api'
 import { PermsContext, type Perms } from './perms'
 import { PLAN_FALLBACK, PlanContext, REQUIRED_PLAN, type Plan } from './plan'
-import { NavContext, navAlias, type NavApi, type NavIntent } from './cockpit/nav'
+import { NavContext, navAlias, type LeaveGuard, type NavApi, type NavIntent } from './cockpit/nav'
 import { accentOnFor } from './cockpit/color'
 import PlanGate from './components/PlanGate'
 import { notifyWarn } from './toast'
-import { Icon } from './components/cockpit'
+import { ConfirmDialog, Icon } from './components/cockpit'
 import Sidebar from './components/shell/Sidebar'
 import Palette, { type PaletteMode, type PalettePage } from './components/shell/Palette'
 import TipLayer from './components/shell/TipLayer'
@@ -240,19 +240,40 @@ export default function App() {
   // y cierra el drawer móvil.
   // 'walkaround' y 'workflows' (guías, onboarding, la `section` del backend)
   // llevan a DVIR: New DVIR y la pestaña Form (navAlias).
-  const navigate = useCallback((id: string, intent?: NavIntent) => {
+  // Guard de salida (cockpit/nav.ts): New DVIR a mitad o el editor de Form
+  // con cambios. Con guard, navegar o abrir un perfil pregunta primero.
+  const leaveGuard = useRef<LeaveGuard | null>(null)
+  const [leaving, setLeaving] = useState<{ guard: LeaveGuard; run: () => void } | null>(null)
+  const setLeaveGuard = useCallback((g: LeaveGuard | null) => { leaveGuard.current = g }, [])
+  const confirmLeave = useCallback((run: () => void) => {
+    const g = leaveGuard.current
+    if (g) setLeaving({ guard: g, run })
+    else run()
+  }, [])
+  useEffect(() => {
+    // Cerrar o recargar la pestaña con un guard: el aviso del navegador.
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (!leaveGuard.current) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onUnload)
+    return () => window.removeEventListener('beforeunload', onUnload)
+  }, [])
+  const navigate = useCallback((id: string, intent?: NavIntent) => confirmLeave(() => {
     const to = navAlias(id, intent)
     setProfileUnit(null); setSection(to.section); setDrawerOpen(false)
     setPalette((p) => (p.open ? { ...p, open: false } : p))
     setNavIntent(to.intent ?? null)
-  }, [])
+  }), [confirmLeave])
+  const openUnit = useCallback((unit: string) => confirmLeave(() => setProfileUnit(unit)), [confirmLeave])
   // Detalle de un DVIR (cajón ancho): se abre sobre cualquier pantalla
   // (la lista DVIR, el perfil de unidad, Defects, el final de New DVIR).
   const [dvirId, setDvirId] = useState<number | null>(null)
   const nav = useMemo<NavApi>(() => ({
-    navigate, openUnit: setProfileUnit, openDvir: setDvirId, intent: navIntent,
-    consumeIntent: () => setNavIntent(null),
-  }), [navigate, navIntent])
+    navigate, openUnit, openDvir: setDvirId, intent: navIntent,
+    consumeIntent: () => setNavIntent(null), setLeaveGuard, confirmLeave,
+  }), [navigate, openUnit, navIntent, setLeaveGuard, confirmLeave])
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
   // /api/auth/status decide entre wizard, login o app.
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
@@ -373,11 +394,11 @@ export default function App() {
     setDriverName(name)
     setDrawerOpen(false)
   }, [isMobile, focusMain])
-  const palOpenUnit = useCallback((unit: string) => {
+  const palOpenUnit = useCallback((unit: string) => confirmLeave(() => {
     setProfileUnit(unit)
     setDrawerOpen(false)
     focusMain()
-  }, [focusMain])
+  }), [focusMain, confirmLeave])
   const palOpenWo = useCallback((id: number) => {
     navigate('workorders', { kind: 'wo-open', id })
     focusMain()
@@ -670,6 +691,21 @@ export default function App() {
           pantalla (por eso vive acá y no dentro de una vista). */}
       <DriverDrawer name={driverName} onClose={() => setDriverName(null)} />
       <DvirDrawer id={dvirId} onClose={() => setDvirId(null)} />
+      <ConfirmDialog
+        open={leaving != null}
+        title={leaving?.guard.title ?? ''}
+        body={leaving ? <p className="dvr-what">{leaving.guard.body}</p> : null}
+        confirmLabel={leaving?.guard.confirmLabel ?? 'Leave'}
+        cancelLabel={leaving?.guard.cancelLabel ?? 'Stay'}
+        tone="danger"
+        onConfirm={() => {
+          const run = leaving?.run
+          setLeaving(null)
+          leaveGuard.current = null
+          run?.()
+        }}
+        onCancel={() => setLeaving(null)}
+      />
 
       {/* Shell: paleta (Ctrl K / ⌘K), tooltip único y región viva. */}
       <Palette

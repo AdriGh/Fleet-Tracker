@@ -7,6 +7,11 @@
 // parte de DVIR. navigate('walkaround') y navigate('workflows') siguen
 // funcionando (guías, onboarding, la `section` del backend): App los traduce a
 // DVIR con 'dvir-new' y con 'dvir-tab' en Form.
+//
+// Salir con trabajo sin guardar: New DVIR a mitad de una corrida y el editor
+// de Form con cambios ponen un guard (setLeaveGuard). Mientras está, navegar
+// a otra sección, abrir el perfil de una unidad o volver a DVIR desde el menú
+// pregunta primero (confirmLeave), y el navegador avisa al cerrar o recargar.
 import { createContext, useContext } from 'react'
 import type { WoStatus } from '../api'
 
@@ -22,6 +27,14 @@ export type NavIntent =
   | { kind: 'dvir-tab'; tab: DvirTab; unit?: string } // DVIR en esa pestaña ('form' = alias de 'workflows');
                                              // con `unit`, DVIRs filtrada por esa unidad (perfil)
 
+/** Lo que se pregunta antes de dejar una pantalla con trabajo sin guardar. */
+export interface LeaveGuard {
+  title: string
+  body: string
+  confirmLabel: string
+  cancelLabel: string
+}
+
 export interface NavApi {
   navigate: (section: string, intent?: NavIntent) => void
   openUnit: (unit: string) => void          // = setProfileUnit (UnitProfilePage encima)
@@ -29,20 +42,27 @@ export interface NavApi {
   openDvir: (id: number) => void
   intent: NavIntent | null
   consumeIntent: () => void
+  /** Pone (o quita, con null) el guard de la pantalla actual. */
+  setLeaveGuard: (guard: LeaveGuard | null) => void
+  /** Corre `run` enseguida si no hay guard; si hay, pregunta primero. */
+  confirmLeave: (run: () => void) => void
 }
 
 export const NavContext = createContext<NavApi>({
   navigate: () => {}, openUnit: () => {}, openDvir: () => {}, intent: null,
-  consumeIntent: () => {},
+  consumeIntent: () => {}, setLeaveGuard: () => {}, confirmLeave: (run) => run(),
 })
 
 export const useNav = () => useContext(NavContext)
 
 /** Las secciones viejas que ahora viven dentro de DVIR (7.3), y
- *  'dvir-daily' (la guía del ELD: DVIR en Daily reports). */
+ *  'dvir-daily' / 'dvir-compliance' (la guía del ELD y el buscador). DVIR sin
+ *  intent (el menú) vuelve a la pestaña DVIRs, también desde New DVIR. */
 export function navAlias(section: string, intent?: NavIntent): { section: string; intent?: NavIntent } {
   if (section === 'walkaround') return { section: 'dvir', intent: { kind: 'dvir-new' } }
   if (section === 'workflows') return { section: 'dvir', intent: { kind: 'dvir-tab', tab: 'form' } }
   if (section === 'dvir-daily') return { section: 'dvir', intent: { kind: 'dvir-tab', tab: 'daily' } }
+  if (section === 'dvir-compliance') return { section: 'dvir', intent: { kind: 'dvir-tab', tab: 'compliance' } }
+  if (section === 'dvir' && !intent) return { section, intent: { kind: 'dvir-tab', tab: 'dvirs' } }
   return { section, intent }
 }

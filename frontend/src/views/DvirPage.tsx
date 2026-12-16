@@ -8,7 +8,7 @@
 // botón, con navigate('walkaround') (alias) o con el intent 'dvir-new'; a
 // Form, con navigate('workflows') o 'dvir-tab'. Los intents también se
 // aplican con la página ya abierta (p. ej. desde el buscador).
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getSetupStatus, recentBlocks } from '../api'
 import { Btn, Icon, PageHead } from '../components/cockpit'
@@ -29,8 +29,15 @@ const isDvirIntent = (i: NavIntent | null): i is Extract<NavIntent, { kind: 'dvi
 export default function DvirPage() {
   const { can } = usePerms()
   const canInspect = can('dvir.inspect')
-  const { intent, consumeIntent } = useNav()
+  const { intent, consumeIntent, confirmLeave } = useNav()
   const idBase = useId().replace(/:/g, '')
+  // Form con cambios sin guardar: cambiar de pestaña o arrancar New DVIR
+  // pregunta primero (el guard lo pone el editor), y las flechas de las
+  // pestañas solo mueven el foco.
+  const [formDirty, setFormDirty] = useState(false)
+  // Al salir de New DVIR el foco va a la pestaña DVIRs (el botón que se
+  // tocó ya no existe).
+  const refocusTab = useRef(false)
 
   const [tab, setTab] = useState<DvirTab>(() => (intent?.kind === 'dvir-tab' ? intent.tab : 'dvirs'))
   const [newDvir, setNewDvir] = useState(() => intent?.kind === 'dvir-new')
@@ -52,6 +59,11 @@ export default function DvirPage() {
   useEffect(() => {
     if (isDvirIntent(intent)) consumeIntent()
   }, [intent, consumeIntent])
+  useEffect(() => {
+    if (newDvir || !refocusTab.current) return
+    refocusTab.current = false
+    document.getElementById(tabId(idBase, tab))?.focus()
+  }, [newDvir, tab, idBase])
 
   // "DVIRs from your ELD are listed by day in Daily reports" (hasta E2): si
   // la org tiene reportes diarios o un ELD conectado (la demo cuenta).
@@ -69,13 +81,14 @@ export default function DvirPage() {
   if (newDvir) {
     return (
       <NewDvir
-        onExit={() => { setNewDvir(false); setTab('dvirs') }}
-        onShowForm={() => { setNewDvir(false); setTab('form') }}
+        onExit={() => { refocusTab.current = true; setNewDvir(false); setTab('dvirs') }}
+        onShowForm={() => { refocusTab.current = true; setNewDvir(false); setTab('form') }}
       />
     )
   }
 
-  const startNew = canInspect ? () => setNewDvir(true) : undefined
+  const startNew = canInspect ? () => confirmLeave(() => setNewDvir(true)) : undefined
+  const changeTab = (t: DvirTab) => { if (t !== tab) confirmLeave(() => setTab(t)) }
   const tabLabel = DVIR_TABS.find((t) => t.id === tab)?.label ?? ''
 
   return (
@@ -84,12 +97,12 @@ export default function DvirPage() {
         title="DVIR"
         sub="Inspections your drivers sign in the Rigsmith app."
         actions={canInspect ? (
-          <Btn kind="ink" icon={<Icon name="plus" size={18} />} onClick={() => setNewDvir(true)}>
+          <Btn kind="ink" icon={<Icon name="plus" size={18} />} onClick={startNew}>
             New DVIR
           </Btn>
         ) : undefined}
       />
-      <DvirTabs value={tab} onChange={setTab} idBase={idBase} />
+      <DvirTabs value={tab} onChange={changeTab} idBase={idBase} manual={formDirty} />
       <div role="tabpanel" id={panelId(idBase)} aria-labelledby={tabId(idBase, tab)}
         className="dvx-tabpanel" data-tab={tab} aria-label={tabLabel ? undefined : 'DVIR'}>
         {tab === 'dvirs' && (
@@ -100,7 +113,7 @@ export default function DvirPage() {
           <Compliance onShowDaily={() => setTab('daily')} onShowDvirs={() => setTab('dvirs')} />
         )}
         {tab === 'daily' && <DailyReports />}
-        {tab === 'form' && <WorkflowsPage />}
+        {tab === 'form' && <WorkflowsPage onDirtyChange={setFormDirty} />}
       </div>
     </div>
   )
