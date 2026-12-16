@@ -203,7 +203,7 @@ export function DefectsCard({ intake, onOpenWo }: DefectsCardProps) {
             <button
               type="button"
               className="fx-link-quiet dsh-hz-all"
-              aria-label="See all open defects in Defects"
+              aria-label="See all in Defects: open defects"
               onClick={() => nav.navigate('defectos', { kind: 'defects-open' })}
             >
               See all in Defects
