@@ -143,10 +143,10 @@
   position: absolute; top: 8px; right: 8px; z-index: 1;
   display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
   border: 0; border-radius: var(--r-ctl);
-  background: rgba(0, 0, 0, 0.72); color: #fff; cursor: pointer;
+  background: var(--inverse); color: var(--on-inverse); cursor: pointer;
 }
-.dvr-lb-close:hover { background: rgba(0, 0, 0, 0.88); }
-.dvr-lb-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.dvr-lb-close:hover { background: color-mix(in srgb, var(--inverse) 86%, var(--on-inverse)); }
+.dvr-lb-close:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* ---- Diálogo "Redact" ---------------------------------------------------------------------- */
 .dvr-dialog { display: grid; gap: var(--s-4); }
@@ -222,3 +222,5 @@
 /* El título recibe el foco al cambiar de pantalla: anillo solo con teclado. */
 .wk-page h1:focus { outline: none; }
 .wk-page h1:focus-visible, .wk-subhead:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* El motivo de "Redact": una palabra larga sin espacios no desborda. */
+.dvr-dialog textarea, .dvr-dialog .fx-field-help { overflow-wrap: anywhere; }

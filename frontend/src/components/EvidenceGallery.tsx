@@ -21,6 +21,7 @@ import {
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
 import { usePerms } from '../perms'
+import { fmtServerDate } from '../cockpit/time'
 import { Btn, Icon } from './cockpit'
 import { RedactPhotoDialog } from './RedactPhotoDialog'
 import '../styles/dvir-f2.css'
@@ -181,7 +182,7 @@ function Lightbox({ photo, onClose, onRedact }: {
               <span className={`ev-phase p-${photo.phase}`}>{photo.phase}</span>
             )}
             <span className="ev-lightbox-date mono">
-              {photo.uploaded_at.slice(0, 10)}
+              {fmtServerDate(photo.uploaded_at)}
             </span>
             {photo.note && <span className="ev-lightbox-note">{photo.note}</span>}
           </div>
@@ -332,7 +333,10 @@ export default function EvidenceGallery({
       )}
       {redacting && (
         <RedactPhotoDialog photo={redacting}
-          adminName={meQ.data?.user?.name || 'you'}
+          // El mismo nombre que va a mostrar la lápida (el backend usa el
+          // nombre del usuario; sin nombre, "an admin").
+          adminName={meQ.data?.user?.name || 'an admin'}
+          onStale={refresh}
           fallbackFocus={() => tombsRef.current ?? addRef.current}
           onClose={() => setRedacting(null)}
           onDone={async () => {

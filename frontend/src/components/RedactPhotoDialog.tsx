@@ -5,7 +5,8 @@
 // obligatorio y se ve en el DVIR; los errores del backend (400, 409, 503)
 // se muestran tal cual.
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { redactEvidencePhoto, REDACT_REASON_MAX, type EvidencePhoto } from '../api'
+import { errorStatus, redactEvidencePhoto, REDACT_REASON_MAX, type EvidencePhoto } from '../api'
+import { fmtServerDate } from '../cockpit/time'
 import Modal from './Modal'
 import { Btn } from './cockpit'
 import '../styles/dvir-f2.css'
@@ -16,12 +17,14 @@ const noop = () => {}
 /** El motivo como lo guarda el backend: sin espacios de más. */
 const clean = (s: string) => s.trim().replace(/\s+/g, ' ')
 
-export function RedactPhotoDialog({ photo, adminName, onDone, onClose, fallbackFocus }: {
+export function RedactPhotoDialog({ photo, adminName, onDone, onStale, onClose, fallbackFocus }: {
   photo: EvidencePhoto
   /** Quién lo hace (va en el texto de la lápida que se anticipa). */
   adminName: string
   /** Después del 200; el diálogo sigue ocupado hasta que quien lo abrió lo cierra. */
   onDone: (redacted: EvidencePhoto) => void | Promise<void>
+  /** Un 409 (la foto ya se quitó o cambió): quien abrió refresca su lista. */
+  onStale?: () => void
   onClose: () => void
   /** Dónde va el foco al cerrar si quien abrió el diálogo ya no está. */
   fallbackFocus?: () => HTMLElement | null
@@ -87,6 +90,7 @@ export function RedactPhotoDialog({ photo, adminName, onDone, onClose, fallbackF
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Try again.')
       setBusy(false)
+      if (errorStatus(err) === 409) onStale?.()
       return
     }
     try {
@@ -113,7 +117,7 @@ export function RedactPhotoDialog({ photo, adminName, onDone, onClose, fallbackF
           <span className="dvr-target-unit">{photo.unit ? `Unit ${photo.unit}` : 'Photo'}</span>
           <span className="dvr-target-name">{photo.note || photo.filename}</span>
           <span className="dvr-target-sub">
-            Uploaded {photo.uploaded_at.slice(0, 10)}
+            Uploaded {fmtServerDate(photo.uploaded_at)}
             {photo.locked ? ' · part of a signed DVIR' : ''}
           </span>
         </div>
@@ -125,6 +129,7 @@ export function RedactPhotoDialog({ photo, adminName, onDone, onClose, fallbackF
         <div className="fx-field">
           <label className="fx-field-label" htmlFor={id('reason')}>Reason (required)</label>
           <textarea id={id('reason')} className="fx-textarea" rows={3}
+            maxLength={REDACT_REASON_MAX}
             value={reason} disabled={busy} aria-required="true"
             aria-invalid={reasonError ? true : undefined}
             aria-describedby={[id('help'), reasonError ? id('reason-err') : '', id('count')].filter(Boolean).join(' ')}
