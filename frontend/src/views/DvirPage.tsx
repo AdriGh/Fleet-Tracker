@@ -101,6 +101,9 @@ export default function DvirPage() {
 
   const startNew = canInspect ? () => confirmLeave(() => setNewDvir(true)) : undefined
   const changeTab = (t: DvirTab) => { if (t !== tab) confirmLeave(() => setTab(t)) }
+  // Los enlaces que cambian de pestaña (la nota del ELD, el vacío de
+  // Compliance) no están en la pestaña nueva: el foco va a su pestaña.
+  const showTab = (t: DvirTab) => { refocusTab.current = true; setTab(t) }
   const tabLabel = DVIR_TABS.find((t) => t.id === tab)?.label ?? ''
 
   return (
@@ -119,10 +122,10 @@ export default function DvirPage() {
         className="dvx-tabpanel" data-tab={tab} aria-label={tabLabel ? undefined : 'DVIR'}>
         {tab === 'dvirs' && (
           <DvirList key={listKey} initialUnit={listUnit || undefined} eldLine={eldLine}
-            onShowDaily={() => setTab('daily')} onNew={startNew} />
+            onShowDaily={() => showTab('daily')} onNew={startNew} />
         )}
         {tab === 'compliance' && (
-          <Compliance onShowDaily={() => setTab('daily')} onShowDvirs={() => setTab('dvirs')} />
+          <Compliance onShowDaily={() => showTab('daily')} onShowDvirs={() => showTab('dvirs')} />
         )}
         {tab === 'daily' && <DailyReports />}
         {tab === 'form' && <WorkflowsPage key={formKey} onDirtyChange={setFormDirty} />}

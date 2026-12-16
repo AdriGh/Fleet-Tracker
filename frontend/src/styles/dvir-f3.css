@@ -37,6 +37,9 @@
   font: 500 var(--t-16)/1 var(--font-ui);
   cursor: pointer;
   transition: color var(--d-1) var(--ease), background-color var(--d-1) var(--ease);
+  /* Enfocada por código (un enlace que cambia de pestaña), queda debajo de
+     la topbar fija del teléfono, no tapada por ella. */
+  scroll-margin-top: calc(var(--sticky-top) + var(--s-4));
 }
 .dvx-tab:hover { color: var(--ink); background: var(--hover); }
 .dvx-tab[aria-selected="true"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--ink); }
