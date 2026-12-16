@@ -24,7 +24,9 @@ import { SIDEBAR_ID } from './Sidebar'
 
 export type PaletteMode = 'center' | 'rail'
 
-export type PalettePage = { id: string; label: string; plan?: string }
+/** `side`: el texto lateral (default 'Page'); `keywords`: otras palabras que
+ *  también la encuentran (p. ej. los nombres viejos de una página). */
+export type PalettePage = { id: string; label: string; plan?: string; side?: string; keywords?: string }
 
 type Props = {
   open: boolean
@@ -159,7 +161,7 @@ export default function Palette({
     })
     const pageOpt = (p: PalettePage): Opt => ({
       key: `p:${p.id}`, kind: 'page', icon: 'page', pageId: p.id, main: p.label,
-      side: p.plan ? `${p.plan} plan` : 'Page',
+      side: p.plan ? `${p.plan} plan` : (p.side ?? 'Page'),
       run: () => onNavigate(p.id),
     })
 
@@ -181,7 +183,7 @@ export default function Palette({
       ...wMatch.filter((w) => LIVE_STATUSES.has(w.status)),
       ...wMatch.filter((w) => !LIVE_STATUSES.has(w.status)),
     ].slice(0, 6)
-    const pMatch = pages.filter((p) => has(p.label)).slice(0, 5)
+    const pMatch = pages.filter((p) => has(p.label) || has(p.keywords)).slice(0, 5)
     return [
       { title: 'Drivers', noun: 'drivers', status: driversStatus, items: dMatch.map(driverOpt) },
       { title: 'Units', noun: 'units', status: fleetStatus, items: uMatch.map(unitOpt) },
