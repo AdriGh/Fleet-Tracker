@@ -103,15 +103,16 @@ type StartNotice = { tone: 'info' | 'warn'; title: string; body: string }
 // Los textos de las corridas cerradas, como los dice el server (por si se
 // supo el estado leyendo la corrida y no por el error).
 const CLOSED: Record<string, string> = {
-  cancelled: 'This walkaround was cancelled.',
-  abandoned: "This walkaround was abandoned: it wasn't sent within 24 hours.",
+  cancelled: 'This inspection was cancelled.',
+  abandoned: "This inspection was abandoned: it wasn't sent within 24 hours.",
 }
-const NOTHING_SENT = 'No defects were sent to the shop. You can start a new walkaround.'
+const NOTHING_SENT = 'No defects were sent to the shop. You can start a new DVIR.'
 
-// Cancelar, con los mismos textos que la web (sin la palabra DVIR en la app).
-const CANCEL_TITLE = 'Cancel this walkaround?'
-const CANCEL_BODY = 'No defects will be sent to the shop and it can’t be reopened. '
-  + 'To inspect this unit again, start a new walkaround.'
+// Cancelar, con los mismos textos que la web: la corrida es la inspección y
+// el DVIR es lo que queda al enviarla.
+const CANCEL_TITLE = 'Cancel this inspection?'
+const CANCEL_BODY = 'It won’t make a DVIR, no defects go to the shop and it can’t be '
+  + 'reopened. To inspect this unit again, start a new DVIR.'
 
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`
 
@@ -226,7 +227,7 @@ export default function Inspect() {
   // Una llamada sobre la corrida quedó sin respuesta: pudo haber llegado.
   // Antes de volver a subir la firma se mira la corrida en el server.
   const [unsure, setUnsure] = useState(false)
-  // 409 "This walkaround already has a DVIR.": lo tiene que ver un admin;
+  // 409 "This inspection already has a DVIR.": lo tiene que ver un admin;
   // esta corrida no se vuelve a enviar.
   const [blocked, setBlocked] = useState('')
   // Cancelando: la ruedita va en "Cancel", no en "Next".
@@ -334,7 +335,7 @@ export default function Inspect() {
       return null
     }
     if (fresh.status !== 'in_progress') {
-      reset({ tone: 'warn', title: said || CLOSED[fresh.status] || 'This walkaround is closed.',
+      reset({ tone: 'warn', title: said || CLOSED[fresh.status] || 'This inspection is closed.',
         body: NOTHING_SENT })
       return null
     }
@@ -357,7 +358,7 @@ export default function Inspect() {
       return
     }
     if (e.status === 404) {
-      reset({ tone: 'warn', title: text, body: 'You can start a new walkaround.' })
+      reset({ tone: 'warn', title: text, body: 'You can start a new DVIR.' })
       return
     }
     if (e.status === 409 || e.status === 400) {
@@ -371,7 +372,7 @@ export default function Inspect() {
       }
       if (!fresh) return
       if (e.status === 409) {
-        // Sigue abierta: "This walkaround already has a DVIR." No se reintenta.
+        // Sigue abierta: "This inspection already has a DVIR." No se reintenta.
         setBlocked(`${text} Ask an admin to check it.`)
         return
       }
@@ -418,12 +419,12 @@ export default function Inspect() {
     })
   }, run)
 
-  /** "Cancel" (primer paso) y "Cancel walkaround" (los demás y la revisión):
+  /** "Cancel" (primer paso) y "Cancel inspection" (los demás y la revisión):
    * confirma y cancela en el server. Un server anterior no tiene la ruta
    * (404 o 405): vuelve al inicio, como antes. */
   const cancel = async () => {
     if (!run || busy) return
-    const ok = await confirm(CANCEL_TITLE, CANCEL_BODY, 'Cancel walkaround', 'Keep it')
+    const ok = await confirm(CANCEL_TITLE, CANCEL_BODY, 'Cancel inspection', 'Keep it')
     if (!ok) return
     const r = run
     setCancelling(true)
@@ -444,7 +445,7 @@ export default function Inspect() {
         }
         throw e
       }
-      reset({ tone: 'info', title: 'Walkaround cancelled', body: NOTHING_SENT })
+      reset({ tone: 'info', title: 'Inspection cancelled', body: NOTHING_SENT })
     }, r)
     setCancelling(false)
   }
@@ -653,7 +654,7 @@ export default function Inspect() {
         )}
         {!blocked && (
           <View style={sx.cancelRow}>
-            <Button kind="quiet" size="md" icon="x" title="Cancel walkaround" full={false}
+            <Button kind="quiet" size="md" icon="x" title="Cancel inspection" full={false}
               onPress={() => void cancel()} loading={cancelling} disabled={busy} />
           </View>
         )}
@@ -797,7 +798,7 @@ export default function Inspect() {
         {/* Desde el paso 2, "Back" ocupa el lugar de "Cancel": cancelar queda acá. */}
         {idx > 0 && !blocked && (
           <View style={sx.cancelRow}>
-            <Button kind="quiet" size="md" icon="x" title="Cancel walkaround" full={false}
+            <Button kind="quiet" size="md" icon="x" title="Cancel inspection" full={false}
               onPress={() => void cancel()} loading={cancelling} disabled={busy} />
           </View>
         )}
