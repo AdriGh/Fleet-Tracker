@@ -21,7 +21,9 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
   (`GET /api/dvirs`) con filtros de fechas, unidad, chofer y resultado, de a
   25 por página. Salir de *Form* con cambios sin guardar pregunta primero
   ("Discard your changes?"); tras *Discard changes*, *Form* vuelve a lo
-  guardado.
+  guardado. Los enlaces que cambian de pestaña (*Daily reports* en la nota
+  del ELD, y *Go to Daily reports* y *View DVIRs* cuando *Compliance* está
+  vacío) dejan el foco en la pestaña nueva.
 - **New DVIR**, a pantalla completa dentro de DVIR. La revisión dice cuántos
   defectos se reportan al taller, y el final dice "DVIR submitted · #N", con
   *View DVIR*, *View defects*, *New DVIR* y *Back to DVIRs*. Reenviar una
@@ -107,12 +109,11 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
 - En el teléfono, después de *Sign out* la página de entrada vuelve a bajar y,
   al entrar otra vez, el menú ya no aparece abierto.
 - Si la sesión termina por un 401 (por ejemplo, con *Sign out* en otra
-  pestaña), la app vuelve a la entrada y cierra lo que estaba abierto: el
-  aviso de salida, el cajón de un DVIR o de un chofer, el buscador y el menú
-  del teléfono. Antes, todo eso reaparecía al volver a entrar, aunque
-  entrara otro usuario: si el aviso era el de *Sign out*, su botón cerraba
-  la sesión nueva, y en el teléfono, con el menú abierto, la página de
-  entrada no bajaba.
+  pestaña), la app vuelve a la entrada y cierra el cajón de un chofer, el
+  buscador y el menú del teléfono. Antes reaparecían al volver a entrar,
+  aunque entrara otro usuario, y en el teléfono, con el menú abierto, la
+  página de entrada no bajaba. También cierra el aviso de salida y el cajón
+  de un DVIR, nuevos en esta versión.
 - Al salir de una pantalla por un botón que después ya no está (*New DVIR*
   de la cabecera, las guías del Dashboard, *View defects*, *All DVIRs for
   this unit*, el *Next:* del onboarding, las tarjetas del Dashboard, los
@@ -124,7 +125,8 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
   fuera de la vista. También dentro de DVIR, cuando la pantalla se elige en
   el buscador o en el menú.
 - En el teléfono, *Show them* del aviso de Defects baja hasta *Summary by
-  unit* sin dejar el título debajo de la barra de arriba.
+  unit* sin dejar el título debajo de la barra de arriba. En escritorio, el
+  título queda a 16 px del borde de arriba, y no pegado a él.
 - Al abrir el cajón de un chofer, el foco entra en él y el Tab queda
   adentro; al cerrarlo, vuelve a la lupa o, en el teléfono, al contenido.
 
