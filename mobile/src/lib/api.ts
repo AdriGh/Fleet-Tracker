@@ -132,6 +132,89 @@ export interface TireResult {
   note: string
 }
 
+// ----- DVIR (fase 2a de la fusión; la app los muestra desde la fase 4) ---
+
+/** Una foto de un paso o de un defecto. Una quitada con "Redact" vuelve
+ * como lápida (`redacted`, sin archivo). La app solo las cuenta: el chofer
+ * no tiene una ruta para bajarlas (/api/evidence es del personal). */
+export interface DvirPhoto {
+  id: number
+  redacted?: boolean
+}
+
+/** Un DVIR: el walkaround firmado. `result` es lo que se firmó y no cambia;
+ * `status` es el estado de hoy ('resolved' cuando el taller cerró todos sus
+ * defectos). `signed_at` va en UTC con su zona; `fleet_day`, YYYY-MM-DD. */
+export interface DvirSummary {
+  id: number
+  source: string
+  walkaround_id: number | null
+  unit: string
+  unit_kind: string
+  trailer: string
+  company: string
+  driver: string
+  /** Quién lo cargó, si no fue el chofer (el personal del taller, D8). */
+  entered_by: string
+  inspection_type: string
+  signed: boolean
+  result: 'safe' | 'defects' | string
+  status: 'safe' | 'unsafe' | 'resolved' | string
+  defects_count: number
+  open_defects: number
+  signed_at: string | null
+  fleet_day: string
+  odometer: number | null
+  withdrawn?: boolean
+}
+
+export interface DvirStep {
+  id: number
+  pos: number
+  type: StepType
+  label: string
+  category: string
+  required: boolean
+  verdict: string
+  /** Lectura: el valor. Llantas: el id del mapa (no se muestra). */
+  value: string
+  note: string
+  photos: DvirPhoto[]
+  /** Solo en el paso de llantas: las calificadas. */
+  tires?: { pos: string; rating: TireRating | string; tread: number | null; note: string }[]
+}
+
+export interface DvirDefect {
+  id: number
+  detail: string
+  category: string
+  tire_pos: string
+  status: 'open' | 'resolved' | string
+  /** Al cerrarlo: 'repaired', 'not_needed' o 'duplicate'. */
+  resolution: string
+  resolved_at: string | null
+  opened_at: string | null
+  photos: DvirPhoto[]
+}
+
+/** El DVIR completo, de solo lectura: pasos (con sus fotos y la firma),
+ * llantas y defectos. */
+export interface DvirDetail extends DvirSummary {
+  workflow_name: string
+  layout: UnitLayout | null
+  steps: DvirStep[]
+  defects: DvirDefect[]
+}
+
+/** Un servidor anterior a la fase 2a no tiene las rutas de los DVIR: da 404
+ * "Not Found" (FastAPI), 405, 422 (si otra ruta con parámetro la toma) o el
+ * index.html de la web, que no es JSON. Un 404 con otro texto ("DVIR not
+ * found.") es del servidor nuevo y sigue de largo, igual que sin red. */
+export function missingRoute(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return true
+  return e.status === 405 || e.status === 422 || (e.status === 404 && e.message === 'Not Found')
+}
+
 export interface StepResult {
   step_id: number
   verdict?: string
@@ -435,6 +518,50 @@ export function createApi(baseUrl: string,
     submitWalkaround: (runId: number, results: StepResult[]) =>
       req<WalkaroundRun>(`${walk}/walkarounds/${runId}/submit`,
         json({ results })),
+
+    // ----- DVIR (fase 4 de la fusión) -----------------------------------
+    // Con un servidor anterior (missingRoute) dan null: la app esconde My
+    // DVIRs y Last DVIR. Sin red y los demás errores siguen de largo.
+    /** Chofer: los DVIR que firmó en este taller en los últimos `days` días
+     * de la flota, el más nuevo primero. Hasta 200: dos por día en 30 días
+     * entran. */
+    myDvirs: async (days = 30): Promise<DvirSummary[] | null> => {
+      try {
+        const out = await req<{ dvirs?: unknown }>(`/api/me/dvirs?days=${days}&limit=200`)
+        return Array.isArray(out?.dvirs) ? out.dvirs as DvirSummary[] : null
+      } catch (e) {
+        if (missingRoute(e)) return null
+        throw e
+      }
+    },
+    /** Personal: los últimos DVIR de una unidad (cualquier usuario del
+     * taller los puede leer), el más nuevo primero. */
+    unitDvirs: async (unit: string, limit = 1): Promise<DvirSummary[] | null> => {
+      try {
+        // Como unitTires: set y toString (lo que el URLSearchParams de React
+        // Native tiene seguro).
+        const qs = new URLSearchParams()
+        qs.set('unit', unit)
+        qs.set('limit', String(limit))
+        const out = await req<{ dvirs?: unknown }>(`/api/dvirs?${qs.toString()}`)
+        return Array.isArray(out?.dvirs) ? out.dvirs as DvirSummary[] : null
+      } catch (e) {
+        if (missingRoute(e)) return null
+        throw e
+      }
+    },
+    /** Un DVIR de solo lectura. El chofer, solo uno suyo (/api/me/dvirs:
+     * 404 "DVIR not found." si no lo es); el personal, cualquiera del
+     * taller. */
+    dvir: async (id: number): Promise<DvirDetail | null> => {
+      try {
+        const out = await req<DvirDetail>(`${walk}/dvirs/${id}`)
+        return out && Array.isArray(out.steps) ? out : null
+      } catch (e) {
+        if (missingRoute(e)) return null
+        throw e
+      }
+    },
 
     // ----- Chofer: entrar (docs/APP-MOVIL.md §3) ------------------------
     /** Si el server tiene SMS (verificar el número, entrar por texto). */
