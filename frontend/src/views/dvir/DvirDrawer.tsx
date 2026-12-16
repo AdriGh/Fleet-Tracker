@@ -498,7 +498,7 @@ export function DvirDrawer({ id, onClose }: {
                                   {linked.map((d) => (
                                     <button key={d.id} type="button" className="ck-link dvd-deflink"
                                       onClick={() => goToDefect(d.id)}>
-                                      Defect #{d.id} · {d.status === 'open' ? 'Open' : resolutionLabel(d.resolution)}
+                                      Defect D-{d.id} · {d.status === 'open' ? 'Open' : resolutionLabel(d.resolution)}
                                     </button>
                                   ))}
                                 </div>
@@ -568,7 +568,7 @@ export function DvirDrawer({ id, onClose }: {
                               <li key={d.id} id={`${uid}-def-${d.id}`} tabIndex={-1}
                                 className="dvd-defect">
                                 <div className="dvd-defect-top">
-                                  <span className="dvd-defect-no">#{d.id}</span>
+                                  <span className="dvd-defect-no">D-{d.id}</span>
                                   <p className="dvd-defect-what" id={`${uid}-what-${d.id}`}>
                                     <DefectWhat detail={d.detail} />
                                   </p>
@@ -587,8 +587,8 @@ export function DvirDrawer({ id, onClose }: {
                                   <div className="dvd-thumbs">
                                     {shown.map((p, k) => (
                                       <Thumb key={p.id} photo={p}
-                                        label={`Open photo ${k + 1} of ${shown.length} of defect #${d.id}`}
-                                        onOpen={(el) => view(p, `Defect #${d.id}`, el)} />
+                                        label={`Open photo ${k + 1} of ${shown.length} of defect D-${d.id}`}
+                                        onOpen={(el) => view(p, `Defect D-${d.id}`, el)} />
                                     ))}
                                   </div>
                                 )}
@@ -603,8 +603,8 @@ export function DvirDrawer({ id, onClose }: {
                                       <div className="dvd-thumbs">
                                         {laterShown.map((p, k) => (
                                           <Thumb key={p.id} photo={p}
-                                            label={`Open photo ${k + 1} of ${laterShown.length} added after signing to defect #${d.id}`}
-                                            onOpen={(el) => view(p, `Defect #${d.id} · added after signing`, el)} />
+                                            label={`Open photo ${k + 1} of ${laterShown.length} added after signing to defect D-${d.id}`}
+                                            onOpen={(el) => view(p, `Defect D-${d.id} · added after signing`, el)} />
                                         ))}
                                       </div>
                                     )}

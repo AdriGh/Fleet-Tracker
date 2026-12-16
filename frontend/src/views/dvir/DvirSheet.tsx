@@ -143,11 +143,11 @@ export function DvirSheet({ dvir: dv }: { dvir: DvirDetail }) {
           <p className="dvp-p">No defects reported.</p>
         ) : (
           <table className="dvp-table">
-            <thead><tr><th>Defect #</th><th>Detail</th><th>Status</th><th>Closed</th></tr></thead>
+            <thead><tr><th>Defect</th><th>Detail</th><th>Status</th><th>Closed</th></tr></thead>
             <tbody>
               {dv.defects.map((d) => (
                 <tr key={d.id}>
-                  <td className="dvp-num">{d.id}</td>
+                  <td className="dvp-num">D-{d.id}</td>
                   <td>{d.detail}</td>
                   <td>{d.status === 'open' ? 'Open' : resolutionLabel(d.resolution)}</td>
                   <td>{d.resolved_at ? fmtWhen(d.resolved_at) : '—'}</td>
