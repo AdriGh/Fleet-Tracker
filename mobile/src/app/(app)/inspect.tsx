@@ -19,6 +19,12 @@
 // 400, 403, 404 o 409 se muestra el texto del server y se mira cómo quedó la
 // corrida; nada se reintenta solo. Tras una llamada que quedó sin respuesta,
 // la firma no se sube otra vez sin mirar antes si ya llegó.
+//
+// Fase 4 del DVIR (propuesta 5.2): la pestaña se llama "DVIR" y los títulos
+// son "New DVIR" y "Review & sign", con "Sign & submit DVIR". El final es
+// "DVIR submitted": número, unidad, hora, defectos y odómetro, con "View my
+// DVIR" ("View DVIR" para el personal). Un reenvío que vuelve ya enviado
+// termina en ese mismo final. La ruta sigue siendo /inspect.
 import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
 import { View, type HostInstance } from 'react-native'
@@ -65,7 +71,7 @@ const HINT: Record<WalkStep['type'], string> = {
 // Qué se manda y cuándo, en el inicio (spec §5.1).
 const FACTS: { icon: IconName; text: string }[] = [
   { icon: 'camera', text: 'Photos upload as you take them.' },
-  { icon: 'defects', text: 'Defects go to the shop when you sign off.' },
+  { icon: 'defects', text: 'Defects go to the shop when you sign and submit.' },
 ]
 
 // La forma (check, x) va con el texto: el veredicto no depende del color.
@@ -469,7 +475,7 @@ export default function Inspect() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 0) {
         throw new ApiError(
-          `${e.message} Then tap Sign off & submit again: it won’t be sent twice.`, 0)
+          `${e.message} Then tap Sign & submit DVIR again: it won’t be sent twice.`, 0)
       }
       throw e
     }
@@ -484,7 +490,7 @@ export default function Inspect() {
     if (!unit) {
       return (
         <Screen key="start">
-          <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
+          <ScreenHeader eyebrow="Inspection" title="New DVIR" />
           <EmptyState icon="fleet" title="Pick your unit first."
             actions={[{ label: 'Go to My unit', kind: 'outline', onPress: () => router.push('/') }]} />
         </Screen>
@@ -492,10 +498,10 @@ export default function Inspect() {
     }
     return (
       <Screen key="start" footer={canInspect ? (
-        <Button title="Start walkaround" onPress={begin} loading={busy}
+        <Button title="Start inspection" onPress={begin} loading={busy}
           disabled={!isDriver && (rosterLoading || !who)} />
       ) : undefined}>
-        <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
+        <ScreenHeader eyebrow="Inspection" title="New DVIR" />
         {notice && (
           <Notice tone={notice.tone} title={notice.title} live onDismiss={() => setNotice(null)}>
             {notice.body}
@@ -514,7 +520,7 @@ export default function Inspect() {
           </View>
         </Cell>
         {!canInspect ? (
-          <Notice title="Your role can’t do a walkaround">
+          <Notice title="Your role can’t start a DVIR">
             An admin can turn it on for your role on the web, in Settings › Roles &amp;
             permissions. You can still see your units.
           </Notice>
@@ -584,7 +590,7 @@ export default function Inspect() {
       return { s, lead, meta }
     })
     // Un 400 que nombra un paso: el aviso lleva a ese paso. La barra sigue
-    // con "Back" y "Sign off & submit".
+    // con "Back" y "Sign & submit DVIR".
     const fix = problem?.step
     return (
       <Screen key="review" footer={
@@ -597,13 +603,13 @@ export default function Inspect() {
           )}
           <View style={sx.footRow}>
             <Button kind="outline" title="Back" onPress={() => setPhase(run.steps.length - 1)} />
-            <Button title="Sign off & submit" onPress={submit} loading={busy}
+            <Button title="Sign & submit DVIR" onPress={submit} loading={busy}
               disabled={!!blocked} />
           </View>
         </View>
       }>
         <ScreenHeader eyebrow={[run.unit, isDriver ? '' : run.driver, 'review'].filter(Boolean).join(' · ')}
-          title="Review & submit" />
+          title="Review & sign" />
         <Cell pad={0} gap={0}>
           {rows.map(({ s: step, lead, meta }, i) => (
             <ListRow key={step.id} title={step.label} leading={lead.icon} leadingTone={lead.tone}
@@ -715,7 +721,7 @@ export default function Inspect() {
               onChange={(v) => patch(step.id, { verdict: v })} options={VERDICTS} />
             {state.verdict === 'defect' && (
               <Field label="What's wrong? (required)" multiline style={sx.note}
-                hint="Defects go to the shop when you sign off."
+                hint="Defects go to the shop when you sign and submit."
                 value={state.note} onChangeText={(v) => patch(step.id, { note: v })} />
             )}
           </>
