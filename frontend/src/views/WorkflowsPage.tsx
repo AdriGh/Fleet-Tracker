@@ -671,6 +671,7 @@ export default function WorkflowsPage({ onDirtyChange }: {
       )}
       <ConfirmDialog
         open={askDelete && summary != null}
+        className="dvx-modal"
         title={`Delete “${summary?.name ?? ''}”?`}
         body={summary?.active ? (
           <p className="dvr-what">
@@ -695,6 +696,7 @@ export default function WorkflowsPage({ onDirtyChange }: {
       />
       <ConfirmDialog
         open={discard != null}
+        className="dvx-modal"
         title="Discard your changes?"
         body={<p className="dvr-what">The changes to this form aren&rsquo;t saved yet.</p>}
         confirmLabel="Discard changes"

@@ -823,6 +823,7 @@ export default function NewDvir({ onExit, onShowForm }: {
   const cancelDialog = (
     <ConfirmDialog
       open={cancelTarget != null}
+      className="dvx-modal"
       title="Cancel this inspection?"
       body={cancelTarget && (
         <>

@@ -217,6 +217,7 @@ export function DailyReports() {
       )}
       <ConfirmDialog
         open={toDelete != null}
+        className="dvx-modal"
         title="Delete this daily report?"
         body={toDelete && (
           <p>

@@ -704,6 +704,7 @@ export default function App() {
         confirmLabel={leaving?.guard.confirmLabel ?? 'Leave'}
         cancelLabel={leaving?.guard.cancelLabel ?? 'Stay'}
         tone="danger"
+        className="dvx-modal"
         onConfirm={() => {
           const run = leaving?.run
           setLeaving(null)

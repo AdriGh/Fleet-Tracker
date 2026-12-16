@@ -590,6 +590,10 @@
 .dvd-viewer .fx-btn { height: 44px; }
 .fx-modal.dvx-modal .modal-x,
 .fx-modal.dvd-viewer .modal-x { width: 44px; height: 44px; }
+/* Las confirmaciones de la página DVIR (salir de New DVIR o de Form con
+   cambios, cancelar una inspección, borrar un formulario o un reporte
+   diario) y la vista previa del ELD: botones de 44 px, como en la página. */
+.fx-modal.dvx-modal .fx-btn { height: 44px; }
 .dvx-eldm-body { display: grid; gap: var(--s-4); }
 .dvx-eldm-fields {
   display: grid; align-items: end; gap: var(--s-3);

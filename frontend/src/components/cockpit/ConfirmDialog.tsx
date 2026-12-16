@@ -11,6 +11,9 @@ type ConfirmDialogProps = {
   cancelLabel?: string
   tone?: 'neutral' | 'danger'
   busy?: boolean
+  /** Clase extra del modal (opcional): p. ej. `dvx-modal`, que en la página
+   * DVIR lleva los botones y el cierre a 44 px. */
+  className?: string
   onConfirm: () => void | Promise<void>
   onCancel: () => void
 }
@@ -33,7 +36,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
 
 function ConfirmDialogOpen({
   title, body, details, confirmLabel, cancelLabel = 'Cancel', tone = 'neutral',
-  busy = false, onConfirm, onCancel,
+  busy = false, className, onConfirm, onCancel,
 }: ConfirmDialogProps) {
   const bodyId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
@@ -84,7 +87,7 @@ function ConfirmDialogOpen({
       title={title}
       role="alertdialog"
       describedBy={body != null ? bodyId : undefined}
-      className="fx-modal"
+      className={className ? `fx-modal ${className}` : 'fx-modal'}
       width={440}
       onClose={locked ? noop : onCancel}
     >
