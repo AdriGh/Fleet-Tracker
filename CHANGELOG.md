@@ -30,8 +30,7 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
   al cerrar o recargar. Una corrida que el servidor ya cerró (enviada,
   cancelada o de otra persona) no pregunta. Elegir *New DVIR* en el buscador
   estando ahí empieza uno nuevo. Con un aviso de salida abierto (este o el de
-  *Form*), una OT elegida en el buscador se anuncia solo al salir, y si el
-  botón que abrió el aviso ya no está, el foco va al contenido.
+  *Form*), una OT elegida en el buscador se anuncia solo al salir.
 - **Detalle del DVIR**, en un cajón:
   - quién firmó y cuándo, la duración, el odómetro y *Entered by*;
   - los pasos con sus fotos y sus firmas, y las llantas sobre el diagrama;
@@ -59,8 +58,8 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
   - **archivos:** el día más viejo de sus re-reportes.
 - **`group_of`** (opcional) en `GET /api/dvir/defects`: el id de un defecto
   de la app trae solo los reportes de su grupo, con todas las grafías de la
-  unidad (también archivada), o los de su cierre si está cerrado. Lo usa el
-  detalle del DVIR.
+  unidad (también archivada) o, si está cerrado, los de su grupo que se
+  cerraron con él. Lo usa el detalle del DVIR.
 
 ### Cambiado
 - **Menú:** Operations queda *DVIR · Defects · Cold Chain*. Walkaround pasa
@@ -101,6 +100,14 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
 - En el tema oscuro, las celdas de color de la vista previa del ELD ahora se
   leen.
 - En la versión web de la app, Enter abre las filas que navegan.
+- *Sign out* ya no vuelve a mostrar la app con la sesión ya cerrada: el
+  estado de la sesión se pide cuando termina el logout. Venía de la 2.24.0.
+- Al salir de una pantalla por un botón que después ya no está (*New DVIR*
+  de la cabecera, las guías del Dashboard, *View defects*, *All DVIRs for
+  this unit* o el *Next:* del onboarding), con aviso de salida o sin él, el
+  foco va al contenido en vez de perderse en la página.
+- Al abrir el cajón de un chofer, el foco entra en él y el Tab queda
+  adentro; al cerrarlo, vuelve a lo que lo abrió.
 
 ### Migración
 - Ninguna: el head de Alembic sigue en `d7a3e9f5b1c4`.
