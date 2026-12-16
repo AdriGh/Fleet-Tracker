@@ -108,6 +108,10 @@ export default function DriverDrawer(
           }}
           onCloseAutoFocus={(e) => {
             e.preventDefault()
+            // Corre al terminar la animación de cierre: si mientras tanto el
+            // foco ya fue a otro lado (el buscador, el menú), se queda ahí.
+            const a = document.activeElement
+            if (a && a !== document.body) return
             const back = openerRef.current?.isConnected ? openerRef.current : document.getElementById('main')
             back?.focus({ preventScroll: true })
           }}>
