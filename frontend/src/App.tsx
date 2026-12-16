@@ -247,8 +247,16 @@ export default function App() {
   const setLeaveGuard = useCallback((g: LeaveGuard | null) => { leaveGuard.current = g }, [])
   const confirmLeave = useCallback((run: () => void) => {
     const g = leaveGuard.current
-    if (g) setLeaving({ guard: g, run })
-    else run()
+    if (g) { setLeaving({ guard: g, run }); return }
+    run()
+    // Sin aviso, lo mismo que tras confirmarlo: si lo que se tocó ya no está
+    // (el botón New DVIR de la cabecera, una guía, View defects), el foco va
+    // al contenido en vez de quedar en body. Si sigue (el menú, una pestaña)
+    // o la pantalla nueva enfoca algo, no cambia nada.
+    window.requestAnimationFrame(() => {
+      const a = document.activeElement
+      if (!a || a === document.body) document.getElementById('main')?.focus({ preventScroll: true })
+    })
   }, [])
   useEffect(() => {
     // Cerrar o recargar la pestaña con un guard: el aviso del navegador.
