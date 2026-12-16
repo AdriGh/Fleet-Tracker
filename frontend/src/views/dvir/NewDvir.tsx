@@ -498,8 +498,11 @@ export default function NewDvir({ onExit, onShowForm }: {
 
   // A mitad de una corrida (un paso o la revisión), salir pregunta primero:
   // el menú, el buscador, el perfil de una unidad o cerrar la pestaña. La
-  // corrida queda "In progress" y no se puede seguir desde la web.
-  const inRun = run != null && phase !== 'start' && phase !== 'done'
+  // corrida queda "In progress" y no se puede seguir desde la web. Una
+  // corrida cerrada (enviada, cancelada o de otro) ya no pregunta: no queda
+  // nada por enviar.
+  const runClosed = isFinal(runProblem?.p ?? null)
+  const inRun = run != null && phase !== 'start' && phase !== 'done' && !runClosed
   const runUnit = run?.unit ?? ''
   useEffect(() => {
     if (!inRun) return
@@ -863,7 +866,6 @@ export default function NewDvir({ onExit, onShowForm }: {
       )}
     </ProblemAlert>
   )
-  const runClosed = isFinal(runProblem?.p ?? null)
 
   // Quién carga el DVIR, como lo muestra la pantalla.
   const meName = me?.name || me?.username || ''
