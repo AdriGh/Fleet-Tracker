@@ -229,14 +229,25 @@ def archived_unit_names() -> set[str]:
     return archived - alive
 
 
+def _first_report(row: dict, source: str) -> str | None:
+    """El primer reporte de una fila del ELD o del CSV (fase 5): el ELD lo
+    trae en `opened_at` (la creación más vieja del grupo; en la ventana de
+    estadísticas, la de la fila); el archivo de abiertos, solo la fecha del
+    bloque. 1970-01-01 es la fecha que el CSV pone cuando no trae ninguna."""
+    day = row.get("opened_at") if source == "eld" else row.get("block_date")
+    day = str(day or "")[:10]
+    return day if day and day != "1970-01-01" else None
+
+
 def tag_rows(rows: list[dict], source: str, demo: bool = False) -> list[dict]:
     """Los campos nuevos en las filas que no son de la app (ELD o CSV):
-    sin id (no se cierran en Rigsmith hasta la extensión E6), sin fecha de
-    primer reporte, `reports` (el conteo que ya trae la fila; 1 en las de
-    la ventana de estadísticas, que son una por reporte) y `demo` si son
-    sintéticas de la demo implícita."""
+    sin id (no se cierran en Rigsmith hasta la extensión E6), la fecha del
+    primer reporte (`opened_at`, de donde sale la edad), `reports` (el
+    conteo que ya trae la fila; 1 en las de la ventana de estadísticas, que
+    son una por reporte) y `demo` si son sintéticas de la demo implícita."""
     return [{"reports": 1, **r, "id": None, "ids": [], "source": source,
-             "opened_at": None, "demo": demo} for r in rows]
+             "opened_at": _first_report(r, source), "demo": demo}
+            for r in rows]
 
 
 # ----- Fleet ---------------------------------------------------------------

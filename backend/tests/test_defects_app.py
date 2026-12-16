@@ -606,9 +606,10 @@ def test_app_defect_everywhere():
     # La categoría que lee el perfil (antes de " - ") ubica la zona.
     assert [d["detail"].split(" - ")[0] for d in rows] == ["Lights", "Tires"]
     eld = [d for d in data["defects"] if d["source"] == "eld"]
+    # Fase 5: el ELD también trae su primer reporte (la edad sale de ahí).
     assert eld and all(d["id"] is None and d["ids"] == [] and
-                       d["opened_at"] is None and d["demo"] is False
-                       for d in eld)
+                       d["opened_at"] <= d["block_date"] and
+                       d["demo"] is False for d in eld)
     assert [d["unit"] for d in data["defects"]] == \
         sorted(d["unit"] for d in data["defects"])
 

@@ -133,6 +133,8 @@ _PM_REL: dict[str, tuple[int, int] | None] = {
 # Defectos demo: (dias_atras, estado, unidad, kind, categoria, comentario, reportes).
 # estado: "open" (abierto) | "resolved" (resuelto). El detalle se arma como
 # "Categoria - comentario" (el front parsea la categoria del prefijo).
+# dias_atras es el reporte más nuevo; los re-reportes son diarios, así que el
+# primero (opened_at) fue `reportes - 1` días antes.
 _DEFECTS: list[tuple[int, str, str, str, str, str, int]] = [
     (1, "open", "207", "truck", "Engine", "Coolant leak at water pump", 2),
     (2, "open", "305", "truck", "Brakes", "Right rear brake chamber leaking air", 3),
@@ -420,6 +422,7 @@ def pretrip(company: str | None, day: datetime.date) -> dict[str, dict]:
 def _defect_row(days_ago: int, status: str, unit: str, kind: str,
                 category: str, comment: str, reports: int) -> dict:
     day = datetime.date.today() - datetime.timedelta(days=days_ago)
+    first = day - datetime.timedelta(days=max(0, reports - 1))
     if status == "open":
         api_status = "Open"
     else:
@@ -430,6 +433,7 @@ def _defect_row(days_ago: int, status: str, unit: str, kind: str,
     return {
         "date_label": f"{day.month}.{day.day}",
         "block_date": day.isoformat(),
+        "opened_at": first.isoformat(),
         "company": _COMPANY,
         "driver": "",
         "unit": unit,

@@ -333,7 +333,12 @@ def _parse_day(raw: str) -> datetime.date | None:
 async def _org_open(
     client: httpx.AsyncClient, cfg: dict, start: str, end: str,
 ) -> list[dict]:
-    """Defectos ABIERTOS de un org (deduplicados, con conteo de repeticiones)."""
+    """Defectos ABIERTOS de un org (deduplicados, con conteo de repeticiones).
+
+    Cada re-reporte del mismo defecto es un defecto nuevo en el ELD: el grupo
+    trae `block_date`, la fecha del reporte más nuevo, y `opened_at`, la del
+    primero (la creación más vieja; None si ninguno trae fecha). La edad del
+    defecto sale de `opened_at` (fase 5 de la fusión DVIR + walkaround)."""
     open_only = cfg.get("open_only", True)
     query = f"/defects/stream?startTime={start}&endTime={end}"
     if open_only:
@@ -364,6 +369,7 @@ async def _org_open(
             dtype = _infer_type(comment, kind)
         key = (name, dtype, comment.lower())
         day = _parse_day(r.get("updatedAtTime") or r.get("createdAtTime"))
+        created = _parse_day(r.get("createdAtTime") or r.get("updatedAtTime"))
 
         cur = seen.get(key)
         if cur is None:
@@ -374,9 +380,12 @@ async def _org_open(
                 "detail": f"{dtype} - {comment}" if comment else dtype,
                 "notes": (r.get("mechanicNotes") or "").strip(),
                 "_day": day or datetime.date(1970, 1, 1), "_n": 1,
+                "_first": created,
             }
         else:
             cur["_n"] += 1
+            if created and (cur["_first"] is None or created < cur["_first"]):
+                cur["_first"] = created
             if day and day > cur["_day"]:
                 cur["_day"] = day
                 notes = (r.get("mechanicNotes") or "").strip()
@@ -386,9 +395,13 @@ async def _org_open(
     out: list[dict] = []
     for rec in seen.values():
         day = rec["_day"]
+        # Nunca después del reporte más nuevo (un updatedAtTime anterior a la
+        # creación no puede rejuvenecer el defecto).
+        first = min(rec["_first"], day) if rec["_first"] else None
         out.append({
             "date_label": f"{day.month}.{day.day}",
             "block_date": day.isoformat(),
+            "opened_at": first.isoformat() if first else None,
             "company": rec["company"],
             "driver": "",
             "unit": rec["unit"],
@@ -461,6 +474,8 @@ async def _org_window(
         out.append({
             "date_label": f"{day.month}.{day.day}",
             "block_date": day.isoformat(),
+            # Una fila por defecto: su primer reporte es su creación.
+            "opened_at": day.isoformat(),
             "company": cfg["company"] or company_of(name),
             "driver": "",
             "unit": name,
