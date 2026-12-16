@@ -100,6 +100,11 @@ const CLOSED: Record<string, string> = {
 }
 const NOTHING_SENT = 'No defects were sent to the shop. You can start a new walkaround.'
 
+// Cancelar, con los mismos textos que la web (sin la palabra DVIR en la app).
+const CANCEL_TITLE = 'Cancel this walkaround?'
+const CANCEL_BODY = 'No defects will be sent to the shop and it can’t be reopened. '
+  + 'To inspect this unit again, start a new walkaround.'
+
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`
 
 /** El paso que nombra un 400 del envío ("Step 6 (Driver signature):
@@ -146,6 +151,7 @@ const useStyles = makeStyles(() => ({
   note: { minHeight: 96 },
   sign: { gap: sp[2] },
   clear: { alignItems: 'flex-end' },
+  cancelRow: { alignItems: 'flex-start' },
 }))
 
 export default function Inspect() {
@@ -387,13 +393,12 @@ export default function Inspect() {
     })
   }, run)
 
-  /** "Cancel" del primer paso: confirma y cancela en el server. Un server
-   * anterior no tiene la ruta (404 o 405): vuelve al inicio, como antes. */
+  /** "Cancel" (primer paso) y "Cancel walkaround" (los demás y la revisión):
+   * confirma y cancela en el server. Un server anterior no tiene la ruta
+   * (404 o 405): vuelve al inicio, como antes. */
   const cancel = async () => {
-    if (!run) return
-    const ok = await confirm('Cancel this walkaround?',
-      'No defects will be sent to the shop. You can start a new one.',
-      'Cancel walkaround', 'Keep going')
+    if (!run || busy) return
+    const ok = await confirm(CANCEL_TITLE, CANCEL_BODY, 'Cancel walkaround', 'Keep it')
     if (!ok) return
     const r = run
     setCancelling(true)
@@ -514,7 +519,6 @@ export default function Inspect() {
             permissions. You can still see your units.
           </Notice>
         ) : !isDriver && (rosterLoading ? (
-
           <LoadingState label="Loading the roster…" shape="inline" />
         ) : legacy ? (
           <Field label="Driver" value={driver} onChangeText={setDriver}
@@ -598,7 +602,8 @@ export default function Inspect() {
           </View>
         </View>
       }>
-        <ScreenHeader eyebrow={`${run.unit} · review`} title="Review & submit" />
+        <ScreenHeader eyebrow={[run.unit, isDriver ? '' : run.driver, 'review'].filter(Boolean).join(' · ')}
+          title="Review & submit" />
         <Cell pad={0} gap={0}>
           {rows.map(({ s: step, lead, meta }, i) => (
             <ListRow key={step.id} title={step.label} leading={lead.icon} leadingTone={lead.tone}
@@ -611,6 +616,12 @@ export default function Inspect() {
           <Notice tone="urgent" icon="defects">
             {`${plural(defects, 'defect')} will be reported to the shop.`}
           </Notice>
+        )}
+        {!blocked && (
+          <View style={sx.cancelRow}>
+            <Button kind="quiet" size="md" icon="x" title="Cancel walkaround" full={false}
+              onPress={() => void cancel()} loading={cancelling} disabled={busy} />
+          </View>
         )}
       </Screen>
     )
@@ -680,7 +691,9 @@ export default function Inspect() {
       </View>
     }>
       <ProgressSteps total={run.steps.length} current={idx} flagged={flagged} />
-      <ScreenHeader eyebrow={`${run.unit} · step ${idx + 1} of ${run.steps.length}`}
+      <ScreenHeader
+        eyebrow={[run.unit, isDriver ? '' : run.driver, `step ${idx + 1} of ${run.steps.length}`]
+          .filter(Boolean).join(' · ')}
         title={step.label} sub={HINT[step.type]} />
 
       <View style={sx.body}>
@@ -725,6 +738,14 @@ export default function Inspect() {
                 accessibilityLabel="Clear signature"
                 onPress={() => setStrokes((all) => ({ ...all, [step.id]: [] }))} />
             </View>
+          </View>
+        )}
+
+        {/* Desde el paso 2, "Back" ocupa el lugar de "Cancel": cancelar queda acá. */}
+        {idx > 0 && !blocked && (
+          <View style={sx.cancelRow}>
+            <Button kind="quiet" size="md" icon="x" title="Cancel walkaround" full={false}
+              onPress={() => void cancel()} loading={cancelling} disabled={busy} />
           </View>
         )}
       </View>
