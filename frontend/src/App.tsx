@@ -288,6 +288,10 @@ export default function App() {
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
   // /api/auth/status decide entre wizard, login o app.
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
+  // Sign out en curso: hasta que termina el logout, la pantalla de carga
+  // tapa el shell. Así no queda nada de la sesión que se cierra para tocar
+  // (otro Sign out, un cajón) ni un aviso de salida que pase a la siguiente.
+  const [signingOut, setSigningOut] = useState(false)
   const statusQuery = useQuery({
     queryKey: ['auth-status'],
     queryFn: authStatus,
@@ -453,7 +457,7 @@ export default function App() {
     onPalette: openPalette,
     onToggleSidebar: () => setNavCollapsed((c) => !c),
     canToggleSidebar: !isMobile && !palette.open,
-    enabled: authed,
+    enabled: authed && !signingOut,
   })
 
   // Papel cuadriculado: una pantalla puede correr la grilla (PaperContext).
@@ -552,8 +556,8 @@ export default function App() {
     localStorage.setItem('dvir-theme', theme)
   }, [theme])
 
-  // Splash mínimo mientras se resuelve el estado de auth.
-  if (statusQuery.isPending) {
+  // Splash mínimo mientras se resuelve el estado de auth o sale el logout.
+  if (statusQuery.isPending || signingOut) {
     return (
       <div className="auth-splash" aria-busy="true">
         <Logo />
@@ -655,11 +659,14 @@ export default function App() {
         onSignOut={() => confirmLeave(() => {
           // Con New DVIR a mitad o Form con cambios, pregunta primero.
           // /auth/status va después del logout: si sale antes, todavía lleva
-          // la cookie, dice authenticated y la sesión vuelve.
+          // la cookie, dice authenticated y la sesión vuelve. Mientras tanto,
+          // la pantalla de carga en lugar del shell.
+          setSigningOut(true)
           void logout().finally(() => {
             setSessionUser(null)
             qc.removeQueries()
             statusQuery.refetch()
+            setSigningOut(false)
           })
         })}
         paletteOpen={palette.open}
