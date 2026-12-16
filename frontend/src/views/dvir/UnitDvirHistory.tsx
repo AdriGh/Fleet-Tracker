@@ -75,7 +75,7 @@ export function UnitDvirHistory({ unit, q }: {
                       <td>
                         <span className="dvx-driver">{r.driver || '—'}</span>
                         {r.entered_by && (
-                          <span className="dvx-sub">Entered by {r.entered_by}</span>
+                          <span className="dvx-by">Entered by {r.entered_by}</span>
                         )}
                       </td>
                       <td><ResultCell r={r} /></td>
