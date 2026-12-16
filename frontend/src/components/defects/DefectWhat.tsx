@@ -1,9 +1,9 @@
-// El texto de un defecto con su categoría en negrita: "Tires · LF: bad, 2/32"".
-import { bodyOf, categoryOf } from '../../defectGroups'
+// El texto de un defecto con lo principal en negrita: "Tires · LF: bad, 2/32"",
+// "Lights & reflectors: Left marker lamp out" (sin repetir la categoría).
+import { defectParts } from '../../appDefects'
 
 export function DefectWhat({ detail }: { detail: string }) {
-  const cat = categoryOf(detail || '')
-  const body = bodyOf(detail || '')
-  if (cat === 'Other') return <>{body || '—'}</>
-  return <><b>{cat}</b>{body ? <span> · {body}</span> : null}</>
+  const { lead, sep, rest } = defectParts(detail)
+  if (!lead) return <>{rest || '—'}</>
+  return <><b>{lead}</b>{sep || rest ? <span>{sep}{rest}</span> : null}</>
 }
