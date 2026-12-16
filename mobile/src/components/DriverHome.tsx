@@ -1,8 +1,9 @@
 // "My unit" del chofer (v2.23): SUS unidades (las que el taller le asignó
 // en el roster), cada una con su diagrama y la última calificación de cada
 // llanta, cuándo le toca el PM y la inspección DOT, lo que está abierto en el
-// taller (solo para ver) y los problemas ya reportados. Mientras el taller
-// no lo aprueba (entró con el código del taller) ve solo la espera.
+// taller (solo para ver) y los problemas reportados que esperan al taller,
+// cada uno una vez aunque se haya reportado en varios walkarounds. Mientras
+// el taller no lo aprueba (entró con el código del taller) ve solo la espera.
 // Una cuenta, varios talleres: arriba elige el taller y abajo suma otro.
 //
 // Estilo fusión (spec §4.2 y §4.3): talleres arriba de todo, la unidad en
@@ -13,19 +14,22 @@
 // dice cuánto falta, y el ámbar queda para lo que espera (repuestos, la
 // aprobación del taller).
 import { router } from 'expo-router'
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ScrollView, View, type ScrollViewInstance } from 'react-native'
 
 import { Bento } from '@/components/myunit/Bento'
 import { TiresCell } from '@/components/myunit/TiresCell'
 import {
   Button, Cell, Chip, EmptyState, ErrorState, Icon, ListRow, LoadingState, Notice, Screen,
-  ScreenHeader, SectionHeader, StatusCard, Txt, type IconName, type Status,
+  ScreenHeader, SectionHeader, StatusCard, Txt, isOfflineError, type IconName, type Status,
 } from '@/components/ui'
 import type { DriverMe, DriverUnitView, DueStatus } from '@/lib/api'
+import { defectText } from '@/lib/defectText'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp, useReducedMotion, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
+import { usePullToRefresh } from '@/lib/usePullToRefresh'
+import { useRefreshOnReturn } from '@/lib/useRefreshOnReturn'
 
 // Espacio duro: "500 mi", "79 days" y "Dec 14" no se parten al final de una
 // línea (las celdas del bento son angostas).
@@ -66,6 +70,36 @@ function dotLine(dot: DueStatus | null): { text: string; tone: MetricTone } {
   return { text: `Due ${day(dot.next_due_date)} · ${dot.to_due}${NB}days`, tone: 'ink' }
 }
 
+/** Cuántas veces y desde cuándo: "Reported Dec 12", "Reported 3 times on
+ * Dec 15" (todas el mismo día) o "Reported 24 times since Dec 12". */
+function reportedWhen(reports: number, first: string, last: string): string {
+  if (reports <= 1) return `Reported ${day(last)}`
+  return `Reported ${reports} times ${first === last ? 'on' : 'since'} ${day(first)}`
+}
+
+type ReportedRow = { key: number; detail: string; when: string }
+
+/** "Reported problems" (fase 1 de la fusión DVIR): los grupos del server,
+ * un problema por fila aunque se haya reportado en varios walkarounds, con
+ * cuántas veces y desde cuándo. Un server anterior no manda los grupos:
+ * entonces van las filas sueltas, como antes. Lo que el taller cierra deja
+ * de venir; lo que reabre vuelve con sus reportes. */
+function reportedProblems(view: DriverUnitView): { count: number; rows: ReportedRow[] } {
+  if (view.defect_groups) {
+    return {
+      count: view.open_groups ?? view.defect_groups.length,
+      rows: view.defect_groups.map((g) => ({
+        key: g.id, detail: defectText(g.detail),
+        when: reportedWhen(g.reports, g.opened_at ?? g.date, g.date),
+      })),
+    }
+  }
+  return {
+    count: view.open_defects,
+    rows: view.defects.map((d) => ({ key: d.id, detail: d.detail, when: reportedWhen(1, d.date, d.date) })),
+  }
+}
+
 const WO_STATUS: Record<string, string> = {
   open: 'Waiting', assigned: 'Assigned', in_progress: 'In progress',
 }
@@ -81,6 +115,9 @@ function woStatus(w: DriverUnitView['work_orders'][number]):
   return { status: 'neutral', label: WO_STATUS[w.status] ?? w.status }
 }
 
+/** Cuántos problemas se ven antes de "Show N more". */
+const SHOWN_PROBLEMS = 5
+
 const useStyles = makeStyles(() => ({
   // Cabecera de la pantalla (talleres, unidad, chips y aviso): 24 hasta la
   // primera celda.
@@ -92,6 +129,7 @@ const useStyles = makeStyles(() => ({
   shopsRow: { paddingHorizontal: sp[4], paddingVertical: sp[1], gap: sp[2] },
   units: { flexDirection: 'row', flexWrap: 'wrap', gap: sp[2] },
   note: { flexDirection: 'row', alignItems: 'flex-start', gap: sp[2], padding: sp[4] },
+  more: { paddingHorizontal: sp[2], paddingTop: sp[1] },
   noteIcon: { paddingTop: 2 },
   grow: { flex: 1 },
 }))
@@ -101,6 +139,12 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
   const st = useStyles()
   const pm = pmLine(view.pm)
   const dot = dotLine(view.dot)
+  const reported = reportedProblems(view)
+  // Los más nuevos primero; el resto, a un toque: el número del encabezado
+  // tiene que coincidir con lo que se puede ver.
+  const [allReported, setAllReported] = useState(false)
+  const hiddenReported = Math.max(0, reported.rows.length - SHOWN_PROBLEMS)
+  const shownReported = allReported ? reported.rows : reported.rows.slice(0, SHOWN_PROBLEMS)
   const pmAt = view.pm?.next_due_miles != null && view.pm.to_due != null
     ? `At ${view.pm.next_due_miles.toLocaleString('en-US')}${NB}mi`
       + (view.pm.last_date ? ` · last one ${day(view.pm.last_date)}` : '')
@@ -125,18 +169,29 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
         </Cell>
       )}
 
-      {view.open_defects > 0 && (
+      {/* Cuántas veces y desde cuándo van en la línea de abajo (antes la
+          fecha iba a la derecha): así el problema usa todo el ancho. El pie
+          dice en qué está, con el reloj ámbar de lo que espera. */}
+      {shownReported.length > 0 && (
         <Cell pad={0} gap={0}>
-          <SectionHeader inset title="Reported problems" detail={`${view.open_defects} open`} />
-          {view.defects.slice(0, 5).map((d) => (
-            <ListRow key={d.id} plain title={d.detail} titleLines={2} trailing={day(d.date)}
-              accessibilityLabel={`${d.detail}, ${day(d.date)}`} />
+          <SectionHeader inset title="Reported problems" detail={`${reported.count} open`} />
+          {shownReported.map((r) => (
+            <ListRow key={r.key} plain title={r.detail} titleLines={2} meta={r.when}
+              accessibilityLabel={`${r.detail}. ${r.when}`} />
           ))}
+          {hiddenReported > 0 && (
+            <View style={st.more}>
+              <Button kind="quiet" size="md" full={false}
+                title={allReported ? 'Show fewer' : `Show ${hiddenReported} more`}
+                accessibilityHint={allReported ? undefined : 'Shows the older reported problems'}
+                onPress={() => setAllReported((v) => !v)} />
+            </View>
+          )}
           <View style={st.note}>
             <View style={st.noteIcon}>
-              <Icon name="info" size={16} color={t.c.ink2} />
+              <Icon name="clock" size={16} color={t.c.warn} />
             </View>
-            <Txt v="meta" style={st.grow}>Already reported: no need to report these again.</Txt>
+            <Txt v="meta" style={st.grow}>Reported, waiting for the shop.</Txt>
           </View>
         </Cell>
       )}
@@ -221,6 +276,17 @@ export function DriverHome() {
   const current = units.find((u) => u.unit === unit) ?? units[0]
   const view = useAsync(
     current ? () => api.myUnit(current.unit) : null, [api, current?.unit])
+
+  // Al volver a My unit (de la inspección, de otra pestaña o con la app de
+  // vuelta al frente): la unidad y lo que el taller cerró o reabrió.
+  const reloadMe = q.reload
+  const reloadUnit = view.reload
+  const refresh = useCallback(() => {
+    reloadMe()
+    reloadUnit()
+  }, [reloadMe, reloadUnit])
+  useRefreshOnReturn(refresh)
+  const pull = usePullToRefresh(refresh, q.loading || view.loading)
 
   // Sesión deslizante: el server manda un token renovado.
   useEffect(() => { void refreshToken(q.data?.d.token) }, [q.data, refreshToken])
@@ -334,8 +400,10 @@ export function DriverHome() {
     )
   }
 
+  const shownView = view.data && view.data.unit === current.unit ? view.data : null
+
   return (
-    <Screen footer={
+    <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing} footer={
       <Button title="Start inspection" iconRight="arrowRight"
         onPress={() => router.push('/inspect')} />
     }>
@@ -356,11 +424,20 @@ export function DriverHome() {
         {noticeBox}
       </View>
 
-      {view.error
+      {/* Si una recarga falla con la unidad ya a la vista (la red todavía no
+          volvió, por ejemplo), lo de antes sigue: basta una nota con "Try
+          again", no la tarjeta de error encima. */}
+      {view.error && !shownView
         ? <ErrorState message={view.error} onRetry={view.reload} retrying={view.loading} />
         : null}
-      {view.data && view.data.unit === current.unit
-        ? <UnitDetail view={view.data} />
+      {view.error && shownView && !view.loading ? (
+        <Notice tone="info" live icon={isOfflineError(view.error) ? 'wifiOff' : undefined}
+          action={{ label: 'Try again', onPress: view.reload }}>
+          Couldn’t refresh your unit. What you see may be out of date.
+        </Notice>
+      ) : null}
+      {shownView
+        ? <UnitDetail key={shownView.unit} view={shownView} />
         : !view.error && <LoadingState label="Loading your unit…" />}
 
       <AddShopButton />

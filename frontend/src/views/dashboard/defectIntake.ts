@@ -2,25 +2,59 @@
 // (fetchOpenDefects) y el cruce con la lista de OT. Sin JSX.
 import { useQuery } from '@tanstack/react-query'
 import { listDefects, listOpenDefects, type Defect, type WorkOrder } from '../../api'
+import { groupIds, isAppDefect, isDemoDefect } from '../../appDefects'
+import { useAppDefectRows } from '../../components/defects/useAppDefectRows'
 import { ageDays } from '../../cockpit/time'
 import { bodyOf, items } from '../../defectGroups'
 import type { Load } from './dashData'
 
 /**
- * ÚNICO acceso a los defectos de la tarjeta. Hoy une el feed en vivo o el CSV
- * (listOpenDefects → GET /api/dvir/open-defects) con los guardados abiertos
- * (listDefects({ status: 'open' }) → GET /api/dvir/defects, donde están los del
- * walkaround). Cuando DVIR y Walkaround se fusionen, se cambia solo esta función.
- * Promise.allSettled: si falla una fuente, devuelve la otra con partial = true;
- * si fallan las dos, lanza.
+ * Un defecto de la tarjeta. Los grupos de la app traen además el texto crudo
+ * de cada reporte (`aliases`): las OT creadas antes de la fase 1 copiaron ese
+ * texto al complaint, y con él siguen cruzando.
  */
-export async function fetchOpenDefects(): Promise<{ defects: Defect[]; partial: boolean }> {
+export type IntakeDefect = Defect & { aliases?: string[] }
+
+/** Tope de filas de GET /api/dvir/defects (db.list_defects). */
+const SAVED_LIMIT = 400
+
+/**
+ * ÚNICO acceso a los defectos de la tarjeta. Desde la fase 1 de la fusión,
+ * GET /api/dvir/open-defects trae en una sola lista el feed del ELD o el CSV y
+ * los defectos de la app, agrupados por unidad y defecto: la tarjeta lee solo
+ * esa lista (antes sumaba también /api/dvir/defects y contaba dos veces los de
+ * la app). Las filas sintéticas del ELD de demo no cuentan.
+ * /api/dvir/defects?status=open se pide aparte solo para el texto crudo de los
+ * reportes de la app (el cruce con las OT viejas); si falla, la tarjeta igual
+ * carga y cruza con el texto agrupado (y avisa: `partial`).
+ */
+export async function fetchOpenDefects(): Promise<{ defects: IntakeDefect[]; partial: boolean }> {
   const [feed, saved] = await Promise.allSettled([listOpenDefects(), listDefects({ status: 'open' })])
-  if (feed.status === 'rejected' && saved.status === 'rejected') throw feed.reason
-  const defects: Defect[] = []
-  if (feed.status === 'fulfilled') defects.push(...feed.value)
-  if (saved.status === 'fulfilled') defects.push(...saved.value)
-  return { defects, partial: feed.status === 'rejected' || saved.status === 'rejected' }
+  if (feed.status === 'rejected') throw feed.reason
+  const raw = new Map<number, string>()
+  const seen = new Set<number>()
+  if (saved.status === 'fulfilled') {
+    for (const d of saved.value) {
+      if (typeof d.id === 'number') seen.add(d.id)
+      if (d.source === 'walkaround' && typeof d.id === 'number' && d.detail) raw.set(d.id, d.detail)
+    }
+  }
+  // /dvir/defects trae como mucho los 400 reportes más nuevos: si llegó al
+  // tope, a un grupo viejo le pueden faltar sus textos crudos.
+  const capped = saved.status === 'fulfilled' && saved.value.length >= SAVED_LIMIT
+  let missing = saved.status === 'rejected'
+  const defects: IntakeDefect[] = []
+  for (const d of feed.value) {
+    if (isDemoDefect(d)) continue
+    if (!isAppDefect(d)) { defects.push(d); continue }
+    if (capped && groupIds(d).some((id) => !seen.has(id))) missing = true
+    const aliases = [...new Set(groupIds(d).map((id) => raw.get(id)).filter((s): s is string => !!s))]
+      .filter((s) => norm(s) !== norm(d.detail))
+    defects.push(aliases.length ? { ...d, aliases } : d)
+  }
+  // Sin los textos crudos, un grupo con OT de antes de la fase 1 puede
+  // contarse como sin OT: la tarjeta lo avisa.
+  return { defects, partial: missing }
 }
 
 /** trim + minúsculas + espacios colapsados. */
@@ -29,8 +63,15 @@ export const norm = (s?: string | null) => (s ?? '').trim().toLowerCase().replac
 /** El detalle, o "{tipo} defect" si viene vacío (el mismo respaldo que UnitDrawer). */
 export const defectText = (d: Defect) => (d.detail || '').trim() || `${d.dvir_type || 'DVIR'} defect`
 
-/** block_date 'YYYY-MM-DD' (o null): el más viejo gana en la deduplicación. */
-const dayOf = (d: Defect) => (/^\d{4}-\d{2}-\d{2}/.test(d.block_date || '') ? d.block_date.slice(0, 10) : null)
+/**
+ * Día del primer reporte 'YYYY-MM-DD' (o null): el más viejo gana en la
+ * deduplicación. En los grupos de la app es opened_at (block_date es el
+ * reporte más nuevo); en el resto, block_date.
+ */
+const dayOf = (d: Defect) => {
+  const day = d.opened_at || d.block_date || ''
+  return /^\d{4}-\d{2}-\d{2}/.test(day) ? day.slice(0, 10) : null
+}
 
 /**
  * Lo que identifica al defecto dentro del complaint de su OT. Con detalle, el
@@ -50,12 +91,14 @@ export const defectKey = (d: Defect) => `${norm(d.unit)}|${norm(woMarker(d))}`
 /**
  * ¿Ya tiene OT? Una OT de origen defect, de la misma unidad, cuyo complaint
  * contiene el detalle (o, sin detalle, la referencia de woMarker), normalizados.
- * Cualquier estado vale.
+ * En un grupo de la app vale también el texto crudo de cualquiera de sus
+ * reportes (`aliases`). Cualquier estado vale.
  */
-export function hasWorkOrder(d: Defect, wos: WorkOrder[]): boolean {
-  const marker = norm(woMarker(d))
+export function hasWorkOrder(d: IntakeDefect, wos: WorkOrder[]): boolean {
+  const markers = [norm(woMarker(d)), ...(d.aliases ?? []).map(norm)].filter(Boolean)
   const unit = norm(d.unit)
-  return wos.some((w) => w.source === 'defect' && norm(w.unit) === unit && norm(w.complaint).includes(marker))
+  return wos.some((w) => w.source === 'defect' && norm(w.unit) === unit
+    && markers.some((m) => norm(w.complaint).includes(m)))
 }
 
 /**
@@ -72,25 +115,25 @@ export function defectShort(d: Defect): string {
 
 export type DefectRow = {
   key: string
-  defect: Defect
+  defect: IntakeDefect
   unit: string
   /** El detalle completo (nombres accesibles y tooltip). */
   text: string
   /** Lo que se ve en la fila (defectShort). */
   short: string
-  /** Días calendario desde block_date; null si no tiene fecha. */
+  /** Días calendario desde el primer reporte (dayOf); null si no tiene fecha. */
   days: number | null
 }
 
 const UNIT_COLLATOR = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 
 /**
- * Deduplica (se queda con el block_date más viejo), quita los que ya tienen
+ * Deduplica (se queda con el primer reporte más viejo), quita los que ya tienen
  * OT y ordena del más viejo al más nuevo, después por unidad (numérico) y por
  * texto. Los que no tienen fecha van al final.
  */
-export function defectsWithoutWo(defects: Defect[], wos: WorkOrder[], now: Date): DefectRow[] {
-  const byKey = new Map<string, Defect>()
+export function defectsWithoutWo(defects: IntakeDefect[], wos: WorkOrder[], now: Date): DefectRow[] {
+  const byKey = new Map<string, IntakeDefect>()
   for (const d of defects) {
     const k = defectKey(d)
     const prev = byKey.get(k)
@@ -165,6 +208,8 @@ export function useDefectIntake(list: {
   refetch: () => void
 }, now: Date): DefectIntake {
   const q = useQuery({ queryKey: ['defect-intake'], queryFn: fetchOpenDefects })
+  // Lo nuevo de la app (un chofer reportó, alguien cerró) recarga la tarjeta sola.
+  useAppDefectRows()
   const ready = !!q.data && !!list.wos
   const failed = (!q.data && q.isError) || (!list.wos && list.isError)
   const state: Load = ready ? 'ready' : failed ? 'error' : 'loading'

@@ -1,5 +1,5 @@
 import {
-  useContext, useEffect, useId, type CSSProperties, type ReactNode,
+  useContext, useEffect, useId, useRef, type CSSProperties, type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { ModalHostContext } from '../cockpit/modalHost'
@@ -17,12 +17,18 @@ interface Props {
   role?: 'dialog' | 'alertdialog'
   // id para aria-describedby.
   describedBy?: string
+  // Nombre de la X para el lector de pantalla (default 'Close'). Un diálogo
+  // cuyo botón principal ya dice "Close …" la llama distinto.
+  closeLabel?: string
 }
 
 export default function Modal(
-  { title, onClose, children, width, fullHeight, className, role, describedBy }: Props,
+  { title, onClose, children, width, fullHeight, className, role, describedBy, closeLabel }: Props,
 ) {
   const titleId = useId()
+  // El clic en el fondo cierra solo si también empezó en el fondo: soltar
+  // afuera una selección de texto hecha adentro no cierra (ni borra lo escrito).
+  const downOnBackdrop = useRef(false)
   // Dentro de un drawer de vaul (ModalHost), la Modal vive en Drawer.Content
   // y se anota para que el drawer bloquee su propio Esc y el clic afuera.
   const host = useContext(ModalHostContext)
@@ -53,7 +59,12 @@ export default function Modal(
   return createPortal(
     <div
       className={'modal-backdrop' + (className ? ' ' + className : '')}
-      onClick={onClose}
+      onPointerDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget }}
+      onClick={(e) => {
+        const fromBackdrop = downOnBackdrop.current && e.target === e.currentTarget
+        downOnBackdrop.current = false
+        if (fromBackdrop) onClose()
+      }}
     >
       <div
         className={`modal${fullHeight ? ' is-tall' : ''}`}
@@ -66,7 +77,7 @@ export default function Modal(
       >
         <div className="modal-head">
           <h2 id={titleId}>{title}</h2>
-          <button className="modal-x" onClick={onClose} aria-label="Close">
+          <button className="modal-x" onClick={onClose} aria-label={closeLabel ?? 'Close'}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round">
               <path d="M6 6l12 12M18 6L6 18" />

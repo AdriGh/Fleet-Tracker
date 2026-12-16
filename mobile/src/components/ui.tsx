@@ -17,7 +17,7 @@ import {
 } from 'react'
 import {
   AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, Pressable,
-  ScrollView, Text, TextInput, View,
+  RefreshControl, ScrollView, Text, TextInput, View,
   type StyleProp, type TextInputProps, type TextProps, type ViewStyle,
 } from 'react-native'
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context'
@@ -250,15 +250,22 @@ const InActionBar = createContext(false)
 /** Pantalla: área segura con fondo `bg`, teclado que no tapa los campos y
  * contenido con scroll (16 a los lados y arriba, 32 abajo). Con `footer`, la
  * ActionBar queda fija abajo. `inTabs` (por defecto) es para las pantallas
- * de (app): ahí el borde de abajo lo resuelven las pestañas. */
-export function Screen({ children, footer, inTabs = true, scroll = true, gap = 12, testID }: {
+ * de (app): ahí el borde de abajo lo resuelven las pestañas. `onRefresh`
+ * suma "tirar para actualizar" al scroll, en iOS y Android (en web no hay
+ * gesto); `refreshing` muestra el indicador. */
+export function Screen({
+  children, footer, inTabs = true, scroll = true, gap = 12, testID, onRefresh, refreshing = false,
+}: {
   children: ReactNode
   footer?: ReactNode
   inTabs?: boolean
   scroll?: boolean
   gap?: 12 | 16 | 24
   testID?: string
+  onRefresh?: () => void
+  refreshing?: boolean
 }) {
+  const t = useTheme()
   const st = useStyles()
   const edges: Edge[] = !inTabs && !footer
     ? ['top', 'left', 'right', 'bottom']
@@ -271,7 +278,11 @@ export function Screen({ children, footer, inTabs = true, scroll = true, gap = 1
         behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
         {scroll ? (
           <ScrollView style={st.grow} contentContainerStyle={[st.content, { gap }]}
-            keyboardShouldPersistTaps="handled">
+            keyboardShouldPersistTaps="handled"
+            refreshControl={onRefresh && NATIVE ? (
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh}
+                tintColor={t.c.ink2} colors={[t.c.ink]} progressBackgroundColor={t.c.surface} />
+            ) : undefined}>
             {children}
           </ScrollView>
         ) : (

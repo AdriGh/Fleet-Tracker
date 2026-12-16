@@ -200,6 +200,11 @@ def _scope_for(method: str, path: str) -> str | None:
     # así que (como todo GET) basta estar autenticado.
     if path == "/api/evidence/counts":
         return None
+    # Cerrar y reabrir defectos de la app (fase 1 de la fusión DVIR +
+    # walkaround). Declarado aparte aunque el prefijo de abajo ya lo cubra:
+    # que no dependa de una coincidencia de texto.
+    if path in ("/api/defects/close", "/api/defects/reopen"):
+        return "maint.edit"
     if path.startswith(("/api/defects", "/api/evidence")):
         return "maint.edit"
     # Walkaround (v2.16, elemento 02): el ACTOR es el driver — arrancar la

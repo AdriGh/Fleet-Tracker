@@ -499,6 +499,14 @@ def test_walkaround_ownership():
     view = client.get("/api/me/units/412", headers=hd).json()
     assert view["open_defects"] >= 1
     assert any("Left marker out" in d["detail"] for d in view["defects"])
+    # Los mismos problemas en grupos (re-reportes juntos), para "Reported
+    # problems" (fase 1 de la fusión DVIR + walkaround).
+    assert view["open_groups"] == len(view["defect_groups"]) >= 1
+    group = next(g for g in view["defect_groups"]
+                 if "Left marker out" in g["detail"])
+    assert group["id"] == group["ids"][0] and group["ids"] == [d.id]
+    assert group["reports"] == 1 and group["source"] == "walkaround"
+    assert group["opened_at"] == group["date"] == d.block_date.isoformat()
     assert "work_orders" in view            # las ve, sin rutas para editarlas
     print("OK cada chofer ve y envía solo SUS walkarounds de SUS unidades")
 

@@ -166,6 +166,42 @@ def is_available() -> bool:
     return _demo() or bool(_orgs())
 
 
+def implicit_demo() -> bool:
+    """¿El ELD sintético está activo por FALTA de credencial, y no porque se
+    pidió con FLEET_DEMO=1? Sus datos se muestran marcados como demo y no
+    entran en los conteos: es el mismo criterio de la cadena de frío y las
+    alertas (reefer.demo_evaluation_enabled), porque el fallback automático
+    puede pasar por accidente en producción."""
+    return _demo() and not config.DEMO_ELD
+
+
+def cached_units() -> dict[str, str] | None:
+    """{id del ELD -> nombre} de TODAS las unidades que lista Fleet, sin red:
+    la flota demo o la reference-data ya cacheada de cada org (load,
+    load_window y list_fleet la acaban de pedir). Sirve para traducir a
+    nombre lo que se guarda por id (las unidades archivadas) y para saber
+    qué nombres tienen todavía una unidad viva.
+
+    None si no se conoce la flota entera: hay credencial pero algún org no
+    respondió desde que arrancó el server (o desde el último refresh). Con
+    una parte no alcanza: el nombre repetido podría estar en la otra."""
+    if _demo():
+        return {str(u["id"]): u["unit"] for u in demo_eld.fleet()}
+    tokens = {cfg["api_token"] for cfg in _orgs()}
+    cached = {t: ref for t, (_expiry, ref) in list(_ref_cache.items())
+              if t in tokens}
+    if not tokens or set(cached) != tokens:
+        return None
+    out: dict[str, str] = {}
+    for ref in cached.values():
+        for aid, asset in ref["assets"].items():
+            name = (asset.get("name") or "").strip()
+            # Las mismas que muestra Fleet (_org_fleet saltea la chatarra).
+            if name and _classify_unit(name, asset.get("type")) is not None:
+                out[str(aid)] = name
+    return out
+
+
 async def _get(client: httpx.AsyncClient, cfg: dict, path: str) -> dict:
     r = await client.get(
         cfg["base_url"] + path,

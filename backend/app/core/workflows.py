@@ -18,11 +18,20 @@ exactamente lo que el manager vio en el preview.
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 
 from sqlalchemy import delete, func, select
 
-from ..db import SessionLocal, Workflow, WorkflowStep
+from ..db import Organization, SessionLocal, Workflow, WorkflowStep
+from . import tenant
+
+# La siembra del Pre-trip revisa y después inserta. Desde que la piden
+# también el walkaround de la web y el de la app del chofer, dos pedidos a
+# la vez de un taller nuevo (dos choferes a primera hora) sembraban dos
+# "Pre-trip" activos. Dentro del proceso la serializa este lock; entre
+# procesos (Postgres), el bloqueo de la fila del taller (_lock_shop).
+_SEED_LOCK = threading.Lock()
 
 # Tipos de paso. Cerrado a propósito: el walkaround (v2.16) renderiza cada
 # type con una UI concreta (checkbox / cámara / input numérico / firma /
@@ -80,17 +89,38 @@ def _clean_steps(raw: list | None) -> list[dict]:
     return steps
 
 
+def _has_workflows(s) -> bool:
+    # EXISTS por entidad, no count() de columnas: el filtro multi-tenant
+    # (with_loader_criteria de OrgScoped) aplica a selects de entidad; un
+    # count() lo esquivaría y contaría workflows de OTROS tenants — un
+    # tenant nuevo jamás sembraría su Pre-trip (mismo porqué que en
+    # setup_status.py).
+    return s.scalars(select(Workflow).limit(1)).first() is not None
+
+
+def _lock_shop(org_id: int):
+    """SELECT que bloquea la fila del taller hasta el commit: dos siembras
+    del mismo taller en procesos distintos esperan una a la otra. En
+    Postgres es FOR NO KEY UPDATE (no frena las FK de las demás
+    escrituras del taller); en SQLite no hace nada (ahí alcanza el lock)."""
+    return (select(Organization.id).where(Organization.id == org_id)
+            .with_for_update(key_share=True))
+
+
 def ensure_default() -> None:
     """Siembra el primer workflow del tenant (idempotente): si la org no
     tiene NINGUNO, crea el "Pre-trip" genérico y lo deja ACTIVO — así el
-    editor nunca abre vacío y /workflows/active responde desde el día uno."""
+    editor nunca abre vacío y /workflows/active responde desde el día uno.
+    Una sola vez aunque lleguen varios pedidos a la vez (_SEED_LOCK)."""
     with SessionLocal() as s:
-        # EXISTS por entidad, no count() de columnas: el filtro multi-tenant
-        # (with_loader_criteria de OrgScoped) aplica a selects de entidad; un
-        # count() lo esquivaría y contaría workflows de OTROS tenants — un
-        # tenant nuevo jamás sembraría su Pre-trip (mismo porqué que en
-        # setup_status.py).
-        if s.scalars(select(Workflow).limit(1)).first() is not None:
+        if _has_workflows(s):       # lo de siempre: rápido y sin bloquear
+            return
+    org = tenant.get_current_org()
+    with _SEED_LOCK, SessionLocal() as s:
+        if org is not None:
+            s.execute(_lock_shop(org))
+        # Otra vez, ya con el lock: otro pedido pudo sembrar mientras tanto.
+        if _has_workflows(s):
             return
         wf = Workflow(name=_DEFAULT_NAME, active=True,
                       updated_at=datetime.now())
@@ -185,8 +215,23 @@ def delete_workflow(wid: int) -> None:
 
 
 def active_workflow() -> dict | None:
-    """El workflow ACTIVO con sus pasos ordenados (consumidor futuro: el
-    walkaround PWA v2.16). None si el tenant aún no sembró ninguno."""
+    """El workflow ACTIVO con sus pasos ordenados (lo consume el walkaround,
+    en la web y en la app del chofer).
+
+    Si la org no tiene NINGUNO, siembra el "Pre-trip" genérico antes de
+    contestar: un taller nuevo arranca su primera inspección sin pasar por
+    Form. ensure_default no toca a quien ya tiene alguno. Sin tenant en el
+    contexto no siembra (la fila quedaría sin org) y devuelve None si no hay
+    activo, como antes."""
     with SessionLocal() as s:
-        wf = s.scalars(select(Workflow).where(Workflow.active)).first()
+        wf = s.scalars(select(Workflow).where(Workflow.active)
+                       .order_by(Workflow.id)).first()
+        if wf is not None:
+            return _wf_dict(s, wf)
+    if tenant.get_current_org() is None:
+        return None
+    ensure_default()
+    with SessionLocal() as s:
+        wf = s.scalars(select(Workflow).where(Workflow.active)
+                       .order_by(Workflow.id)).first()
         return None if wf is None else _wf_dict(s, wf)

@@ -1,0 +1,213 @@
+/* ==============================================================================================
+   Defectos de la app de Rigsmith (fase 1 de la fusión DVIR + walkaround).
+   Piezas nuevas dentro de pantallas sin migrar (Defects, el cajón de la unidad): solo tokens
+   y primitivas de la fusión. Prefijo dfa-. Texto ≥ 12 px, foco de 2 px neutro, sin rojo
+   salvo lo urgente, 44 px con puntero grueso.
+   ============================================================================================== */
+
+/* ---- Fila de datos de un grupo: chip App/Demo, edad, ×N ------------------------------------ */
+.dfa-meta {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2);
+  min-width: 0;
+}
+.dfa-age {
+  display: inline-flex; align-items: center; gap: var(--s-1);
+  font: 500 var(--t-12)/1.2 var(--font-mono); font-variant-numeric: tabular-nums;
+  color: var(--ink-2); white-space: nowrap;
+}
+.dfa-age .fx-ico { width: 16px; height: 16px; }
+.dfa-reps { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.dfa-when {
+  font: 500 var(--t-12)/1.2 var(--font-mono); font-variant-numeric: tabular-nums;
+  color: var(--ink-2); white-space: nowrap;
+}
+
+/* ---- Grupos de la app en el panel de la unidad (Defects) ------------------------------------ */
+.dfa-block { display: grid; gap: var(--s-2); margin: 0 0 var(--s-4); }
+.dfa-block-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3);
+  min-width: 0;
+}
+.dfa-block-title { margin: 0; font-size: var(--t-14); font-weight: 600; color: var(--ink); }
+.dfa-block-sub { font-size: var(--t-12); color: var(--ink-2); }
+.dfa-block-head .dfa-spacer { flex: 1 1 auto; }
+
+.dfa-groups { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.dfa-group {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start; gap: var(--s-2) var(--s-3);
+  padding: var(--s-3);
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line-2); border-radius: var(--r-ctl);
+}
+.dfa-text { display: grid; gap: var(--s-1); min-width: 0; }
+.dfa-what { margin: 0; font-size: var(--t-14); line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
+.dfa-what b { font-weight: 600; }
+.dfa-what span { color: var(--ink-2); }
+/* Lo que dijeron los reportes anteriores del grupo y quién hizo el último. */
+.dfa-also { margin: 0; font-size: var(--t-12); line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.dfa-by { font-size: var(--t-12); line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
+.dfa-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2); }
+.dfa-group > .dfa-hist-wrap { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+  .dfa-group { grid-template-columns: minmax(0, 1fr); }
+  .dfa-actions { justify-content: flex-start; }
+}
+
+/* ---- Historia de un grupo -------------------------------------------------------------- */
+.dfa-hist-wrap {
+  display: grid; gap: var(--s-4);
+  padding-top: var(--s-3); border-top: 1px solid var(--line-2);
+}
+.dfa-hist-part { display: grid; gap: var(--s-2); min-width: 0; }
+.dfa-hist-sub {
+  margin: 0; font: 500 var(--t-12)/1.2 var(--font-mono); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--ink-2);
+}
+.dfa-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
+.dfa-hist-item { display: grid; gap: var(--s-1); min-width: 0; }
+.dfa-hist-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); }
+.dfa-hist-kind { font-size: var(--t-14); font-weight: 600; color: var(--ink); }
+.dfa-hist-by { font-size: var(--t-14); color: var(--ink-2); }
+.dfa-hist-note {
+  margin: 0; padding-left: var(--s-3);
+  border-left: 2px solid var(--line-2);
+  font-size: var(--t-14); line-height: 1.45; color: var(--ink);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.dfa-hist-msg { margin: 0; font-size: var(--t-14); color: var(--ink-2); }
+.dfa-hist-err { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+
+/* ---- Diálogo: cerrar o reabrir ---------------------------------------------------------- */
+.dfa-dialog { display: grid; gap: var(--s-4); }
+.dfa-target {
+  display: grid; gap: var(--s-2);
+  margin: 0; padding: var(--s-3) var(--s-4);
+  background: var(--surface-2); border-radius: var(--r-ctl);
+  /* En oscuro el fondo del diálogo y --surface-2 casi coinciden: el borde
+     marca la caja de lo que se va a cambiar. */
+  border: 1px solid var(--line-2);
+}
+.dfa-target-unit {
+  font: 500 var(--t-12)/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ink-2);
+}
+.dfa-target-list { margin: 0; padding: 0 0 0 var(--s-4); display: grid; gap: var(--s-1); }
+.dfa-target-list li { font-size: var(--t-14); line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
+.dfa-target-more { font-size: var(--t-14); color: var(--ink-2); }
+.dfa-choices { margin: 0; padding: 0; border: 0; display: grid; gap: var(--s-2); min-width: 0; }
+.dfa-choices legend { margin-bottom: var(--s-2); padding: 0; }
+.dfa-choice {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
+  gap: 2px var(--s-3);
+  min-height: 44px; padding: var(--s-2) var(--s-3);
+  border: 1.5px solid var(--line-ctl); border-radius: var(--r-ctl);
+  background: var(--surface); color: var(--ink);
+  cursor: pointer;
+  transition: border-color var(--d-1) var(--ease), background-color var(--d-1) var(--ease);
+}
+.dfa-choice:hover { border-color: var(--ink); background: var(--hover); }
+.dfa-choice:has(input:checked) { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.dfa-choice:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.dfa-choice input {
+  grid-row: 1 / span 2;
+  width: 18px; height: 18px; margin: 2px 0 0;
+  accent-color: var(--ink);
+}
+.dfa-choice input:focus-visible { outline: none; }
+.dfa-choice-label { font-size: var(--t-14); font-weight: 600; line-height: 1.3; }
+.dfa-choice-help { font-size: var(--t-12); line-height: 1.4; color: var(--ink-2); }
+.dfa-choices[aria-invalid="true"] .dfa-choice { border-color: var(--red); }
+.dfa-note-foot { display: flex; align-items: baseline; gap: var(--s-3); }
+.dfa-note-foot .fx-field-help { flex: 1 1 auto; }
+.dfa-counter {
+  flex: none; margin-left: auto;
+  font: 500 var(--t-12)/1.2 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2);
+}
+.dfa-error {
+  margin: 0; padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red-ink);
+  font-size: var(--t-14); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere;
+}
+.dfa-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); }
+
+/* ---- Aviso V5 ------------------------------------------------------------------------- */
+.dfa-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4);
+  margin: 0 0 var(--s-4);
+}
+.dfa-notice-text { flex: 1 1 320px; display: flex; align-items: flex-start; gap: var(--s-2); min-width: 0; }
+.dfa-notice-text .fx-ico { flex: none; margin-top: 1px; }
+.dfa-notice-text p { margin: 0; }
+.dfa-notice-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+
+/* ---- Filtro por origen y botón de desplegar de la tabla de Defects ------------------- */
+.dfa-expand {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; margin: -4px 0 0 -4px; padding: 0;
+  border: 0; border-radius: var(--r-chip); background: none; color: var(--ink-2);
+  cursor: pointer;
+}
+.dfa-expand:hover { background: var(--hover); color: var(--ink); }
+.dfa-expand .row-chevron { margin: 0; }
+.dfa-unit-chips { display: inline-flex; flex-wrap: wrap; gap: var(--s-1); margin-left: var(--s-2); vertical-align: middle; }
+
+/* ---- Cerrados recientes (Defects) ------------------------------------------------------- */
+.dfa-closed { list-style: none; margin: 0; padding: 0; display: grid; }
+.dfa-closed-row {
+  display: grid; grid-template-columns: minmax(96px, 140px) minmax(0, 1fr) auto;
+  align-items: start; gap: var(--s-2) var(--s-4);
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--line-2);
+}
+.dfa-closed-row:first-child { border-top: 0; }
+.dfa-closed-unit { display: grid; gap: 2px; min-width: 0; }
+.dfa-closed-unit b { font-size: var(--t-14); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.dfa-closed-unit span { font-size: var(--t-12); color: var(--ink-2); }
+.dfa-closed-row > .dfa-hist-wrap { grid-column: 2 / -1; }
+.dfa-closed-parts { display: grid; gap: var(--s-4); }
+.dfa-closed-sub {
+  margin: 0 0 var(--s-1); font: 500 var(--t-12)/1.2 var(--font-mono); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--ink-2);
+}
+@media (max-width: 760px) {
+  .dfa-closed-row { grid-template-columns: minmax(0, 1fr); }
+  .dfa-closed-row > .dfa-hist-wrap { grid-column: 1; }
+  .dfa-closed-row .dfa-actions { justify-content: flex-start; }
+}
+
+/* Panel de la unidad: qué es "Demo", a la vista (no solo en el title). */
+.dfa-demo-note { margin: var(--s-2) 0 0; font-size: var(--t-12); line-height: 1.4; color: var(--ink-2); }
+
+/* ---- Cajón de la unidad -------------------------------------------------------------- */
+.dfa-drawer-meta { margin: 0 0 var(--s-1); }
+.dfa-drawer-demo { margin: var(--s-2) 0 0; font-size: var(--t-12); line-height: 1.4; color: var(--ink-2); }
+
+/* ---- Táctil y preferencias -------------------------------------------------------------- */
+@media (pointer: coarse) {
+  .dfa-expand { width: 44px; height: 44px; margin: -12px 0 -8px -12px; }
+  .dfa-choice { min-height: 48px; }
+  /* La X del Modal compartido mide 32: en este diálogo, 44 con el dedo. */
+  .dfa-modal .modal-x { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dfa-choice { transition: none; }
+}
+@media (forced-colors: active) {
+  .dfa-group, .dfa-choice, .dfa-target { border: 1px solid CanvasText; }
+  .dfa-choice:has(input:checked) { outline: 2px solid Highlight; }
+}
+
+/* Título de la lista del ELD bajo los grupos de la app (panel de la unidad). */
+.dfa-others-title { margin: 0 0 var(--s-2); }
+
+/* Panel de la unidad en Defects: con la barra lateral, a 1024 el panel mide
+   ~650 px y la lista quedaba en ~110 px junto al diagrama. Se apila según el
+   ancho del panel; con grupos de la app, la lista arranca arriba (sus
+   botones quedan junto a la fila). */
+.dfa-panel-host { container-type: inline-size; }
+.unit-panel:has(.dfa-block) { align-items: start; }
+@container (max-width: 819px) {
+  .dfa-panel-host .unit-panel { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+}

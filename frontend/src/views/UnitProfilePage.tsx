@@ -15,6 +15,7 @@ import {
 import { notifyOk, notifyErr } from '../toast'
 import { usePlan } from '../plan'
 import { analyzeUnit } from '../defectGroups'
+import { countable, normUnit } from '../appDefects'
 import type { Kind } from '../truckZones'
 import UnitMap from '../components/UnitMap'
 import { PIPELINE, STATUS_META, WoDrawer } from './WorkOrdersPage'
@@ -76,9 +77,13 @@ export default function UnitProfilePage({ unit, onClose }: {
   const [openWo, setOpenWo] = useState<number | null>(null)
 
   const fleetQ = useQuery({ queryKey: ['fleet'], queryFn: listFleet })
-  const info = useMemo(
-    () => (fleetQ.data ?? []).find((u) => u.unit === unit),
-    [fleetQ.data, unit])
+  // El nombre exacto primero; si no, el mismo nombre sin espacios ni
+  // mayúsculas (como compara Fleet: "TRACTOR 212" es "Tractor 212").
+  const info = useMemo(() => {
+    const units = fleetQ.data ?? []
+    return units.find((u) => u.unit === unit)
+      ?? units.find((u) => normUnit(u.unit) === normUnit(unit))
+  }, [fleetQ.data, unit])
 
   const campQ = useQuery({
     queryKey: ['unit-campaigns', unit],
@@ -191,12 +196,20 @@ export default function UnitProfilePage({ unit, onClose }: {
   // Tipo físico de la unidad para el diagrama (camión vs tráiler).
   const kind: Kind = (info?.kind ?? info?.unit_type) === 'trailer'
     ? 'trailer' : 'truck'
-  // Zonas con defecto, derivadas de los defectos abiertos REALES de la unidad.
-  const { zones, defectGroups } = useMemo(() => {
-    const recs = (defectsQ.data ?? []).filter((d) => d.unit === unit)
+  // Zonas con defecto, derivadas de los defectos abiertos REALES de la unidad:
+  // los del ELD o el CSV y los grupos de la app (las llantas y los pasos del
+  // formulario por defecto se ubican en el diagrama), sin las filas
+  // sintéticas del ELD de demo. La unidad se compara normalizada.
+  const { zones, defectGroups, openRows } = useMemo(() => {
+    const key = normUnit(unit)
+    const recs = (defectsQ.data ?? []).filter(
+      (d) => countable(d) && normUnit(d.unit) === key)
     const { groups, zones } = analyzeUnit(recs, kind)
-    return { zones, defectGroups: groups }
+    return { zones, defectGroups: groups, openRows: recs.length }
   }, [defectsQ.data, unit, kind])
+  // "Open defects": el conteo de Fleet (ELD + grupos de la app, sin demo);
+  // si la unidad no está en Fleet, las filas abiertas de arriba.
+  const openDefects = info ? info.open_defects : openRows
   // Reefer de esta unidad (match por número de unidad), si el feed lo trae.
   const reefer = useMemo(
     () => (reeferQ.data?.units ?? []).find((u) => u.unit === unit),
@@ -406,8 +419,8 @@ export default function UnitProfilePage({ unit, onClose }: {
               <p className="up-diagram-cap">
                 Top view of <b>this unit</b> ({unit})
                 {info?.model ? <> · <b>{info.model}</b></> : null}
-                {' '}— tires show their last walkaround rating; red parts
-                have an open defect.
+                {' '}— tires keep the rating of the last walkaround until the
+                next one, even after a repair; red parts have an open defect.
               </p>
               {defectGroups.length > 0 ? (
                 <div className="up-zone-note">
@@ -530,9 +543,8 @@ export default function UnitProfilePage({ unit, onClose }: {
             </div>
             <div className="up-spec-row">
               <span className="k">Open defects</span>
-              <span className={`v ${(info?.open_defects ?? 0) > 0
-                ? 'is-bad' : 'is-ok'}`}>
-                {info?.open_defects ?? 0}
+              <span className={`v ${openDefects > 0 ? 'is-bad' : 'is-ok'}`}>
+                {openDefects}
               </span>
             </div>
             <div className="up-spec-row">

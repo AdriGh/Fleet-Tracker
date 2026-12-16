@@ -9,7 +9,7 @@ Guarda cada bloque diario generado para alimentar el panel DVIR
 
 import json
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import (
@@ -107,9 +107,42 @@ class Defect(OrgScoped, Base):
     detail: Mapped[str] = mapped_column(Text)
     mechanic: Mapped[str] = mapped_column(String(128))
     mechanic_notes: Mapped[str] = mapped_column(Text)
+    # Fase 1 de la fusión DVIR + walkaround: cierre a mano de los defectos
+    # de la app (status 'open' -> 'resolved'). `resolution` dice cómo se
+    # cerró ('' mientras está abierto; 'repaired' | 'not_needed' |
+    # 'duplicate') y `resolved_at`, cuándo (UTC, sin zona). Es el estado
+    # ACTUAL: la historia de cierres y reaperturas vive en defect_event.
+    resolution: Mapped[str] = mapped_column(String(16), default="",
+                                            server_default="")
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime,
+                                                         nullable=True)
 
     block: Mapped[ReportBlock] = relationship(
         back_populates="defect_items")
+
+
+class DefectEvent(OrgScoped, Base):
+    """Historia de un defecto (fase 1 de la fusión DVIR + walkaround): cada
+    cierre y cada reapertura deja una fila. Solo se agrega: nada se edita ni
+    se borra, así ningún cambio de estado queda sin rastro.
+
+    `kind`: 'closed' | 'reopened' (la extensión E3 suma 'linked',
+    'unlinked', 'repaired' y 'merged'). `mechanic` y `wo_id` quedan vacíos
+    hasta E3 (la certificación de reparación es el evento 'repaired' de la
+    OT). Sin FK a defect: la historia sobrevive aunque el defecto se borre."""
+    __tablename__ = "defect_event"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    defect_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    resolution: Mapped[str] = mapped_column(String(16), default="",
+                                            server_default="")
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mechanic: Mapped[str] = mapped_column(String(128), default="",
+                                          server_default="")
+    wo_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class Poi(Base):
@@ -1262,6 +1295,19 @@ def _migrate() -> None:
             conn.exec_driver_sql(
                 "CREATE INDEX IF NOT EXISTS ix_defect_org_id "
                 "ON defect (org_id)")
+        # Fase 1 de la fusión DVIR + walkaround: cierre de los defectos de
+        # la app (paridad con la migración Alembic a4f8c2e6b9d1). Va DESPUÉS
+        # del rebuild de arriba, que recrea la tabla sin estas columnas.
+        # defect_event la crea create_all.
+        d_now = {r[1] for r in conn.exec_driver_sql(
+            "PRAGMA table_info(defect)").fetchall()}
+        for col, ddl in {
+            "resolution": "VARCHAR(16) NOT NULL DEFAULT ''",
+            "resolved_at": "DATETIME",
+        }.items():
+            if col not in d_now:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE defect ADD COLUMN {col} {ddl}")
         # v2.23.1: el roster de choferes es de cada taller, clave (org_id,
         # name) en vez de solo name (paridad con la migración Alembic
         # f2a3b4c5d6e7). SQLite no cambia una PK con ALTER: la ÚNICA vez que
@@ -1320,16 +1366,70 @@ if not os.environ.get("FLEET_SKIP_DB_INIT"):
 # ---------------------------------------------------------------------------
 # Operaciones
 # ---------------------------------------------------------------------------
+class BlockHasPhotos(Exception):
+    """Algún defecto del bloque tiene fotos de evidencia. Las fotos cuelgan
+    del id del defecto y reemplazar o borrar el bloque borra sus defectos:
+    quedarían huérfanas. Las rutas responden 409. La extensión E2 lo cambia
+    por un upsert que conserva los ids."""
+
+    def __init__(self, company: str, date_label: str):
+        super().__init__(f"{company} {date_label}")
+        self.company = company
+        self.date_label = date_label
+
+
+def _defects_have_photos(session, defect_ids) -> bool:
+    """¿Alguno de estos defectos tiene fotos de evidencia?"""
+    ids = [i for i in defect_ids if i is not None]
+    if not ids:
+        return False
+    return session.scalars(
+        select(EvidencePhoto).where(
+            EvidencePhoto.parent == "defect",
+            EvidencePhoto.parent_id.in_(ids)).limit(1)).first() is not None
+
+
+def _blocks_of(session, company, block_date) -> list:
+    return session.scalars(
+        select(ReportBlock).where(
+            ReportBlock.company == company,
+            ReportBlock.block_date == block_date,
+        )
+    ).all()
+
+
+def blocks_with_photos(keys) -> list[tuple]:
+    """De los pares (empresa, fecha), los que ya tienen un bloque guardado
+    con fotos en algún defecto: guardarlos de nuevo daría BlockHasPhotos.
+    Para revisar un lote entero ANTES de guardar el primero, con UNA
+    consulta para todo el lote (antes eran tres por día)."""
+    keys = list(dict.fromkeys(keys))
+    if not keys:
+        return []
+    with SessionLocal() as session:
+        hits = {tuple(r) for r in session.execute(
+            select(ReportBlock.company, ReportBlock.block_date)
+            .join(Defect, Defect.block_id == ReportBlock.id)
+            .join(EvidencePhoto, (EvidencePhoto.parent == "defect")
+                  & (EvidencePhoto.parent_id == Defect.id))
+            .where(ReportBlock.company.in_(sorted({c for c, _d in keys})),
+                   ReportBlock.block_date.in_(sorted({d for _c, d in keys})))
+            .distinct())}
+    # Empresas y días van por separado en el IN: acá quedan los pares.
+    return [k for k in keys if tuple(k) in hits]
+
+
 def save_block(company, date_label, block_date, groups, metrics,
                defects=None):
-    """Inserta (o reemplaza) el bloque de una empresa+fecha."""
+    """Inserta (o reemplaza) el bloque de una empresa+fecha.
+
+    BlockHasPhotos si el bloque que se reemplazaría tiene fotos en algún
+    defecto (no toca nada)."""
     with SessionLocal() as session:
-        existing = session.scalars(
-            select(ReportBlock).where(
-                ReportBlock.company == company,
-                ReportBlock.block_date == block_date,
-            )
-        ).all()
+        existing = _blocks_of(session, company, block_date)
+        if _defects_have_photos(
+                session, [d.id for old in existing for d in old.defect_items]):
+            raise BlockHasPhotos(company, date_label)
         for old in existing:
             session.delete(old)
 
@@ -1501,7 +1601,22 @@ def list_defects(company=None, status=None, unit=None, limit=400):
             "detail": r.detail,
             "mechanic": r.mechanic,
             "mechanic_notes": r.mechanic_notes,
+            # Fase 1 de la fusión DVIR + walkaround: de dónde salió
+            # ('walkaround' = la app, 'dvir' = un reporte diario importado),
+            # su bloque (None en los de la app) y el cierre.
+            "source": r.source or "dvir",
+            "block_id": r.block_id,
+            "resolution": r.resolution or "",
+            "resolved_at": utc_iso(r.resolved_at),
         } for r in rows]
+
+
+def utc_iso(value: datetime | None) -> str | None:
+    """Fecha y hora guardada en UTC sin zona -> ISO con '+00:00' (para la
+    API: la UI la muestra en la hora local de quien mira)."""
+    if value is None:
+        return None
+    return value.replace(tzinfo=timezone.utc).isoformat()
 
 
 def trends():
@@ -1594,11 +1709,15 @@ def get_block(block_id):
 
 def delete_block(block_id):
     """Borra un bloque DVIR generado (cascada a drivers + defectos).
-    Devuelve True si existia."""
+    Devuelve True si existia. BlockHasPhotos si algún defecto del bloque
+    tiene fotos (no borra nada)."""
     with SessionLocal() as session:
         block = session.get(ReportBlock, block_id)
         if block is None:
             return False
+        if _defects_have_photos(session,
+                                [d.id for d in block.defect_items]):
+            raise BlockHasPhotos(block.company, block.date_label)
         session.delete(block)
         session.commit()
         return True

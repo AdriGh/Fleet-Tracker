@@ -8,8 +8,10 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
+from typing import Annotated
+
 from fastapi import (
-    APIRouter, File, Form, HTTPException, Query, Request, UploadFile,
+    APIRouter, File, Form, HTTPException, Path, Query, Request, UploadFile,
 )
 from fastapi.responses import FileResponse, JSONResponse, Response
 
@@ -19,7 +21,7 @@ from pydantic import BaseModel, Field
 from fastapi import Header
 
 from ..core import (
-    alerts, app_config, auth, batch, companies, cores, docscan,
+    alerts, app_config, app_defects, auth, batch, companies, cores, docscan,
     demo_eld, driver_contacts, driver_invites, driver_portal, engine,
     evidence,
     excel, integrations_admin, inventory, local_config, lynx, mailer, maint,
@@ -200,6 +202,14 @@ async def batch_analyze(files: list[UploadFile] = File(...)):
     return BatchAnalyzeResponse(batch_id=batch_id, **result)
 
 
+def _photos_clash_message(days: list[str]) -> str:
+    """409 de save_block: el día ya tiene un reporte guardado con fotos en
+    sus defectos. Se ve tal cual en la UI."""
+    which = ", ".join(days)
+    return (f"Some defects of the saved report for {which} have photos. "
+            "Delete those photos before importing that day again.")
+
+
 @router.post("/batch/generate", response_model=BatchGenerateResponse)
 def batch_generate(req: BatchGenerateRequest):
     """Genera el workbook, lo guarda y persiste cada bloque en la BD."""
@@ -215,6 +225,9 @@ def batch_generate(req: BatchGenerateRequest):
 
     by_company: dict[str, list] = {}
     warnings: list[str] = []
+    # Se guarda al final, cuando todos los bloques pasaron (antes se guardaba
+    # uno por uno y un error a mitad del lote dejaba la mitad guardada).
+    pending: list[tuple] = []
     for block in req.blocks:
         dvir = store.get(block.dvir_file_id)
         activity = store.get(block.activity_file_id)
@@ -257,8 +270,24 @@ def batch_generate(req: BatchGenerateRequest):
         except ValueError:
             block_date = date(engine.data_year(dvir_df), 1, 1)
         defects = engine.extract_defects(dvir_df)
-        db.save_block(block.company, block.date_label, block_date,
-                      groups, metrics, defects)
+        pending.append((block.company, block.date_label, block_date,
+                        groups, metrics, defects))
+
+    # Reemplazar un día cuyos defectos tienen fotos las dejaría huérfanas:
+    # se avisa (409) antes de guardar el primero. El mensaje se ve tal cual
+    # en la UI.
+    labels = {(p[0], p[2]): f"{p[0]} {p[1]}" for p in pending}
+    clash = db.blocks_with_photos([(p[0], p[2]) for p in pending])
+    if clash:
+        raise HTTPException(409, _photos_clash_message(
+            [labels[k] for k in clash]))
+    for company, date_label, block_date, groups, metrics, defects in pending:
+        try:
+            db.save_block(company, date_label, block_date, groups, metrics,
+                          defects)
+        except db.BlockHasPhotos as exc:
+            raise HTTPException(409, _photos_clash_message(
+                [f"{exc.company} {exc.date_label}"])) from exc
 
     sheets = []
     stats = []
@@ -355,7 +384,11 @@ async def reporting_eld_import(body: EldImportIn):
     metrics = engine.block_metrics(dvir_df, groups)
     defects = engine.extract_defects(dvir_df)
     date_label = f"{day.month}.{day.day}"
-    db.save_block(company, date_label, day, groups, metrics, defects)
+    try:
+        db.save_block(company, date_label, day, groups, metrics, defects)
+    except db.BlockHasPhotos as exc:
+        raise HTTPException(status_code=409, detail=_photos_clash_message(
+            [f"{exc.company} {exc.date_label}"])) from exc
     return {
         "ok": True, "company": company, "date_label": date_label,
         "block_date": day.isoformat(),
@@ -399,13 +432,22 @@ def dvir_defects(company: str | None = None, status: str | None = None,
 async def dvir_open_defects(refresh: bool = False):
     """Defectos ABIERTOS. Prefiere la API de Samsara en vivo; si no hay token
     o la API falla, cae al export CSV local. Devuelve filas con la misma forma
-    que /dvir/defects (status = "Open")."""
+    que /dvir/defects (status = "Open").
+
+    Fase 1 de la fusión DVIR + walkaround: en las tres ramas se suman los
+    grupos abiertos de la app (core/app_defects.py), sin las unidades
+    archivadas. Cada fila trae además `id`, `ids`, `source` ('walkaround' |
+    'eld' | 'csv'), `reports`, `opened_at` y `demo` (sintética de la demo
+    implícita: se muestra, no se cuenta)."""
     if refresh:
         samsara.clear_cache()
-    csv_rows = open_defects.load()
+    csv_rows = app_defects.tag_rows(open_defects.load(), "csv")
+    demo = samsara.implicit_demo()
+    out: dict = {}
     if samsara.is_available():
         try:
-            live = await samsara.load()
+            live = app_defects.tag_rows(await samsara.load(), "eld",
+                                        demo=demo)
             # Samsara cubre algunos orgs (p.ej. Chaser); las empresas que NO
             # estén en el org de Samsara (p.ej. MCC) siguen viniendo del CSV.
             covered = {d["company"] for d in live}
@@ -414,25 +456,34 @@ async def dvir_open_defects(refresh: bool = False):
             # Samsara): no deben contar en el backlog de defectos.
             archived = set(app_config.archived_ids())
             merged = [d for d in merged if d.get("asset_id") not in archived]
-            merged.sort(key=lambda d: d["unit"])
-            return {
+            out = {
                 "available": True,
                 "source": "samsara",
                 "live_companies": sorted(covered),
                 "defects": merged,
             }
         except Exception as exc:  # noqa: BLE001 — fallback ante cualquier fallo
-            return {
+            out = {
                 "available": open_defects.is_available(),
                 "source": "csv",
                 "error": f"Samsara did not respond ({exc}); using local CSV.",
                 "defects": csv_rows,
             }
-    return {
-        "available": open_defects.is_available(),
-        "source": "csv",
-        "defects": csv_rows,
-    }
+    else:
+        out = {
+            "available": open_defects.is_available(),
+            "source": "csv",
+            "defects": csv_rows,
+        }
+    # Los de la app no dependen del ELD: se suman fuera del try, así un
+    # error de la base no se disfraza de "el ELD no respondió".
+    app_rows = app_defects.open_groups(
+        "Open", exclude_units=app_defects.archived_unit_names())
+    rows = out["defects"] + app_rows
+    rows.sort(key=lambda d: str(d.get("unit") or ""))
+    out.update(available=out["available"] or bool(app_rows), demo=demo,
+               defects=rows)
+    return out
 
 
 @router.get("/dvir/defect-stats")
@@ -440,21 +491,28 @@ async def dvir_defect_stats(days: int = 7, refresh: bool = False):
     """Defectos (abiertos + resueltos) creados en los últimos `days` días, para
     el dashboard. status = "Unsafe" (abierto) / "Resolved" (resuelto). Empresas
     fuera del org de Samsara (p.ej. MCC) se completan con el CSV (como abiertas).
+
+    Fase 1 de la fusión DVIR + walkaround: se suman los grupos de la app
+    ('open' -> 'Unsafe', 'resolved' -> 'Resolved', con `resolution` y
+    `resolved_at`) y los mismos campos nuevos que open-defects.
     """
     days = max(1, min(int(days), 365))
     if refresh:
         samsara.clear_cache()
+    demo = samsara.implicit_demo()
+    out: dict = {}
     if samsara.is_available():
         try:
-            rows = await samsara.load_window(days)
+            rows = app_defects.tag_rows(await samsara.load_window(days),
+                                        "eld", demo=demo)
             archived = set(app_config.archived_ids())
             rows = [d for d in rows if d.get("asset_id") not in archived]
             live_co = {d["company"] for d in rows}
             cutoff = (date.today() - timedelta(days=days)).isoformat()
-            for d in open_defects.load():
+            for d in app_defects.tag_rows(open_defects.load(), "csv"):
                 if d["company"] not in live_co and d["block_date"] >= cutoff:
                     rows.append({**d, "status": "Unsafe"})
-            return {
+            out = {
                 "available": True,
                 "source": "samsara",
                 "days": days,
@@ -462,19 +520,27 @@ async def dvir_defect_stats(days: int = 7, refresh: bool = False):
                 "defects": rows,
             }
         except Exception as exc:  # noqa: BLE001 — fallback ante cualquier fallo
-            return {
+            out = {
                 "available": open_defects.is_available(),
                 "source": "csv",
                 "days": days,
                 "error": f"Samsara did not respond ({exc}); using local CSV.",
-                "defects": [{**d, "status": "Unsafe"} for d in open_defects.load()],
+                "defects": [{**d, "status": "Unsafe"} for d in
+                            app_defects.tag_rows(open_defects.load(), "csv")],
             }
-    return {
-        "available": open_defects.is_available(),
-        "source": "csv",
-        "days": days,
-        "defects": [{**d, "status": "Unsafe"} for d in open_defects.load()],
-    }
+    else:
+        out = {
+            "available": open_defects.is_available(),
+            "source": "csv",
+            "days": days,
+            "defects": [{**d, "status": "Unsafe"} for d in
+                        app_defects.tag_rows(open_defects.load(), "csv")],
+        }
+    app_rows = app_defects.stats_groups(
+        days, exclude_units=app_defects.archived_unit_names())
+    out.update(available=out["available"] or bool(app_rows), demo=demo,
+               defects=out["defects"] + app_rows)
+    return out
 
 
 class SettingsIn(BaseModel):
@@ -2012,28 +2078,37 @@ async def fleet(refresh: bool = False):
     if refresh:
         samsara.clear_cache()
     st = app_config.get_settings()
+    auto_days = st["auto_archive_days"] if st["auto_archive_enabled"] else None
+    demo = samsara.implicit_demo()
     # Unidades agregadas a mano (Fleet -> Add New Unit): se muestran SIEMPRE,
     # esten o no disponibles los datos de Samsara.
     if not samsara.is_available():
         units = manual_units.merge_into_fleet([])
+        app_defects.add_to_fleet(units, auto_days)
         for u in units:
             u["archived"], u["archive_reason"] = False, None
         return {"available": bool(units),
                 "source": "manual" if units else "none",
-                "units": units, "settings": st, "archived_count": 0}
+                "units": units, "settings": st, "archived_count": 0,
+                "demo": demo}
     arch = app_config.archived_ids()
     keep = app_config.kept_active_ids()
-    auto_days = st["auto_archive_days"] if st["auto_archive_enabled"] else None
     try:
         units = await samsara.list_fleet(auto_days)
     except Exception as exc:  # noqa: BLE001
         units = manual_units.merge_into_fleet([])
+        app_defects.add_to_fleet(units, auto_days)
         for u in units:
             u["archived"], u["archive_reason"] = False, None
         return {"available": bool(units),
                 "source": "error" if not units else "manual",
-                "error": str(exc), "units": units, "settings": st}
+                "error": str(exc), "units": units, "settings": st,
+                "demo": demo}
 
+    # Fase 1 de la fusión DVIR + walkaround: los defectos abiertos de la app
+    # (en grupos) y el último walkaround, ANTES del auto-archivo para que
+    # una unidad inspeccionada en la app no se archive por "sin DVIR".
+    app_defects.add_to_fleet(units, auto_days)
     for u in units:
         uid = str(u.get("id"))
         if uid in arch:
@@ -2046,6 +2121,7 @@ async def fleet(refresh: bool = False):
 
     # Mergear las unidades manuales (Samsara gana por numero de unidad).
     units = manual_units.merge_into_fleet(units)
+    app_defects.add_to_fleet(units, auto_days)     # solo suma a las nuevas
     for u in units:
         u.setdefault("archived", False)
         u.setdefault("archive_reason", None)
@@ -2056,6 +2132,7 @@ async def fleet(refresh: bool = False):
         "settings": st,
         "archived_count": sum(1 for u in units if u["archived"]),
         "units": units,
+        "demo": demo,
     }
 
 
@@ -2449,8 +2526,16 @@ def dvir_block(block_id: int):
 
 @router.delete("/dvir/blocks/{block_id}")
 def dvir_block_delete(block_id: int):
-    """Borra un bloque DVIR generado del board."""
-    if not db.delete_block(block_id):
+    """Borra un bloque DVIR generado del board. 409 si algún defecto del
+    bloque tiene fotos (se quedarían huérfanas)."""
+    try:
+        found = db.delete_block(block_id)
+    except db.BlockHasPhotos:
+        # El mensaje se ve tal cual en la UI.
+        raise HTTPException(
+            409, "Some defects of this report have photos. Delete those "
+                 "photos before deleting the report.")
+    if not found:
         raise HTTPException(404, "Block not found.")
     return {"ok": True}
 
@@ -2574,6 +2659,69 @@ def notify_broadcast(req: BroadcastIn):
         raise HTTPException(422, "The message body is empty.")
     return notify_service.broadcast(
         req.drivers, req.channels, req.subject, req.body)
+
+
+# ----- Cierre de defectos de la app (fase 1 de la fusión DVIR + walkaround)
+# Solo los defectos que nacen en la app (source 'walkaround'): los del ELD
+# no tienen id hasta la extensión E6 y los de un reporte diario importado
+# son el contenido de ese reporte. Escribir exige maint.edit (_scope_for).
+
+# Un id de defecto: entero de verdad (ni true ni "12": un cliente con un
+# bug no cierra el #1 por accidente) y dentro del INTEGER de la base. Fuera
+# de eso, 422; antes, un id enorme llegaba a la base y daba 500.
+_DB_INT_MAX = 2_147_483_647
+DefectId = Annotated[int, Field(strict=True, ge=1, le=_DB_INT_MAX)]
+
+
+class DefectCloseIn(BaseModel):
+    ids: list[DefectId] = Field(default_factory=list)
+    resolution: str = ""        # repaired | not_needed | duplicate
+    note: str = ""
+
+
+class DefectReopenIn(BaseModel):
+    ids: list[DefectId] = Field(default_factory=list)
+    note: str = ""
+
+
+def _actor_id(request: Request) -> int | None:
+    """Quién hace el cambio (None en el arranque sin usuarios)."""
+    return (_user_from(request) or {}).get("id") or None
+
+
+@router.post("/defects/close")
+def defects_close(body: DefectCloseIn, request: Request):
+    """Cierra defectos de la app: un grupo de re-reportes (sus `ids`) o
+    todos los abiertos de una unidad ("Close all for this unit": la UI manda
+    los ids de todos sus grupos). Nota obligatoria. Los ya cerrados vuelven
+    en `skipped`."""
+    try:
+        return app_defects.close(body.ids, body.resolution, body.note,
+                                 user_id=_actor_id(request))
+    except app_defects.DefectsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/defects/reopen")
+def defects_reopen(body: DefectReopenIn, request: Request):
+    """Reabre defectos de la app cerrados por error. Nota obligatoria. Los
+    que ya estaban abiertos vuelven en `skipped`."""
+    try:
+        return app_defects.reopen(body.ids, body.note,
+                                  user_id=_actor_id(request))
+    except app_defects.DefectsNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/defects/{defect_id}/events")
+def defect_events(defect_id: Annotated[int, Path(ge=1, le=_DB_INT_MAX)]):
+    """La historia de un defecto (cierres y reaperturas, en orden). Un id
+    inexistente devuelve lista vacía; uno fuera de rango, 422."""
+    return {"events": app_defects.events(defect_id)}
 
 
 # ----- Evidencia fotográfica (v2.14, elemento 01) -----

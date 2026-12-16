@@ -10,6 +10,7 @@ export function useAsync<T>(fn: (() => Promise<T>) | null, deps: unknown[]) {
   useEffect(() => {
     if (!fn) {
       setData(null)
+      setLoading(false)
       return
     }
     let alive = true
@@ -25,6 +26,11 @@ export function useAsync<T>(fn: (() => Promise<T>) | null, deps: unknown[]) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick])
 
-  const reload = useCallback(() => setTick((t) => t + 1), [])
+  // `loading` se prende en el mismo render que pide la recarga, no un cuadro
+  // después con el efecto: "tirar para actualizar" lo necesita ya.
+  const reload = useCallback(() => {
+    setLoading(true)
+    setTick((t) => t + 1)
+  }, [])
   return { data, error, loading, reload }
 }

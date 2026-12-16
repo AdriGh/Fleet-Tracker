@@ -68,8 +68,22 @@ def norm(text) -> str:
     return re.sub(r"\s+", "", str(text or "").strip()).upper()
 
 
+def _fleet_tz():
+    """La zona de la flota: por ahora, la constante del módulo del ELD
+    (import diferido: el motor no depende de él al cargar)."""
+    from .samsara import _FLEET_TZ
+    return _FLEET_TZ
+
+
 def parse_signed_at(text):
-    """'May 15, 2026 3:27 AM' -> datetime (None si no se reconoce)."""
+    """'May 15, 2026 3:27 AM' -> datetime (None si no se reconoce).
+
+    También entiende ISO 8601, que es como firma el ELD
+    ('2026-05-15T08:27:00Z'): una hora con zona se pasa a la hora de la
+    flota y se devuelve sin zona, igual que los formatos de texto (así se
+    comparan entre sí al elegir el DVIR más reciente). En la hora que se
+    repite al atrasar el reloj, la segunda vuelta queda con fold=1 (lo usa
+    _consolidate para no invertir dos firmas de esa hora)."""
     if text is None:
         return None
     s = str(text).strip()
@@ -79,7 +93,14 @@ def parse_signed_at(text):
             return datetime.strptime(s, fmt)
         except ValueError:
             continue
-    return None
+    try:
+        parsed = datetime.fromisoformat(
+            s[:-1] + "+00:00" if s[-1:] in ("Z", "z") else s)
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(_fleet_tz()).replace(tzinfo=None)
+    return parsed
 
 
 def data_year(dvir_df) -> int:
@@ -187,8 +208,23 @@ def load_roster(source) -> dict:
 # ---------------------------------------------------------------------------
 def _consolidate(entries):
     """entries: lista de (signed_at, status).
-    Devuelve el estado del DVIR mas reciente (por hora de firma)."""
-    latest = max(entries, key=lambda e: e[0] or datetime.min)
+    Devuelve el estado del DVIR mas reciente (por hora de firma).
+
+    Las horas son de la flota y sin zona. En la hora que se repite al
+    atrasar el reloj, dos firmas ISO distintas pueden dar la misma hora o
+    invertirse (06:45Z queda en 01:45 y 07:10Z en 01:10): si alguna es de
+    la segunda vuelta (fold=1, ver parse_signed_at), se compara el instante
+    real. Si no, la hora tal cual, como siempre."""
+    if any(e[0] is not None and e[0].fold for e in entries):
+        tz = _fleet_tz()
+
+        def when(e):
+            return e[0].replace(tzinfo=tz).timestamp() if e[0] \
+                else float("-inf")
+    else:
+        def when(e):
+            return e[0] or datetime.min
+    latest = max(entries, key=when)
     return latest[1] or "Safe"
 
 
