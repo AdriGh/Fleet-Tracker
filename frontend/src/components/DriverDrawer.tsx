@@ -61,6 +61,17 @@ export default function DriverDrawer(
   // está (el buscador en móvil), al contenido.
   const titleRef = useRef<HTMLHeadingElement>(null)
   const openerRef = useRef<HTMLElement | null>(null)
+  // Reabrir durante la animación de cierre no vuelve a montar el contenido,
+  // así que onOpenAutoFocus no corre: si el foco quedó fuera, va al título.
+  useEffect(() => {
+    if (!open) return
+    const id = window.requestAnimationFrame(() => {
+      const t = titleRef.current
+      const box = t?.closest('[role="dialog"]')
+      if (t && box && !box.contains(document.activeElement)) t.focus()
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [open, name])
 
   async function save() {
     if (!form) return
