@@ -666,6 +666,9 @@ export default function App() {
           // la cookie, dice authenticated y la sesión vuelve. Mientras tanto,
           // la pantalla de carga en lugar del shell.
           setSigningOut(true)
+          // En el teléfono, Sign out está dentro del menú: se cierra, o seguía
+          // abierto (y el body sin scroll) en la entrada y en la sesión siguiente.
+          setDrawerOpen(false)
           void logout().finally(() => {
             setSessionUser(null)
             qc.removeQueries()
