@@ -35,7 +35,7 @@ os.environ["FLEET_DEMO"] = "1"
 from fastapi.testclient import TestClient            # noqa: E402
 
 from app import db                                   # noqa: E402
-from app.core import auth, tenant, walkarounds       # noqa: E402
+from app.core import auth, driver_portal, tenant, walkarounds  # noqa: E402
 from app.core import samsara as eld                  # noqa: E402  (el módulo del ELD)
 from app.main import app                             # noqa: E402
 
@@ -138,6 +138,14 @@ def test_run_errors_say_inspection():
                      walkarounds._closed("submitted").args[0], re.I)
     source = Path(walkarounds.__file__).read_text(encoding="utf-8")
     assert '"This inspection already has a DVIR."' in source
+    # El 404 de la web y los de la app del chofer también.
+    r = client.get("/api/walkarounds/999999", headers=_headers())
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"] == "Inspection not found.", r.text
+    portal = Path(driver_portal.__file__).read_text(encoding="utf-8")
+    assert "Walkaround not found" not in portal, "driver_portal"
+    assert "Walkaround step not found" not in portal, "driver_portal"
+    assert '"Inspection not found."' in portal
     print("OK los errores de una corrida dicen 'inspection'")
 
 

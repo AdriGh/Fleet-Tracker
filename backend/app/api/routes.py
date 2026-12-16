@@ -3015,7 +3015,7 @@ def walkaround_start(body: WalkaroundStartIn, request: Request):
 def walkaround_get(run_id: RunId):
     run = walkarounds.get(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="Walkaround not found")
+        raise HTTPException(status_code=404, detail="Inspection not found.")
     return run
 
 
