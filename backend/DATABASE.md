@@ -54,7 +54,7 @@ roles propios). Antes de correrlas en producción:
   local del proceso que las escribió, sin zona. El relleno las pasa a UTC
   con la zona del proceso que migra; si no es la misma (por ejemplo, el
   contenedor corre en UTC pero los datos los escribió un server con otra
-  zona), fijala con `FLEET_SERVER_TZ=<Area/City>` al correr la migración.
+  zona), fíjala con `FLEET_SERVER_TZ=<Area/City>` al correr la migración.
 - **Log.** La migración 2a escribe en el log cuántos DVIR creó, cuántos
   defectos enlazó, los empates que repartió por orden (cada grupo entero:
   unidad, chofer, día, las corridas y a cuál fue cada defecto), los
