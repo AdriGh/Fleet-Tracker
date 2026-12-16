@@ -425,6 +425,7 @@ export default function WalkaroundPage({ onNavigate }: {
   } | null>(null)
   const padRef = useRef<HTMLCanvasElement | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
+  const recentHeadRef = useRef<HTMLHeadingElement | null>(null)
   const uid = useId()
 
   // dvir.inspect (D8): arrancar, subir fotos, enviar y cancelar. Sin él (el
@@ -505,7 +506,10 @@ export default function WalkaroundPage({ onNavigate }: {
       setTireCursor({})
       setSigDrawn(false)
       setRunProblem(null)
+      setCancelTarget(null)
       setPhase(0)
+      // La lista de recientes ya tiene esta corrida (en curso).
+      qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
     } catch (e) {
       setStartProblem(problemOf(e, null))
       // Un 400 del chofer ("Pick a driver from the shop's roster."): el
@@ -520,6 +524,7 @@ export default function WalkaroundPage({ onNavigate }: {
     setRun(null)
     setResult(null)
     setRunProblem(null)
+    setCancelTarget(null)
     setPhase('start')
     qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
   }
@@ -625,6 +630,7 @@ export default function WalkaroundPage({ onNavigate }: {
         }
       }))
       setResult(out)
+      setCancelTarget(null)
       setPhase('done')
       // Un reenvío (la primera respuesta se perdió) devuelve el mismo DVIR.
       if (out.already_submitted) {
@@ -651,13 +657,21 @@ export default function WalkaroundPage({ onNavigate }: {
   async function doCancel() {
     const t = cancelTarget
     if (!t) return
+    // La corrida sigue en pantalla (paso o revisión): su error va en el aviso
+    // de la corrida. Si no, en un toast.
+    const onScreen = t.current && run?.id === t.id && phase !== 'start' && phase !== 'done'
     try {
       await cancelWalkaround(t.id)
       notifyOk('Walkaround cancelled', `Unit ${t.unit} · it made no DVIR.`)
-      if (t.current) backToStart()
-      else qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
+      if (onScreen) {
+        backToStart()
+      } else {
+        // La fila pierde su "Cancel": el foco va al título de la lista.
+        await qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
+        recentHeadRef.current?.focus()
+      }
     } catch (e) {
-      if (t.current) {
+      if (onScreen) {
         setRunProblem({ p: problemOf(e, run), action: 'cancel' })
       } else {
         notifyErr("Couldn't cancel the walkaround", e)
@@ -668,7 +682,9 @@ export default function WalkaroundPage({ onNavigate }: {
     }
   }
 
-  const askCancelRun = () => run && setCancelTarget({
+  // Con un envío o una subida en curso no se cancela (el diálogo quedaría
+  // abierto sobre una corrida que ya se envió).
+  const askCancelRun = () => !busy && run && setCancelTarget({
     id: run.id, unit: run.unit, driver: run.driver, current: true,
   })
   const canCancelRecent = (r: WalkaroundRecent) =>
@@ -684,8 +700,9 @@ export default function WalkaroundPage({ onNavigate }: {
             Unit <b>{cancelTarget.unit}</b> · {cancelTarget.driver}
           </p>
           <p className="dvr-what">
-            It won&rsquo;t make a DVIR and it can&rsquo;t be reopened. To
-            inspect this unit again, start a new walkaround.
+            It won&rsquo;t make a DVIR, no defects go to the shop and it
+            can&rsquo;t be reopened. To inspect this unit again, start a new
+            walkaround.
           </p>
         </>
       )}
@@ -747,11 +764,14 @@ export default function WalkaroundPage({ onNavigate }: {
               {canInspect ? (
                 <>
                   <label className="wk-field">Unit
-                    <select value={unit} onChange={(e) => {
-                      setUnit(e.target.value)
-                      setStartProblem(null)
-                    }}>
-                      <option value="">Pick a unit…</option>
+                    <select value={unit} disabled={fleetQ.isPending || fleetQ.isError}
+                      onChange={(e) => {
+                        setUnit(e.target.value)
+                        setStartProblem(null)
+                      }}>
+                      <option value="">
+                        {fleetQ.isPending ? 'Loading the fleet…' : 'Pick a unit…'}
+                      </option>
                       {units.map((u) => (
                         <option key={u.id} value={u.unit}>
                           {u.unit} · {[u.make, u.model].filter(Boolean).join(' ') || u.unit_type}
@@ -759,6 +779,17 @@ export default function WalkaroundPage({ onNavigate }: {
                       ))}
                     </select>
                   </label>
+                  {fleetQ.isError && (
+                    <div className="dvr-alert" role="alert">
+                      <p className="dvr-alert-msg">Couldn&rsquo;t load the fleet.</p>
+                      <div className="dvr-alert-actions">
+                        <Btn size="sm" className="dvr-t44" icon={<Icon name="refresh" size={16} />}
+                          onClick={() => fleetQ.refetch()}>
+                          Try again
+                        </Btn>
+                      </div>
+                    </div>
+                  )}
                   <DriverPicker
                     id={`${uid}-driver`}
                     unit={unit}
@@ -813,9 +844,31 @@ export default function WalkaroundPage({ onNavigate }: {
           )}
         </div>
 
-        {(recentQ.data ?? []).length > 0 && (
+        {recentQ.isPending && (
+          <section className="wk-card" aria-busy="true" aria-labelledby={`${uid}-recent`}>
+            <h3 className="wk-subhead" id={`${uid}-recent`}>Recent walkarounds</h3>
+            <Skeleton h={96} />
+          </section>
+        )}
+        {recentQ.isError && !recentQ.data && (
           <section className="wk-card" aria-labelledby={`${uid}-recent`}>
             <h3 className="wk-subhead" id={`${uid}-recent`}>Recent walkarounds</h3>
+            <div className="dvr-alert" role="alert">
+              <p className="dvr-alert-msg">Couldn&rsquo;t load the recent walkarounds.</p>
+              <div className="dvr-alert-actions">
+                <Btn size="sm" className="dvr-t44" icon={<Icon name="refresh" size={16} />}
+                  onClick={() => recentQ.refetch()}>
+                  Try again
+                </Btn>
+              </div>
+            </div>
+          </section>
+        )}
+        {(recentQ.data ?? []).length > 0 && (
+          <section className="wk-card" aria-labelledby={`${uid}-recent`}>
+            <h3 className="wk-subhead" id={`${uid}-recent`} ref={recentHeadRef} tabIndex={-1}>
+              Recent walkarounds
+            </h3>
             <ul className="dvr-recent">
               {(recentQ.data ?? []).map((r) => {
                 const s = STATUS[r.status] ?? { label: r.status, tone: 'neutral' as const }
@@ -877,7 +930,7 @@ export default function WalkaroundPage({ onNavigate }: {
           <div className="dvr-runtop">
             <span className="wk-eyebrow">{run.workflow_name} · Unit {run.unit}</span>
             {!runClosed && (
-              <Btn kind="quiet" size="sm" className="dvr-t44"
+              <Btn kind="quiet" size="sm" className="dvr-t44" disabled={busy}
                 icon={<Icon name="x" size={16} />} onClick={askCancelRun}>
                 Cancel walkaround
               </Btn>
@@ -1027,7 +1080,7 @@ export default function WalkaroundPage({ onNavigate }: {
             ))}
           </span>
           {!runClosed && (
-            <Btn kind="quiet" size="sm" className="dvr-t44"
+            <Btn kind="quiet" size="sm" className="dvr-t44" disabled={busy}
               icon={<Icon name="x" size={16} />} onClick={askCancelRun}>
               Cancel walkaround
             </Btn>
@@ -1125,7 +1178,7 @@ export default function WalkaroundPage({ onNavigate }: {
           ? <Button variant="ghost" onClick={() => setPhase(idx - 1)}>Back</Button>
           : runClosed
             ? <Button variant="ghost" onClick={backToStart}>Back to start</Button>
-            : <Button variant="ghost" onClick={askCancelRun}>Cancel</Button>}
+            : <Button variant="ghost" disabled={busy} onClick={askCancelRun}>Cancel</Button>}
         <Button variant="primary" disabled={!canAdvance(step) || busy || runClosed}
           onClick={() => next(step, idx)}>
           {busy ? 'Saving…'
