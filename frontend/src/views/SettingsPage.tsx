@@ -881,12 +881,14 @@ function CompanyCard() {
     if (!form) return
     setSaving(true)
     try {
+      const zoneChanged = (form.fleet_tz ?? '') !== (q.data?.fleet_tz ?? '')
       const saved = await saveOrg(form)
       qc.setQueryData(['org'], saved)
       qc.invalidateQueries({ queryKey: ['auth-status'] })
       qc.invalidateQueries({ queryKey: ['pm'] })
-      notifyOk('Company saved',
-        'Branding and thresholds applied')
+      notifyOk('Company saved', zoneChanged
+        ? `Fleet time zone: ${saved.fleet_tz || DEFAULT_FLEET_TZ}. Branding and thresholds applied.`
+        : 'Branding and thresholds applied')
     } catch (e) {
       notifyErr('Couldn\'t save changes', e)
     } finally {
@@ -1282,7 +1284,7 @@ const USER_ROLES = ['admin', 'dispatcher', 'safety', 'mechanic', 'viewer']
 const ROLE_HINTS: Record<string, string> = {
   admin: 'Full access, including company settings and users.',
   dispatcher: 'Work orders, invoicing, dispatch, notices, PII, DVIRs for drivers.',
-  safety: 'Compliance: DVIR/PM/DOT, notices, driver PII. No invoicing/dispatch.',
+  safety: 'Compliance: DVIR/PM/DOT, notices, driver PII, DVIRs for drivers. No invoicing/dispatch.',
   mechanic: 'Work orders, PM/DOT, fleet and DVIRs for drivers. No invoicing, notices or PII.',
   viewer: 'Read-only across the app. Can’t do a DVIR for a driver.',
 }

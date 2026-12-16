@@ -123,6 +123,8 @@ export default function PermissionsMatrix() {
                       <button type="button"
                         className={`perm-seg ${v}${locked ? ' is-locked' : ''}`}
                         disabled={locked}
+                        aria-pressed={v === 'edit'}
+                        aria-label={`${ROLE_LABEL[r] ?? r}: ${sc.label}`}
                         onClick={() => toggle(r, sc.id)}
                         title={locked ? 'Admin always has full access'
                           : 'Click to toggle View / Edit'}>
