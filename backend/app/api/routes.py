@@ -2751,7 +2751,7 @@ async def _evidence_upload(parent: str, parent_id: int,
         raise HTTPException(404, {
             "defect": "Defect not found",
             "wo": "Work order not found",
-            "walkstep": "Walkaround step not found",
+            "walkstep": "Inspection step not found.",
         }.get(parent, "Parent not found"))
     saved = []
     try:

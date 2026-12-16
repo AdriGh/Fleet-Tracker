@@ -32,10 +32,13 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP / 'eld_texts.db').as_posix()}"
 os.environ["FLEET_SECRETS_DIR"] = str(_TMP / "secrets")
 os.environ["FLEET_DEMO"] = "1"
 
+from fastapi import HTTPException                   # noqa: E402
 from fastapi.testclient import TestClient            # noqa: E402
 
 from app import db                                   # noqa: E402
-from app.core import auth, driver_portal, tenant, walkarounds  # noqa: E402
+from app.api import routes                          # noqa: E402
+from app.core import auth, driver_portal, evidence, tenant  # noqa: E402
+from app.core import walkarounds, workflows          # noqa: E402
 from app.core import samsara as eld                  # noqa: E402  (el módulo del ELD)
 from app.main import app                             # noqa: E402
 
@@ -146,6 +149,31 @@ def test_run_errors_say_inspection():
     assert "Walkaround not found" not in portal, "driver_portal"
     assert "Walkaround step not found" not in portal, "driver_portal"
     assert '"Inspection not found."' in portal
+    # Los de una foto de un paso que se cruza con el envío o la
+    # cancelación (409) o con un paso que ya no está (404), también.
+    workflows.ensure_default()
+    run = walkarounds.start("Tractor 212", "L. Cordero", COMPANY)
+    walkarounds.cancel(run["id"])
+    with db.SessionLocal() as session:
+        for step_id, want in (
+                (999999, "Inspection step not found."),
+                (run["steps"][0]["id"],
+                 "This inspection is closed: it doesn't take photos "
+                 "anymore.")):
+            try:
+                evidence._require_open_run(session, step_id)
+            except evidence.RunClosed as exc:
+                assert str(exc) == want, str(exc)
+            else:
+                raise AssertionError(f"step {step_id} takes photos")
+    try:
+        asyncio.run(routes._evidence_upload("walkstep", 999999, [],
+                                            "report", ""))
+    except HTTPException as exc:
+        assert exc.status_code == 404, exc.status_code
+        assert exc.detail == "Inspection step not found.", exc.detail
+    else:
+        raise AssertionError("no 404")
     print("OK los errores de una corrida dicen 'inspection'")
 
 
