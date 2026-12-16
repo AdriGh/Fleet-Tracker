@@ -112,8 +112,11 @@ export default function DriverDrawer(
             // foco ya fue a otro lado (el buscador, el menú), se queda ahí.
             const a = document.activeElement
             if (a && a !== document.body) return
-            const back = openerRef.current?.isConnected ? openerRef.current : document.getElementById('main')
-            back?.focus({ preventScroll: true })
+            const back = openerRef.current
+            if (back?.isConnected) back.focus({ preventScroll: true })
+            // La lupa puede seguir en la página sin poder enfocarse (la
+            // ventana pasó a móvil y quedó en el menú cerrado): al contenido.
+            if (!back || document.activeElement !== back) document.getElementById('main')?.focus({ preventScroll: true })
           }}>
           <div className="ud-head">
             <div className="dd-head-id">
