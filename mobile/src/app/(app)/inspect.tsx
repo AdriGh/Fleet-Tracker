@@ -172,6 +172,11 @@ export default function Inspect() {
   const legacy = !isDriver && roster.data != null && roster.data.drivers === null
   const rosterDrivers = roster.data?.drivers ?? null
   const rosterLoading = !isDriver && !roster.data && !roster.error
+  // Sin dvir.inspect (el viewer) no se ofrece arrancar: el server da 403.
+  // Mientras no se sabe (o con un server sin scopes) no se bloquea.
+  const status = useAsync(isDriver ? null : () => api.status(), [api, isDriver])
+  const canInspect = isDriver || session?.user.role === 'admin' || !status.data
+    || !Array.isArray(status.data.scopes) || status.data.scopes.includes('dvir.inspect')
   // El elegido, para esta unidad. Sin elegir: el único asignado a la unidad.
   const [chosen, setChosen] = useState<{ unit: string; d: RosterDriver } | null>(null)
   const pick = chosen && chosen.unit === unit ? chosen.d
@@ -481,10 +486,10 @@ export default function Inspect() {
       )
     }
     return (
-      <Screen key="start" footer={
+      <Screen key="start" footer={canInspect ? (
         <Button title="Start walkaround" onPress={begin} loading={busy}
           disabled={!isDriver && (rosterLoading || !who)} />
-      }>
+      ) : undefined}>
         <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
         {notice && (
           <Notice tone={notice.tone} title={notice.title} live onDismiss={() => setNotice(null)}>
@@ -503,7 +508,13 @@ export default function Inspect() {
             ))}
           </View>
         </Cell>
-        {!isDriver && (rosterLoading ? (
+        {!canInspect ? (
+          <Notice title="Your role can’t do a walkaround">
+            An admin can turn it on for your role on the web, in Settings › Roles &amp;
+            permissions. You can still see your units.
+          </Notice>
+        ) : !isDriver && (rosterLoading ? (
+
           <LoadingState label="Loading the roster…" shape="inline" />
         ) : legacy ? (
           <Field label="Driver" value={driver} onChangeText={setDriver}
