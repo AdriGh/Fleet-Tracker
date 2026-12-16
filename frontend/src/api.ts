@@ -304,11 +304,15 @@ export async function listDefects(filters: {
   company?: string
   status?: string
   unit?: string
+  /** Un defecto de la app: solo los reportes de su grupo (todas las grafías
+   * de la unidad, también archivada), o de su cierre si está cerrado. */
+  groupOf?: number
 }): Promise<Defect[]> {
   const qs = new URLSearchParams()
   if (filters.company) qs.set('company', filters.company)
   if (filters.status) qs.set('status', filters.status)
   if (filters.unit) qs.set('unit', filters.unit)
+  if (filters.groupOf != null) qs.set('group_of', String(filters.groupOf))
   const res = await fetch(`/api/dvir/defects?${qs}`)
   if (!res.ok) throw new Error(await readError(res))
   return res.json()

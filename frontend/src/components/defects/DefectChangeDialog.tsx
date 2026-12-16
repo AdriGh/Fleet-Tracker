@@ -195,8 +195,7 @@ export function DefectChangeDialog({ change, onClose, fallbackFocus }: {
           {change.partial && (
             <span className="dfa-target-more">
               Couldn&rsquo;t check for other reports of this defect. Only this
-              one {isClose ? 'is closed' : 'comes back'}; the rest stay as they
-              are in Defects.
+              one {isClose ? 'is closed; any others stay open.' : 'comes back; any others stay closed.'}
             </span>
           )}
         </div>

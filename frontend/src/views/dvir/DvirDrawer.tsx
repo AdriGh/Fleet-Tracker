@@ -15,13 +15,10 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Drawer } from 'vaul'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  authStatus, errorStatus, listDefects, listOpenDefects, type Defect, type EvidencePhoto,
+  authStatus, errorStatus, listDefects, type Defect, type EvidencePhoto,
 } from '../../api'
 import { getDvir, type DvirDefect, type DvirDetail, type DvirStep } from '../../dvirApi'
-import {
-  displayDetail, eventWhen, groupIds, normUnit, resolutionLabel,
-} from '../../appDefects'
-import { normKey } from '../../defectGroups'
+import { eventWhen, resolutionLabel } from '../../appDefects'
 import { useNav } from '../../cockpit/nav'
 import { ModalHostContext, type ModalHost } from '../../cockpit/modalHost'
 import { usePerms } from '../../perms'
@@ -78,15 +75,8 @@ function localDay(iso?: string | null): string {
 // ---- Grupos de la app para "Close…" y "Reopen…" ----------------------------
 // Un defecto de la app es parte de un grupo (los re-reportes de lo mismo en
 // la misma unidad, 2.4). Desde el detalle se cierra el grupo entero, igual que
-// en Defects; se reabre el cierre entero. La clave es la del backend
-// (app_defects.group_key): la llanta por posición; lo demás por el texto.
-const TIRE_RX = /^Tires - ([A-Za-z0-9]{1,6}):/
-
-function groupKeyOf(unit: string, detail: string): string {
-  const raw = (detail ?? '').trim()
-  const m = TIRE_RX.exec(raw)
-  return `${normUnit(unit)}|${m ? `tire:${m[1].toUpperCase()}` : normKey(displayDetail(raw))}`
-}
+// en Defects; se reabre el cierre entero. El grupo lo arma el backend
+// (app_defects.group_of), con la misma clave que open-defects.
 
 /** La fila del grupo con la forma de open-defects (lo que usa el diálogo). */
 function groupRow(dv: DvirDetail, d: DvirDefect, members: Defect[], status: 'Open' | 'Resolved'): Defect {
@@ -284,36 +274,26 @@ export function DvirDrawer({ id, onClose }: {
     requestAnimationFrame(() => { if (opener?.isConnected) opener.focus() })
   }
 
-  /** "Close…" y "Reopen…": el grupo entero, como en Defects. Cerrar toma
-   * el grupo de open-defects que contiene este defecto (los ids los arma el
-   * backend, con todas las grafías de la unidad). Reabrir toma el cierre
-   * entero: los reportes resueltos de la unidad con la misma clave y la
-   * misma hora de cierre. Sin la lista, el defecto solo y el diálogo lo dice. */
+  /** "Close…" y "Reopen…": el grupo entero, como en Defects. Los ids los
+   * arma el backend (/dvir/defects?group_of): abierto, los abiertos con la
+   * misma clave en todas las grafías de la unidad, aunque esté archivada;
+   * cerrado, el cierre entero. Sin la lista, el defecto solo y el diálogo
+   * lo dice. */
   async function startChange(d: DvirDefect, mode: 'close' | 'reopen') {
     if (!dv || preparing != null) return
     setPreparing(d.id)
-    const key = groupKeyOf(dv.unit, d.detail)
-    let members: Defect[] = []
+    let members: Defect[]
     let partial = false
     try {
-      if (mode === 'close') {
-        const rows = await qc.fetchQuery({
-          queryKey: ['open-defects'], queryFn: listOpenDefects, staleTime: 10_000,
-        })
-        const group = rows.find((r) => r.source === 'walkaround' && groupIds(r).includes(d.id))
-        members = group ? groupIds(group).map((id) => ({ ...group, id })) : []
-        // No está en la lista (otra pestaña lo cerró recién): el defecto solo.
-        partial = !group
-      } else {
-        const rows = await qc.fetchQuery({
-          queryKey: ['db-defects', 'app-resolved', dv.unit],
-          queryFn: () => listDefects({ status: 'resolved', unit: dv.unit }),
-          staleTime: 10_000,
-        })
-        members = rows.filter((r) => r.source === 'walkaround' && typeof r.id === 'number'
-          && groupKeyOf(r.unit, r.detail) === key
-          && (r.resolved_at ?? '') === (d.resolved_at ?? ''))
-      }
+      const rows = await qc.fetchQuery({
+        queryKey: ['db-defects', 'group-of', d.id],
+        queryFn: () => listDefects({ groupOf: d.id }),
+        staleTime: 0,
+      })
+      // Lo que otra pestaña ya cambió no entra; si es este mismo, el backend
+      // lo devuelve en `skipped`.
+      const want = mode === 'close' ? 'open' : 'resolved'
+      members = rows.filter((r) => r.status === want)
     } catch {
       // Sin la lista, el defecto solo: el backend igual cierra o reabre ese.
       members = []
