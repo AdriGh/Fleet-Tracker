@@ -194,6 +194,8 @@ export interface DvirDefect {
   resolution: string
   resolved_at: string | null
   opened_at: string | null
+  /** El paso que lo creó: sus fotos pasaron al defecto al enviar. */
+  walkaround_step_id: number | null
   photos: DvirPhoto[]
 }
 

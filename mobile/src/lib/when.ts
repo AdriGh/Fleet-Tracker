@@ -46,3 +46,16 @@ export function signedWhen(iso: string | null | undefined, fleetDay = '',
   }
   return ''
 }
+
+/** "Signed today at 7:42 AM", "Signed yesterday at 6:15 PM" o "Signed Dec
+ * 12 at 7:42 AM". Sin hora legible, con el día de la flota. */
+export function signedLine(iso: string | null | undefined, fleetDay = '',
+  now: Date = new Date()): string {
+  const d = parseInstant(iso)
+  if (!d) {
+    const day = signedWhen(null, fleetDay, now)
+    return day ? `Signed ${day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day}` : ''
+  }
+  const day = dayWord(d, now)
+  return `Signed ${day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day} at ${clockTime(d)}`
+}
