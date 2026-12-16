@@ -576,6 +576,10 @@
 .dvx-eldm-counts b { color: var(--ink); font-weight: 700; }
 .dvx-eldm-import { display: grid; justify-items: end; gap: var(--s-1); }
 .dvx-eldm-table { --table-max: 300px; }
+/* Tabla fija: Distance (mi) necesita su ancho para no quedar en "Distance (…". */
+.dvx-eldm-table .dvx-eldm-c-unit { width: 13%; }
+.dvx-eldm-table .dvx-eldm-c-st { width: 14%; }
+.dvx-eldm-table .dvx-eldm-c-dist { width: 20%; }
 .dvx-eldm-none { text-align: center; color: var(--ink-2); }
 .dvx-eldm-raw {
   max-height: 260px; overflow: auto; margin: 0; padding: var(--s-3);

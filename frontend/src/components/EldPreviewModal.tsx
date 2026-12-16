@@ -174,6 +174,11 @@ export default function EldPreviewModal(
               <div className="ck-table-wrap">
                 <table className="ck-table">
                   <caption className="sr-only">DVIRs read from the ELD</caption>
+                  <colgroup>
+                    <col className="dvx-eldm-c-unit" /><col className="dvx-eldm-c-unit" />
+                    <col /><col className="dvx-eldm-c-st" /><col className="dvx-eldm-c-st" />
+                    <col className="dvx-eldm-c-dist" />
+                  </colgroup>
                   <thead>
                     <tr>
                       <th scope="col">Vehicle</th><th scope="col">Trailer</th>
