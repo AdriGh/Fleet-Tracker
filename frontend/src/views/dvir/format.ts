@@ -75,6 +75,26 @@ export function defectsState(r: Pick<DvirRow, 'defects_count' | 'open_defects'>)
 
 export const kindLabel = (kind?: string | null) => (kind === 'trailer' ? 'Trailer' : 'Truck')
 
+type Signer = Pick<DvirRow, 'driver' | 'driver_user_id' | 'entered_by' | 'entered_by_user_id'>
+
+/** Quién firmó, sin inventar: el chofer en la app, o quién lo cargó por él
+ * desde el taller (D8; quién firma en ese caso es pregunta del dueño). */
+export function signerText(dv: Signer): string {
+  const driver = dv.driver || 'the driver'
+  if (dv.entered_by) return `Entered by ${dv.entered_by} for ${driver}`
+  if (dv.entered_by_user_id != null) return `Entered by a former user for ${driver}`
+  return `Signed by ${driver}`
+}
+
+/** "Entered by" de la hoja: el nombre de quien lo cargó, el chofer en la app,
+ * un usuario que ya no está, o "Not recorded" (una corrida vieja sin dueño). */
+export function enteredByText(dv: Signer): string {
+  if (dv.entered_by) return dv.entered_by
+  if (dv.driver_user_id != null) return 'The driver, in the Rigsmith app'
+  if (dv.entered_by_user_id != null) return 'A user no longer in the shop'
+  return 'Not recorded'
+}
+
 /** 'YYYY-MM-DD' de hace `days` días, en la fecha local de quien mira. */
 export function daysAgo(days: number, now = new Date()): string {
   const d = new Date(now)

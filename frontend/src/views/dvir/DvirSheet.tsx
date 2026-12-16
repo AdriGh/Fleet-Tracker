@@ -4,14 +4,30 @@
 // @media print esconde todo lo demás, así que "Print" (o Ctrl+P con el cajón
 // abierto) imprime solo esta hoja. Papel blanco y tinta negra en los dos
 // temas; las fotos son las mismas URL que ya bajó el cajón.
-import { createPortal } from 'react-dom'
+import { useEffect, useState } from 'react'
+import { createPortal, flushSync } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getOrg, type EvidencePhoto } from '../../api'
 import { resolutionLabel } from '../../appDefects'
 import { useEvidencePhotoUrl } from '../../components/EvidenceGallery'
 import type { DvirDetail } from '../../dvirApi'
-import { stepOutcome, stepPhotos } from './steps'
-import { fmtDay, fmtDuration, fmtWhen, kindLabel, plural, resultLabel } from './format'
+import { live, stepOutcome, stepPhotos } from './steps'
+import {
+  enteredByText, fmtDay, fmtDuration, fmtWhen, kindLabel, plural, resultLabel, signerText,
+} from './format'
+
+/** La hora de "Printed": la de cuando se imprime ("Print" o Ctrl+P), no la
+ * de cuando se abrió el cajón. flushSync: la hoja se dibuja para imprimir
+ * apenas termina beforeprint. */
+function usePrintedAt(): string {
+  const [at, setAt] = useState(() => new Date().toISOString())
+  useEffect(() => {
+    const mark = () => flushSync(() => setAt(new Date().toISOString()))
+    window.addEventListener('beforeprint', mark)
+    return () => window.removeEventListener('beforeprint', mark)
+  }, [])
+  return at
+}
 
 function SheetPhoto({ photo, sign }: { photo: EvidencePhoto; sign?: boolean }) {
   const q = useEvidencePhotoUrl(photo.id)
@@ -26,14 +42,14 @@ function SheetPhoto({ photo, sign }: { photo: EvidencePhoto; sign?: boolean }) {
   return <img className={`dvp-photo${sign ? ' is-sign' : ''}`} src={q.data} alt="" />
 }
 
-function Removed({ photos }: { photos: EvidencePhoto[] }) {
+function Removed({ photos, what = 'Photo' }: { photos: EvidencePhoto[]; what?: string }) {
   const gone = photos.filter((p) => p.redacted)
   if (gone.length === 0) return null
   return (
     <>
       {gone.map((t) => (
         <p key={t.id} className="dvp-tomb">
-          Photo removed by {t.redacted_by_name || 'an admin'}
+          {what} removed by {t.redacted_by_name || 'an admin'}
           {t.redacted_at ? ` on ${fmtWhen(t.redacted_at)}` : ''}
           {t.redact_reason ? `: ${t.redact_reason}` : ''}
         </p>
@@ -45,9 +61,11 @@ function Removed({ photos }: { photos: EvidencePhoto[] }) {
 export function DvirSheet({ dvir: dv }: { dvir: DvirDetail }) {
   const orgQ = useQuery({ queryKey: ['org'], queryFn: getOrg, staleTime: 5 * 60_000 })
   const shop = orgQ.data?.shop?.name || orgQ.data?.branding?.app_name || ''
+  const printedAt = usePrintedAt()
   const tires = dv.steps.flatMap((s) => s.tires ?? [])
-  const sign = dv.steps.find((s) => s.type === 'sign')
-  const signPhoto = sign?.photos.find((p) => !p.redacted)
+  // Todas las firmas del formulario (puede tener más de una), cada una con
+  // su estado: la imagen, "Not signed" o la lápida si se quitó con Redact.
+  const signs = dv.steps.filter((s) => s.type === 'sign')
   const duration = fmtDuration(dv.started_at, dv.signed_at)
   const facts: [string, string][] = [
     ['Unit', `${kindLabel(dv.unit_kind)} ${dv.unit}${dv.trailer ? ` · Trailer ${dv.trailer}` : ''}`],
@@ -58,7 +76,7 @@ export function DvirSheet({ dvir: dv }: { dvir: DvirDetail }) {
     ['Duration', duration || '—'],
     ['Odometer', dv.odometer != null ? `${dv.odometer.toLocaleString('en-US')} mi` : '—'],
     ['Form', dv.workflow_name || '—'],
-    ['Entered by', dv.entered_by || 'The driver, in the Rigsmith app'],
+    ['Entered by', enteredByText(dv)],
     ['Result', `${resultLabel(dv)}${dv.defects_count ? ` · ${dv.open_defects ? `${dv.open_defects} open` : 'all closed'}` : ''}`],
   ]
 
@@ -125,7 +143,7 @@ export function DvirSheet({ dvir: dv }: { dvir: DvirDetail }) {
           <p className="dvp-p">No defects reported.</p>
         ) : (
           <table className="dvp-table">
-            <thead><tr><th>#</th><th>Defect</th><th>Status</th><th>Closed</th></tr></thead>
+            <thead><tr><th>Defect #</th><th>Detail</th><th>Status</th><th>Closed</th></tr></thead>
             <tbody>
               {dv.defects.map((d) => (
                 <tr key={d.id}>
@@ -161,16 +179,27 @@ export function DvirSheet({ dvir: dv }: { dvir: DvirDetail }) {
         )}
 
         <section className="dvp-sign">
-          <h2 className="dvp-h">Signature</h2>
-          {signPhoto ? <SheetPhoto photo={signPhoto} sign /> : <p className="dvp-p">Not signed.</p>}
-          {sign && <Removed photos={sign.photos} />}
+          <h2 className="dvp-h">{signs.length > 1 ? 'Signatures' : 'Signature'}</h2>
+          {signs.length === 0 && <p className="dvp-p">The form had no signature step.</p>}
+          {signs.map((s) => {
+            const photo = live(s.photos)[0]
+            const removed = s.photos.some((p) => p.redacted)
+            return (
+              <div key={s.id} className="dvp-sign-one">
+                {signs.length > 1 && <p className="dvp-sign-label">{s.label}</p>}
+                {photo ? <SheetPhoto photo={photo} sign />
+                  : !removed && <p className="dvp-p">Not signed.</p>}
+                <Removed photos={s.photos} what="Signature" />
+              </div>
+            )
+          })}
           <p className="dvp-p">
-            Signed by {dv.driver || 'the driver'} · {fmtWhen(dv.signed_at)}
+            {signerText(dv)} · {fmtWhen(dv.signed_at)}
           </p>
         </section>
 
         <footer className="dvp-foot">
-          Printed {fmtWhen(new Date().toISOString())} · Rigsmith · DVIR #{dv.id}
+          Printed {fmtWhen(printedAt)} · Rigsmith · DVIR #{dv.id}
         </footer>
       </article>
     </div>,

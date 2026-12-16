@@ -389,7 +389,6 @@
 }
 .dvd-desc { overflow-wrap: anywhere; }
 .dvd-head-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
-.dvd-entered { display: inline-flex; align-items: baseline; gap: var(--s-2); font-size: var(--t-14); color: var(--ink); }
 .dvd-unit-link { margin-left: auto; font-size: var(--t-14); }
 .dvd-body {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
@@ -462,6 +461,11 @@
   font: 500 var(--t-12)/1.2 var(--font-ui); color: var(--ink-2); text-align: center;
 }
 .dvd-tombs { margin-top: var(--s-2); }
+/* Fotos sumadas al defecto después de firmar: aparte, con una raya, porque
+   no son parte del DVIR firmado (no van en la hoja impresa). */
+.dvd-later { padding-top: var(--s-2); border-top: 1px dashed var(--line-ctl); }
+.dvd-later-h { margin: 0; font: 600 var(--t-14)/1.4 var(--font-ui); color: var(--ink); }
+.dvd-later-sub { font-weight: 500; color: var(--ink-2); }
 
 .dvd-tires { display: grid; grid-template-columns: minmax(200px, 280px) minmax(0, 1fr); gap: var(--s-5); align-items: start; }
 .dvd-tire-list { min-width: 0; }
@@ -550,6 +554,8 @@
 }
 .dvp-photo.is-sign { width: 72mm; height: 27mm; object-fit: contain; border: 0; border-bottom: 1pt solid black; }
 .dvp-sign { margin-top: 6pt; break-inside: avoid; }
+.dvp-sign-one + .dvp-sign-one { margin-top: 6pt; }
+.dvp-sign-label { margin: 0 0 2pt; font-size: 9pt; font-weight: 600; }
 .dvp-tomb { margin: 3pt 0 0; font-size: 9pt; font-style: italic; color: dimgray; }
 .dvp-foot { margin-top: 16pt; padding-top: 4pt; border-top: 0.5pt solid silver; font-size: 9pt; color: dimgray; text-align: center; }
 

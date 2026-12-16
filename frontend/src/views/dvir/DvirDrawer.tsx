@@ -38,9 +38,9 @@ import {
   closeGroupChange, reopenChange, type DefectChange,
 } from '../../components/defects/defectChange'
 import { DvirSheet } from './DvirSheet'
-import { live, stepOutcome, stepPhotos, tireMapOf, tombs } from './steps'
+import { addedLater, live, signedPhoto, stepOutcome, stepPhotos, tireMapOf, tombs } from './steps'
 import {
-  defectsState, fmtDuration, fmtWhen, kindLabel, plural, resultLabel,
+  defectsState, fmtDuration, fmtWhen, kindLabel, plural, resultLabel, signerText,
 } from './format'
 import '../../styles/workorders.css'
 import '../../styles/dvir-f2.css'
@@ -314,7 +314,7 @@ export function DvirDrawer({ id, onClose }: {
   const duration = dv ? fmtDuration(dv.started_at, dv.signed_at) : ''
   const description = dv
     ? [
-      `Signed by ${dv.driver || 'the driver'}`,
+      signerText(dv),
       fmtWhen(dv.signed_at),
       duration,
       dv.odometer != null ? `Odometer ${dv.odometer.toLocaleString('en-US')}` : '',
@@ -392,11 +392,6 @@ export function DvirDrawer({ id, onClose }: {
                     </Pill>
                     {defectsState(dv) && (
                       <Pill tone={dv.open_defects > 0 ? 'warn' : 'outline'}>{defectsState(dv)}</Pill>
-                    )}
-                    {dv.entered_by && (
-                      <span className="dvd-entered">
-                        <span className="dvr-entered-label">Entered by</span> {dv.entered_by}
-                      </span>
                     )}
                     <button type="button" className="ck-link dvd-unit-link"
                       onClick={() => { const u = dv.unit; onClose(); openUnit(u) }}>
@@ -539,8 +534,11 @@ export function DvirDrawer({ id, onClose }: {
                         <ul className="dvd-defects">
                           {dv.defects.map((d) => {
                             const isOpen = d.status === 'open'
-                            const photos = d.photos
+                            // Las del DVIR firmado y, aparte, las sumadas después.
+                            const photos = d.photos.filter(signedPhoto)
                             const shown = live(photos)
+                            const later = addedLater(d.photos)
+                            const laterShown = live(later)
                             const histId = `${uid}-hist-${d.id}`
                             return (
                               <li key={d.id} id={`${uid}-def-${d.id}`} tabIndex={-1}
@@ -571,6 +569,24 @@ export function DvirDrawer({ id, onClose }: {
                                   </div>
                                 )}
                                 <Tombstones photos={tombs(photos)} />
+                                {later.length > 0 && (
+                                  <div className="dvd-later">
+                                    <p className="dvd-later-h" id={`${uid}-later-${d.id}`}>
+                                      Added after signing
+                                      <span className="dvd-later-sub"> · not part of the signed DVIR</span>
+                                    </p>
+                                    {laterShown.length > 0 && (
+                                      <div className="dvd-thumbs">
+                                        {laterShown.map((p, k) => (
+                                          <Thumb key={p.id} photo={p}
+                                            label={`Open photo ${k + 1} of ${laterShown.length} added after signing to defect #${d.id}`}
+                                            onOpen={(el) => view(p, `Defect #${d.id} · added after signing`, el)} />
+                                        ))}
+                                      </div>
+                                    )}
+                                    <Tombstones photos={tombs(later)} />
+                                  </div>
+                                )}
                                 <div className="dvd-defect-actions">
                                   <Btn kind="quiet" aria-expanded={!!history[d.id]} aria-controls={histId}
                                     aria-describedby={`${uid}-what-${d.id}`}
