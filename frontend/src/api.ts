@@ -323,6 +323,24 @@ export async function listOpenDefects(): Promise<Defect[]> {
   return (data.defects ?? []) as Defect[]
 }
 
+// La misma lista con su cabecera (la tarjeta del Dashboard): `error` dice
+// que el ELD no respondió y la lista cayó a los archivos, así que pueden
+// faltar defectos.
+export interface OpenDefectsFeed {
+  available?: boolean
+  source?: string
+  error?: string
+  demo?: boolean
+  defects: Defect[]
+}
+
+export async function getOpenDefectsFeed(): Promise<OpenDefectsFeed> {
+  const res = await fetch('/api/dvir/open-defects')
+  if (!res.ok) throw new Error(await readError(res))
+  const data = await res.json()
+  return { ...data, defects: (data.defects ?? []) as Defect[] }
+}
+
 // Estadísticas de defectos (abiertos + resueltos) creados en los últimos
 // `days` días, para el dashboard. status = "Unsafe" (abierto) / "Resolved".
 export async function listDefectStats(days: number): Promise<Defect[]> {
