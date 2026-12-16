@@ -14,7 +14,7 @@
 // dice cuánto falta, y el ámbar queda para lo que espera (repuestos, la
 // aprobación del taller).
 import { router } from 'expo-router'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ScrollView, View, type ScrollViewInstance } from 'react-native'
 
 import { Bento } from '@/components/myunit/Bento'
@@ -115,6 +115,9 @@ function woStatus(w: DriverUnitView['work_orders'][number]):
   return { status: 'neutral', label: WO_STATUS[w.status] ?? w.status }
 }
 
+/** Cuántos problemas se ven antes de "Show N more". */
+const SHOWN_PROBLEMS = 5
+
 const useStyles = makeStyles(() => ({
   // Cabecera de la pantalla (talleres, unidad, chips y aviso): 24 hasta la
   // primera celda.
@@ -126,6 +129,7 @@ const useStyles = makeStyles(() => ({
   shopsRow: { paddingHorizontal: sp[4], paddingVertical: sp[1], gap: sp[2] },
   units: { flexDirection: 'row', flexWrap: 'wrap', gap: sp[2] },
   note: { flexDirection: 'row', alignItems: 'flex-start', gap: sp[2], padding: sp[4] },
+  more: { paddingHorizontal: sp[2], paddingTop: sp[1] },
   noteIcon: { paddingTop: 2 },
   grow: { flex: 1 },
 }))
@@ -136,7 +140,11 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
   const pm = pmLine(view.pm)
   const dot = dotLine(view.dot)
   const reported = reportedProblems(view)
-  const shownReported = reported.rows.slice(0, 5)
+  // Los más nuevos primero; el resto, a un toque: el número del encabezado
+  // tiene que coincidir con lo que se puede ver.
+  const [allReported, setAllReported] = useState(false)
+  const hiddenReported = Math.max(0, reported.rows.length - SHOWN_PROBLEMS)
+  const shownReported = allReported ? reported.rows : reported.rows.slice(0, SHOWN_PROBLEMS)
   const pmAt = view.pm?.next_due_miles != null && view.pm.to_due != null
     ? `At ${view.pm.next_due_miles.toLocaleString('en-US')}${NB}mi`
       + (view.pm.last_date ? ` · last one ${day(view.pm.last_date)}` : '')
@@ -171,6 +179,14 @@ function UnitDetail({ view }: { view: DriverUnitView }) {
             <ListRow key={r.key} plain title={r.detail} titleLines={2} meta={r.when}
               accessibilityLabel={`${r.detail}. ${r.when}`} />
           ))}
+          {hiddenReported > 0 && (
+            <View style={st.more}>
+              <Button kind="quiet" size="md" full={false}
+                title={allReported ? 'Show fewer' : `Show ${hiddenReported} more`}
+                accessibilityHint={allReported ? undefined : 'Shows the older reported problems'}
+                onPress={() => setAllReported((v) => !v)} />
+            </View>
+          )}
           <View style={st.note}>
             <View style={st.noteIcon}>
               <Icon name="clock" size={16} color={t.c.warn} />
@@ -410,7 +426,7 @@ export function DriverHome() {
         ? <ErrorState message={view.error} onRetry={view.reload} retrying={view.loading} />
         : null}
       {view.data && view.data.unit === current.unit
-        ? <UnitDetail view={view.data} />
+        ? <UnitDetail key={view.data.unit} view={view.data} />
         : !view.error && <LoadingState label="Loading your unit…" />}
 
       <AddShopButton />
