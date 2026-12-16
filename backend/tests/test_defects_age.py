@@ -53,8 +53,9 @@ tenant.set_current_org(ORG)
 client = TestClient(app)        # sin `with`: no arranca el loop de alertas
 
 COMPANY = "BRAZOS DIESEL WORKS"
-# El `source` de open-defects y defect-stats cuando la lista viene del ELD.
-ELD_SOURCE = "samsara"
+# El `source` de open-defects y defect-stats cuando la lista viene del ELD:
+# es el nombre del módulo del ELD (así no se escribe acá).
+ELD_SOURCE = eld.__name__.rsplit(".", 1)[-1]
 TODAY = date.today()
 _user: dict = {}
 
