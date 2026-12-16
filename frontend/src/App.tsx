@@ -1,6 +1,6 @@
 import {
   lazy, Suspense, type CSSProperties, type ReactElement, useCallback, useEffect,
-  useMemo, useRef, useState,
+  useLayoutEffect, useMemo, useRef, useState,
 } from 'react'
 import { Toaster } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -278,6 +278,10 @@ export default function App() {
   const navigate = useCallback((id: string, intent?: NavIntent) => confirmLeave(() => goTo(id, intent)),
     [confirmLeave, goTo])
   const openUnit = useCallback((unit: string) => confirmLeave(() => setProfileUnit(unit)), [confirmLeave])
+  // Otra pantalla (sección o perfil de unidad) empieza arriba: si no, abría
+  // con el scroll de la anterior y su título quedaba fuera de la vista. Las
+  // que llevan a una fila (Cold Chain) la buscan después, en un efecto.
+  useLayoutEffect(() => { window.scrollTo(0, 0) }, [section, profileUnit])
   // Detalle de un DVIR (cajón ancho): se abre sobre cualquier pantalla
   // (la lista DVIR, el perfil de unidad, Defects, el final de New DVIR).
   const [dvirId, setDvirId] = useState<number | null>(null)
