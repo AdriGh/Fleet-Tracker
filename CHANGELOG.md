@@ -29,7 +29,9 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
   primero, también con *Sign out* y desde el buscador, y el navegador avisa
   al cerrar o recargar. Una corrida que el servidor ya cerró (enviada,
   cancelada o de otra persona) no pregunta. Elegir *New DVIR* en el buscador
-  estando ahí empieza uno nuevo.
+  estando ahí empieza uno nuevo. Con un aviso de salida abierto (este o el de
+  *Form*), una OT elegida en el buscador se anuncia solo al salir, y si el
+  botón que abrió el aviso ya no está, el foco va al contenido.
 - **Detalle del DVIR**, en un cajón:
   - quién firmó y cuándo, la duración, el odómetro y *Entered by*;
   - los pasos con sus fotos y sus firmas, y las llantas sobre el diagrama;
