@@ -62,7 +62,7 @@ def setup_status() -> dict:
          "done": has_drivers, "section": "settings"},
         # v2.15: el workflow se siembra al abrir el editor por primera vez —
         # el paso es literalmente "andá a conocer tu pre-trip".
-        {"key": "workflow", "label": "Review your pre-trip workflow",
+        {"key": "workflow", "label": "Review your DVIR form",
          "done": has_workflow, "section": "workflows"},
     ]
     done = sum(1 for s in steps if s["done"])

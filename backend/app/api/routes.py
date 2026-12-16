@@ -333,7 +333,7 @@ async def reporting_eld_preview(date: str, company: str | None = None):
         day = datetime.strptime(date, "%Y-%m-%d").date()
     except ValueError:
         raise HTTPException(
-            status_code=422, detail="date debe ser YYYY-MM-DD")
+            status_code=422, detail="The date must be YYYY-MM-DD.")
     return await samsara.report_eld_diagnostic(company, day)
 
 
@@ -357,10 +357,13 @@ async def reporting_eld_import(body: EldImportIn):
     try:
         day = datetime.strptime(body.date, "%Y-%m-%d").date()
     except ValueError:
-        raise HTTPException(status_code=422, detail="date debe ser YYYY-MM-DD")
+        raise HTTPException(status_code=422,
+                            detail="The date must be YYYY-MM-DD.")
     company = (body.company or "").strip().upper()
     if not company:
-        raise HTTPException(status_code=422, detail="Falta la empresa")
+        raise HTTPException(
+            status_code=422,
+            detail="Choose a company: the report is saved per company.")
 
     incl_pretrip = engine.template_pretrip(body.template)
     rows = await samsara.report_dvir_rows(company, day)
@@ -371,9 +374,9 @@ async def reporting_eld_import(body: EldImportIn):
     if not rows and not activity:
         raise HTTPException(
             status_code=422,
-            detail=(f"Samsara no devolvio datos de {company} para {body.date}. "
-                    "Si esa empresa no esta en Samsara (p.ej. MCC), usa "
-                    "'Create DVIR Report' con los archivos."))
+            detail=(f"The ELD returned no data for {company} on {body.date}. "
+                    "If that company isn't in your ELD, use Create DVIR "
+                    "Report with its files."))
 
     roster = engine.load_roster(
         config.DEFAULT_ROSTER if config.DEFAULT_ROSTER.exists() else None)

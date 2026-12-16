@@ -1002,12 +1002,12 @@ async def report_eld_diagnostic(
             "distance_count": len(dist), "distance": dist,
             "pretrip_count": sum(1 for v in pt.values()
                                  if v.get("pre") is not None),
-            "raw": {"note": "modo demo: datos sinteticos (sin Samsara real)"},
+            "raw": {"note": "Demo mode: synthetic data, not from a real ELD."},
             "errors": [],
         }
     orgs = _orgs_for(company)
     if not orgs:
-        return {"available": False, "detail": "Samsara not configured",
+        return {"available": False, "detail": "The ELD is not set up.",
                 "dvir_rows": [], "distance": {}, "raw": {}, "errors": []}
     errors: list[str] = []
     dvir_rows: list[dict] = []
