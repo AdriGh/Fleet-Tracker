@@ -522,6 +522,38 @@
 .dvp-tomb { margin: 3pt 0 0; font-size: 9pt; font-style: italic; color: dimgray; }
 .dvp-foot { margin-top: 16pt; padding-top: 4pt; border-top: 0.5pt solid silver; font-size: 9pt; color: dimgray; text-align: center; }
 
+/* ---- Modales de DVIR (Import from ELD, visor de fotos): 44 px también aquí ------------ */
+.dvx-modal .fx-btn,
+.dvx-modal .fx-input,
+.dvx-modal .fx-select,
+.dvd-viewer .fx-btn { height: 44px; }
+.fx-modal.dvx-modal .modal-x,
+.fx-modal.dvd-viewer .modal-x { width: 44px; height: 44px; }
+.dvx-eldm-body { display: grid; gap: var(--s-4); }
+.dvx-eldm-fields {
+  display: grid; align-items: end; gap: var(--s-3);
+  grid-template-columns: minmax(150px, 1fr) minmax(180px, 1.4fr) minmax(180px, 1.4fr) auto;
+}
+@media (max-width: 760px) {
+  .dvx-eldm-fields { grid-template-columns: minmax(0, 1fr); }
+}
+.dvx-eldm-msgs { display: grid; gap: var(--s-2); }
+.dvx-eldm-msgs:empty { display: none; }
+.dvx-eldm-ok { padding: var(--s-3) var(--s-4); border-radius: var(--r-well); background: var(--ok-bg); color: var(--ok-ink); }
+.dvx-eldm-info { padding: var(--s-3) var(--s-4); border: 1px solid var(--line-2); border-radius: var(--r-well); }
+.dvx-eldm-sum { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-4); }
+.dvx-eldm-counts { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); font-size: var(--t-14); color: var(--ink-2); }
+.dvx-eldm-counts b { color: var(--ink); font-weight: 700; }
+.dvx-eldm-import { display: grid; justify-items: end; gap: var(--s-1); }
+.dvx-eldm-table { --table-max: 300px; }
+.dvx-eldm-none { text-align: center; color: var(--ink-2); }
+.dvx-eldm-raw {
+  max-height: 260px; overflow: auto; margin: 0; padding: var(--s-3);
+  border-radius: var(--r-well); background: var(--surface-2); color: var(--ink);
+  font: 400 var(--t-12)/1.5 var(--font-mono); white-space: pre;
+}
+.dvx-eldm-raw:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
 /* ---- Accesibilidad: colores forzados y movimiento reducido ---------------------------------- */
 @media (forced-colors: active) {
   .dvx-tab { border-bottom-color: Canvas; }
