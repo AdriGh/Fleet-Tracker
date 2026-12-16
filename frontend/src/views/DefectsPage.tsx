@@ -6,13 +6,14 @@ import {
   type Defect, type FleetUnit,
 } from '../api'
 import {
-  countable, displayDetail, defectText, isAppDefect, isDemoDefect, normUnit,
+  countable, displayDetail, defectText, groupIds, isAppDefect, isDemoDefect, normUnit,
 } from '../appDefects'
 import { usePerms } from '../perms'
 import { Pill } from '../components/cockpit'
 import { DefectChangeDialog } from '../components/defects/DefectChangeDialog'
 import { SourceChip } from '../components/defects/AppDefectMeta'
 import type { DefectChange } from '../components/defects/defectChange'
+import { useRecentCloses } from '../components/defects/defectCache'
 import { useAppDefectRows } from '../components/defects/useAppDefectRows'
 import { AppGroupList } from './defects/AppGroupList'
 import { AppDefectsNotice } from './defects/AppDefectsNotice'
@@ -416,7 +417,9 @@ export default function DefectsPage() {
 
   // Los reportes sueltos de la app: "Also reported", la historia de cada
   // grupo y, cada minuto, si un chofer reportó algo nuevo (recarga la tabla).
-  const { byId: reportsById } = useAppDefectRows()
+  const { byId: reportsById } = useAppDefectRows({ withClosed: true })
+  // Los cierres de esta sesión: se pueden reabrir aunque el rango no los traiga.
+  const recentCloses = useRecentCloses()
 
   // Drawer de detalle de unidad. La ficha completa (VIN, PM, etc.) sale del
   // inventario de flota; se carga al abrir el primer drawer (caché compartida).
@@ -477,6 +480,16 @@ export default function DefectsPage() {
   const closedApp = useMemo(
     () => filtered.filter((d) => d.source === 'walkaround' && d.status === 'Resolved'),
     [filtered])
+  // Y los cerrados en esta sesión que el rango no trae (reportados antes),
+  // salvo los que ya volvieron a estar abiertos.
+  const closedEarlier = useMemo(() => {
+    const inStats = new Set(stats.filter(isAppDefect).flatMap(groupIds))
+    const openNow = new Set((openQuery.data ?? []).filter(isAppDefect).flatMap(groupIds))
+    return recentCloses.filter((d) => {
+      const ids = groupIds(d)
+      return passes(d) && !ids.some((i) => inStats.has(i) || openNow.has(i))
+    })
+  }, [recentCloses, stats, openQuery.data, passes])
   // Aviso V5: los grupos de la app abiertos, en todo el taller.
   const appOpenCount = useMemo(
     () => (openQuery.data ?? []).filter((d) => isAppDefect(d) && countable(d)).length,
@@ -972,8 +985,9 @@ export default function DefectsPage() {
         </div>
       </section>
 
-      <ClosedAppDefects rows={closedApp}
+      <ClosedAppDefects rows={closedApp} earlier={closedEarlier}
         rangeLabel={RANGES.find((x) => x.days === rangeDays)?.label ?? `${rangeDays} days`}
+        nameOf={nameOf} byId={reportsById}
         canEdit={canEdit}
         onChange={(c) => setChange({ c, unitKey: normUnit(c.unit) })} />
 
