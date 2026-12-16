@@ -24,7 +24,9 @@ import { SIDEBAR_ID } from './Sidebar'
 
 export type PaletteMode = 'center' | 'rail'
 
-export type PalettePage = { id: string; label: string; plan?: string }
+/** `side`: el texto lateral (default 'Page'); `keywords`: otras palabras que
+ *  también la encuentran (p. ej. los nombres viejos de una página). */
+export type PalettePage = { id: string; label: string; plan?: string; side?: string; keywords?: string }
 
 type Props = {
   open: boolean
@@ -33,7 +35,9 @@ type Props = {
   onClose: (restore: boolean) => void
   onPickDriver: (name: string) => void
   onOpenUnit: (unit: string) => void
-  onOpenWo: (id: number) => void
+  /** `onOpened` corre solo si la OT se abre: con una corrida a medias o
+   *  cambios sin guardar, primero pregunta y puede quedarse. */
+  onOpenWo: (id: number, onOpened?: () => void) => void
   onNavigate: (id: string) => void
   /** Páginas del nav, con el mismo filtrado que el sidebar. plan = plan que la trae si está bloqueada. */
   pages: PalettePage[]
@@ -149,7 +153,7 @@ export default function Palette({
     const woOpt = (w: WorkOrder): Opt => ({
       key: `w:${w.id}`, kind: 'wo', icon: 'workorders', code: `#${woNo(w)}`,
       main: w.title || w.unit || 'Work order', side: woSide(w),
-      run: () => { onOpenWo(w.id); announce(`Opened WO #${woNo(w)} in Work Orders`) },
+      run: () => onOpenWo(w.id, () => announce(`Opened WO #${woNo(w)} in Work Orders`)),
     })
     const unitOpt = (u: FleetUnit): Opt => ({
       key: `u:${u.id || u.unit}`, kind: 'unit',
@@ -159,7 +163,7 @@ export default function Palette({
     })
     const pageOpt = (p: PalettePage): Opt => ({
       key: `p:${p.id}`, kind: 'page', icon: 'page', pageId: p.id, main: p.label,
-      side: p.plan ? `${p.plan} plan` : 'Page',
+      side: p.plan ? `${p.plan} plan` : (p.side ?? 'Page'),
       run: () => onNavigate(p.id),
     })
 
@@ -181,7 +185,7 @@ export default function Palette({
       ...wMatch.filter((w) => LIVE_STATUSES.has(w.status)),
       ...wMatch.filter((w) => !LIVE_STATUSES.has(w.status)),
     ].slice(0, 6)
-    const pMatch = pages.filter((p) => has(p.label)).slice(0, 5)
+    const pMatch = pages.filter((p) => has(p.label) || has(p.keywords)).slice(0, 5)
     return [
       { title: 'Drivers', noun: 'drivers', status: driversStatus, items: dMatch.map(driverOpt) },
       { title: 'Units', noun: 'units', status: fleetStatus, items: uMatch.map(unitOpt) },

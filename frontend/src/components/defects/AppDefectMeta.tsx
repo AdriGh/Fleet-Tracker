@@ -22,8 +22,8 @@ export function SourceChip({ defect }: { defect: Defect }) {
   }
   if (defect.source === 'walkaround') {
     return (
-      <Pill tone="outline" size="sm" title="Reported in a walkaround in the Rigsmith app">
-        App<span className="sr-only">: reported in a walkaround in the Rigsmith app</span>
+      <Pill tone="outline" size="sm" title="Reported in a DVIR in the Rigsmith app">
+        App<span className="sr-only">: reported in a DVIR in the Rigsmith app</span>
       </Pill>
     )
   }
@@ -61,7 +61,7 @@ export function AppDefectMeta({ defect, showAge = true, className }: {
   )
 }
 
-/** Quién y cuándo hizo el reporte más nuevo: "Pre-trip walkaround · L. Cordero · Dec 15, 2026". */
+/** Quién y cuándo hizo el reporte más nuevo: "Pre-trip DVIR · L. Cordero · Dec 15, 2026". */
 export function ReportedBy({ defect }: { defect: Defect }) {
   const bits = [walkType(defect.dvir_type), defect.driver, defect.block_date ? longDate(defect.block_date) : '']
     .filter(Boolean)

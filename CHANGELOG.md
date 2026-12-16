@@ -7,6 +7,132 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.28.0] - 2026-12-16
+
+Fases 3 a 5 de la fusión DVIR + walkaround: DVIR pasa a ser una sola
+función. En la web, la página DVIR reúne los DVIR firmados, Compliance, los
+reportes diarios y el formulario, y *New DVIR* es la inspección de hoy. En la
+app, la pestaña se llama DVIR y el chofer ve sus DVIR. En el Dashboard, la
+tarjeta de defectos sin OT muestra la edad real de cada defecto.
+
+### Agregado
+- **Página DVIR** (web), con las pestañas *DVIRs* (la de inicio), *Compliance*,
+  *Daily reports* y *Form*. *DVIRs* lista los DVIR firmados
+  (`GET /api/dvirs`) con filtros de fechas, unidad, chofer y resultado, de a
+  25 por página. Salir de *Form* con cambios sin guardar pregunta primero
+  ("Discard your changes?"); tras *Discard changes*, *Form* vuelve a lo
+  guardado. Los enlaces que cambian de pestaña (*Daily reports* en la nota
+  del ELD, y *Go to Daily reports* y *View DVIRs* cuando *Compliance* está
+  vacío) dejan el foco en la pestaña nueva.
+- **New DVIR**, a pantalla completa dentro de DVIR. La revisión dice cuántos
+  defectos se reportan al taller, y el final dice "DVIR submitted · #N", con
+  *View DVIR*, *View defects*, *New DVIR* y *Back to DVIRs*. Reenviar una
+  inspección ya enviada muestra el mismo final. Salir a mitad pregunta
+  primero, también con *Sign out* y desde el buscador, y el navegador avisa
+  al cerrar o recargar. Una corrida que el servidor ya cerró (enviada,
+  cancelada o de otra persona) no pregunta. Elegir *New DVIR* en el buscador
+  estando ahí empieza uno nuevo. Con un aviso de salida abierto (este o el de
+  *Form*), una OT elegida en el buscador se anuncia solo al salir.
+- **Detalle del DVIR**, en un cajón:
+  - quién firmó y cuándo, la duración, el odómetro y *Entered by*;
+  - los pasos con sus fotos y sus firmas, y las llantas sobre el diagrama;
+  - los defectos, numerados D-N, con su historia y *Close…* / *Reopen…*,
+    que cierran y reabren el grupo entero, aunque la unidad esté escrita de
+    otra forma o archivada;
+  - las lápidas de *Redact*. Una firma quitada dice "Signature removed",
+    también en la hoja impresa.
+
+  Las fotos que el taller suma después de firmar se ven aparte, como "Added
+  after signing", y no forman parte del DVIR. *Print* saca una hoja limpia
+  con todas las firmas.
+- **Perfil de la unidad:** *Last DVIR* y *DVIR history* (los últimos 10).
+- **Defects:** cada defecto de la app enlaza a su DVIR.
+- **App:**
+  - *My DVIRs*, con los DVIR del chofer de los últimos 30 días;
+  - el detalle de solo lectura de cada DVIR;
+  - la tarjeta *Last DVIR* en My unit.
+
+  Con un servidor anterior, estas pantallas no aparecen.
+- **`opened_at`** (opcional) en las filas del ELD y de los archivos de
+  `open-defects` y `defect-stats`:
+  - **ELD:** el primer reporte del grupo, en el día de la flota y nunca
+    después de `block_date`;
+  - **archivos:** el día más viejo de sus re-reportes.
+- **`group_of`** (opcional) en `GET /api/dvir/defects`: el id de un defecto
+  de la app trae solo los reportes de su grupo, con todas las grafías de la
+  unidad (también archivada) o, si está cerrado, los de su grupo que se
+  cerraron con él. Lo usa el detalle del DVIR.
+
+### Cambiado
+- **Menú:** Operations queda *DVIR · Defects · Cold Chain*. Walkaround pasa
+  a ser *New DVIR* y Driver Workflows, la pestaña *Form*. Los enlaces viejos
+  (`walkaround`, `workflows`) llevan ahí.
+- **Buscador (Ctrl K):** busca por palabras clave. Encuentra *New DVIR* (solo
+  con `dvir.inspect`), *Form*, *Compliance* y *Daily reports*.
+- **Daily reports:** es el nuevo nombre de *Recent DVIRs*, con una nota
+  temporal que lo avisa. *Import from ELD* y la papelera aparecen solo con
+  `fleet.edit`.
+- **Import from ELD:**
+  - la ventana y los errores del backend pasan al inglés, sin nombres de
+    proveedores ni de clientes;
+  - la vista previa se borra al cambiar la fecha o la empresa, también
+    mientras *Fetch* carga.
+- **Textos:** dicen DVIR donde decían walkaround. Esto incluye Defects, la
+  queja de una OT nueva, las guías y el onboarding ("Do your first DVIR (app
+  or ELD)", "Review your DVIR form"). Sin formulario activo, el error dice
+  "No active form. Set one up in DVIR → Form.". La corrida en curso es una
+  *inspection*: "Cancel inspection", y los errores y los 404 de una corrida
+  y de sus fotos dicen "inspection".
+- **App:**
+  - la pestaña Inspect se llama *DVIR*; la ruta `/inspect` no cambia;
+  - los pasos dicen "New DVIR", "Review & sign" y "Sign & submit DVIR";
+  - el final dice "DVIR submitted", con *View my DVIR*;
+  - en My unit, el botón dice *Start DVIR*.
+- **Dashboard,** tarjeta "Defects without a work order":
+  - cruza por unidad con las OT vivas de origen defect;
+  - muestra "On N units · oldest X d" y la barra Over 3 d / 1–3 d / Today;
+  - lista los defectos del más viejo al más nuevo, con ×N;
+  - sin defectos pendientes, dice "Every reported defect has a work order.";
+  - *See all in Defects* abre los defectos abiertos.
+- La página DVIR y sus confirmaciones tienen objetivos de 44 px.
+
+### Corregido
+- *Last DVIR* en Fleet y en el perfil podía mostrar el día siguiente cuando
+  el servidor corre en UTC. Ahora sale del día de la flota de los DVIR.
+- En el tema oscuro, las celdas de color de la vista previa del ELD ahora se
+  leen.
+- En la versión web de la app, Enter abre las filas que navegan.
+- *Sign out* ya no vuelve a mostrar la app con la sesión ya cerrada: mientras
+  sale el logout se ve la pantalla de carga, y el estado de la sesión se pide
+  cuando termina. Venía de la 1.35.0, cuando *Sign out* pasó a llamar a
+  `POST /api/auth/logout`.
+- En el teléfono, después de *Sign out* la página de entrada vuelve a bajar y,
+  al entrar otra vez, el menú ya no aparece abierto.
+- Si la sesión termina por un 401 (por ejemplo, con *Sign out* en otra
+  pestaña), la app vuelve a la entrada y cierra el cajón de un chofer, el
+  buscador y el menú del teléfono. Antes reaparecían al volver a entrar,
+  aunque entrara otro usuario, y en el teléfono, con el menú abierto, la
+  página de entrada no bajaba. También cierra el aviso de salida y el cajón
+  de un DVIR, nuevos en esta versión.
+- Al salir de una pantalla por un botón que después ya no está (*New DVIR*
+  de la cabecera, las guías del Dashboard, *View defects*, *All DVIRs for
+  this unit*, el *Next:* del onboarding, las tarjetas del Dashboard, los
+  enlaces de Cold Chain, la tarjeta de una unidad en Fleet o *Back* en su
+  perfil), con aviso de salida o sin él, el foco va al contenido en vez de
+  perderse en la página.
+- Al cambiar de pantalla, la nueva empieza arriba (o en la fila pedida, en
+  Cold Chain) en vez de abrir con el scroll de la anterior, con el título
+  fuera de la vista. También dentro de DVIR, cuando la pantalla se elige en
+  el buscador o en el menú.
+- En el teléfono, *Show them* del aviso de Defects baja hasta *Summary by
+  unit* sin dejar el título debajo de la barra de arriba. En escritorio, el
+  título queda a 16 px del borde de arriba, y no pegado a él.
+- Al abrir el cajón de un chofer, el foco entra en él y el Tab queda
+  adentro; al cerrarlo, vuelve a la lupa o, en el teléfono, al contenido.
+
+### Migración
+- Ninguna: el head de Alembic sigue en `d7a3e9f5b1c4`.
+
 ## [2.27.0] - 2026-12-15
 
 Fase 2 de la fusión DVIR + walkaround: cada walkaround enviado deja un DVIR

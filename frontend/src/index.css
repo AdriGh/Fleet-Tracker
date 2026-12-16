@@ -2493,19 +2493,21 @@ td.status.nodvir {
   color: var(--nodvir-fg);
 }
 
-/* Colores exactos del DVIR Report. */
-td.dash {
+/* Colores exactos del DVIR Report. Con `table.preview` delante para ganarle
+   al color de texto de `table.preview td`: en oscuro, el texto claro quedaba
+   sobre estos fondos claros. */
+table.preview td.dash {
   background: #d6e8f7 !important;
   color: #1a1a1a;
 }
 
-td.dur-low {
+table.preview td.dur-low {
   background: #ffc7ce !important;
   color: #9c0006;
   font-weight: 700;
 }
 
-td.dur-high {
+table.preview td.dur-high {
   background: #c6efce !important;
   color: #276221;
   font-weight: 700;

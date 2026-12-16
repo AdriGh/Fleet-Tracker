@@ -1,7 +1,7 @@
 // Defects: los grupos de la app de una unidad dentro de su panel, cada uno con
 // su chip "App", la edad desde el primer reporte, ×N, quién y cuándo hizo el
-// último reporte, lo que dijeron los anteriores, la historia y "Close…" (solo
-// con maint.edit).
+// último reporte, lo que dijeron los anteriores, la historia, el enlace a su
+// DVIR (fase 3) y "Close…" (solo con maint.edit).
 import { useId, useState } from 'react'
 import type { Defect } from '../../api'
 import { alsoReported, groupIds, reportsOf } from '../../appDefects'
@@ -12,6 +12,7 @@ import { DefectWhat } from '../../components/defects/DefectWhat'
 import {
   closeGroupChange, closeUnitChange, type DefectChange,
 } from '../../components/defects/defectChange'
+import { DvirLink } from './DvirLink'
 import '../../styles/defects-app.css'
 
 const SHOWN_ALSO = 2
@@ -44,6 +45,7 @@ function AppGroupItem({ unit, defect, byId, canEdit, onChange }: {
         <ReportedBy defect={defect} />
       </div>
       <div className="dfa-actions">
+        <DvirLink defect={defect} byId={byId} describedBy={`${uid}-what`} />
         <Btn size="sm" kind="quiet" aria-expanded={hist} aria-controls={`${uid}-hist`}
           aria-describedby={`${uid}-what`} onClick={() => setHist((h) => !h)}>
           History
@@ -74,7 +76,7 @@ export function AppGroupList({ unit, groups, byId, canEdit, onChange }: {
   return (
     <div className="dfa-block">
       <div className="dfa-block-head">
-        <h4 className="dfa-block-title" id={`${uid}-t`}>From walkarounds in the Rigsmith app</h4>
+        <h4 className="dfa-block-title" id={`${uid}-t`}>From DVIRs in the Rigsmith app</h4>
         <span className="dfa-block-sub">
           {groups.length === 1 ? '1 defect' : `${groups.length} defects`}
           {reports > groups.length ? ` · ${reports} reports` : ''}

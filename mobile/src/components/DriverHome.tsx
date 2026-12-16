@@ -8,7 +8,11 @@
 //
 // Estilo fusión (spec §4.2 y §4.3): talleres arriba de todo, la unidad en
 // grande, el bento PM · DOT, la celda de llantas, lo del taller y los
-// problemas reportados en listas, y "Start inspection" fijo en la ActionBar.
+// problemas reportados en listas, y "Start DVIR" fijo en la ActionBar.
+//
+// Fase 4 del DVIR (propuesta 5.3): arriba de todo, "Last DVIR" de la unidad
+// ("Today 7:42 AM", "2 defects"), que abre su detalle, con "My DVIRs" en la
+// cabecera. Con un servidor anterior, sin /api/me/dvirs, no se muestra.
 // El rojo va solo en lo vencido y en las llantas malas: lo ya reportado
 // espera al taller y no es rojo. Lo que vence pronto va en tinta: la cifra ya
 // dice cuánto falta, y el ámbar queda para lo que espera (repuestos, la
@@ -17,6 +21,7 @@ import { router } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ScrollView, View, type ScrollViewInstance } from 'react-native'
 
+import { LastDvirCell } from '@/components/dvir/DvirParts'
 import { Bento } from '@/components/myunit/Bento'
 import { TiresCell } from '@/components/myunit/TiresCell'
 import {
@@ -276,17 +281,25 @@ export function DriverHome() {
   const current = units.find((u) => u.unit === unit) ?? units[0]
   const view = useAsync(
     current ? () => api.myUnit(current.unit) : null, [api, current?.unit])
+  // Sus DVIR de los últimos 30 días (todas sus unidades): "Last DVIR" toma
+  // el más nuevo de la unidad a la vista. Como `me`, con el taller pedido.
+  const dq = useAsync(
+    () => api.myDvirs(30).then((list) => ({ list, asked: shopId })), [api])
+  const dvirs = { ...dq, data: dq.data && dq.data.asked === shopId ? dq.data : null }
 
   // Al volver a My unit (de la inspección, de otra pestaña o con la app de
-  // vuelta al frente): la unidad y lo que el taller cerró o reabrió.
+  // vuelta al frente): la unidad, lo que el taller cerró o reabrió y el
+  // último DVIR.
   const reloadMe = q.reload
   const reloadUnit = view.reload
+  const reloadDvirs = dq.reload
   const refresh = useCallback(() => {
     reloadMe()
     reloadUnit()
-  }, [reloadMe, reloadUnit])
+    reloadDvirs()
+  }, [reloadMe, reloadUnit, reloadDvirs])
   useRefreshOnReturn(refresh)
-  const pull = usePullToRefresh(refresh, q.loading || view.loading)
+  const pull = usePullToRefresh(refresh, q.loading || view.loading || dq.loading)
 
   // Sesión deslizante: el server manda un token renovado.
   useEffect(() => { void refreshToken(q.data?.d.token) }, [q.data, refreshToken])
@@ -404,7 +417,7 @@ export function DriverHome() {
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing} footer={
-      <Button title="Start inspection" iconRight="arrowRight"
+      <Button title="Start DVIR" iconRight="arrowRight"
         onPress={() => router.push('/inspect')} />
     }>
       <View style={st.top}>
@@ -436,9 +449,14 @@ export function DriverHome() {
           Couldn’t refresh your unit. What you see may be out of date.
         </Notice>
       ) : null}
-      {shownView
-        ? <UnitDetail key={shownView.unit} view={shownView} />
-        : !view.error && <LoadingState label="Loading your unit…" />}
+      {shownView ? (
+        <>
+          <LastDvirCell state={dvirs} unit={current.unit}
+            empty="None from you in the last 30 days."
+            onAll={() => router.push('/dvirs')} />
+          <UnitDetail key={shownView.unit} view={shownView} />
+        </>
+      ) : !view.error && <LoadingState label="Loading your unit…" />}
 
       <AddShopButton />
     </Screen>

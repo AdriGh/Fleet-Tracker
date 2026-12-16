@@ -183,6 +183,20 @@
   grid-area: age; font-family: var(--font-mono); font-size: var(--t-14); color: var(--ink-2);
   white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums;
 }
+/* ×N (veces que se reportó): columna propia solo si alguna fila visible la usa,
+   con ancho mínimo fijo para que las edades queden alineadas entre filas. */
+.dsh-hz-tks.has-reps .dsh-hz-tk {
+  grid-template-columns: 64px minmax(0, 1fr) auto minmax(32px, auto) auto;
+  grid-template-areas: "unit text age reps stub";
+}
+.dsh-hz-tks.has-reps .dsh-hz-tk.is-ro {
+  grid-template-columns: 64px minmax(0, 1fr) auto minmax(32px, auto);
+  grid-template-areas: "unit text age reps";
+}
+.dsh-hz-tk-reps {
+  grid-area: reps; font-family: var(--font-mono); font-size: var(--t-14); color: var(--ink-2);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
 /* Talón vacío: punteado = falta la orden de trabajo. Al pasar, el borde se vuelve sólido. */
 .dsh-hz-stub {
   grid-area: stub; align-self: stretch;
@@ -227,6 +241,14 @@
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "unit age" "text text";
     padding-right: var(--s-3);
+  }
+  .dsh-hz-tks.has-reps .dsh-hz-tk {
+    grid-template-columns: minmax(0, 1fr) auto minmax(28px, auto) auto;
+    grid-template-areas: "unit age reps stub" "text text text stub";
+  }
+  .dsh-hz-tks.has-reps .dsh-hz-tk.is-ro {
+    grid-template-columns: minmax(0, 1fr) auto minmax(28px, auto);
+    grid-template-areas: "unit age reps" "text text text";
   }
   .dsh-hz-tk-text { padding-block: 0; }
   .dsh-hz-tk .dsh-hz-stub { flex-direction: column; gap: 0; margin: 0; padding: var(--s-1); }

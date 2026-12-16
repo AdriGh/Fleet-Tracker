@@ -231,9 +231,9 @@ def _require_open_run(session, step_id: int) -> None:
     cubre la carrera."""
     run = _lock_run_of_step(session, step_id)
     if run is None:
-        raise RunClosed("Walkaround step not found.")
+        raise RunClosed("Inspection step not found.")
     if run.status != "in_progress":
-        raise RunClosed("This walkaround is closed: it doesn't take photos "
+        raise RunClosed("This inspection is closed: it doesn't take photos "
                         "anymore.")
 
 

@@ -909,7 +909,7 @@ El defecto no guarda su corrida, pero se puede enlazar de forma exacta, porque c
 - **Panel DVIR** (`GET /api/dvir/recent`, `/missing`, `/summary`, `/trends`, `/blocks/…` y `/drivers/{name}`):
   - siguen, para Daily reports y Compliance;
   - con E4, `summary`, `trends` y `missing` suman el parámetro `month`.
-- **`GET /api/dvir/defects`:** sigue, y suma `source` y `block_id` (fase 1), `dvir_id` (fase 2a) y `wo` (E3).
+- **`GET /api/dvir/defects`:** sigue, y suma `source` y `block_id` (fase 1), `dvir_id` (fase 2a) y `wo` (E3). Con el parámetro opcional `group_of` (fase 3) trae solo el grupo de un defecto de la app, con la clave del backend: el detalle del DVIR cierra y reabre con eso el grupo entero, también con otra grafía de la unidad o con la unidad archivada.
 - **`GET /api/dvir/open-defects` y `/defect-stats`:**
   - siguen con la misma forma, más los campos de grupo (`ids`, `reports`, `opened_at`) y `demo`;
   - desde la fase 1 incluyen los defectos de la app;

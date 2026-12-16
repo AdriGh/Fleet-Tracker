@@ -38,6 +38,9 @@ async function fetch(input: RequestInfo | URL,
   }
   return res
 }
+// Los clientes de la API que viven en otros archivos (dvirApi.ts) piden con
+// este mismo fetch: un 401 también los lleva de vuelta a la entrada.
+export { fetch as apiFetch }
 
 async function readError(res: Response): Promise<string> {
   try {
@@ -64,7 +67,7 @@ export class ApiError extends Error {
   }
 }
 
-async function apiError(res: Response): Promise<ApiError> {
+export async function apiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, await readError(res))
 }
 
@@ -293,17 +296,26 @@ export interface Defect {
   reports?: number
   mechanic: string
   mechanic_notes: string
+  // Fase 2a (solo en /dvir/defects): el DVIR de la app que lo reportó, y
+  // la categoría y la llanta que lo ubican en el diagrama.
+  dvir_id?: number | null
+  category?: string
+  tire_pos?: string
 }
 
 export async function listDefects(filters: {
   company?: string
   status?: string
   unit?: string
+  /** Un defecto de la app: solo los reportes de su grupo (todas las grafías
+   * de la unidad, también archivada), o de su cierre si está cerrado. */
+  groupOf?: number
 }): Promise<Defect[]> {
   const qs = new URLSearchParams()
   if (filters.company) qs.set('company', filters.company)
   if (filters.status) qs.set('status', filters.status)
   if (filters.unit) qs.set('unit', filters.unit)
+  if (filters.groupOf != null) qs.set('group_of', String(filters.groupOf))
   const res = await fetch(`/api/dvir/defects?${qs}`)
   if (!res.ok) throw new Error(await readError(res))
   return res.json()
@@ -316,6 +328,24 @@ export async function listOpenDefects(): Promise<Defect[]> {
   if (!res.ok) throw new Error(await readError(res))
   const data = await res.json()
   return (data.defects ?? []) as Defect[]
+}
+
+// La misma lista con su cabecera (la tarjeta del Dashboard): `error` dice
+// que el ELD no respondió y la lista cayó a los archivos, así que pueden
+// faltar defectos.
+export interface OpenDefectsFeed {
+  available?: boolean
+  source?: string
+  error?: string
+  demo?: boolean
+  defects: Defect[]
+}
+
+export async function getOpenDefectsFeed(): Promise<OpenDefectsFeed> {
+  const res = await fetch('/api/dvir/open-defects')
+  if (!res.ok) throw new Error(await readError(res))
+  const data = await res.json()
+  return { ...data, defects: (data.defects ?? []) as Defect[] }
 }
 
 // Estadísticas de defectos (abiertos + resueltos) creados en los últimos

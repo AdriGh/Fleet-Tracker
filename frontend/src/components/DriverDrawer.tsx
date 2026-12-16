@@ -6,7 +6,7 @@
 // ser un agregado en Reports & Analytics, y al conductor individual se llega
 // buscándolo. Junta las dos mitades que ya existían — el perfil editable que
 // vivía en DriversPage y el historial de DVIR de DriverModal.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Drawer } from 'vaul'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -55,6 +55,24 @@ export default function DriverDrawer(
   const dirty = !!form && !!driver
     && JSON.stringify(form) !== JSON.stringify(driver)
 
+  // vaul no enfoca nada al abrir (autoFocus en false): el foco quedaba en lo
+  // que lo abrió, detrás del cajón y fuera de su trampa. Va al título, como
+  // en WoDrawer; al cerrar, vuelve a lo que lo abrió (la lupa) o, si ya no
+  // está (el buscador en móvil), al contenido.
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  // Reabrir durante la animación de cierre no vuelve a montar el contenido,
+  // así que onOpenAutoFocus no corre: si el foco quedó fuera, va al título.
+  useEffect(() => {
+    if (!open) return
+    const id = window.requestAnimationFrame(() => {
+      const t = titleRef.current
+      const box = t?.closest('[role="dialog"]')
+      if (t && box && !box.contains(document.activeElement)) t.focus()
+    })
+    return () => window.cancelAnimationFrame(id)
+  }, [open, name])
+
   async function save() {
     if (!form) return
     setSaving(true)
@@ -92,14 +110,32 @@ export default function DriverDrawer(
       direction="right">
       <Drawer.Portal>
         <Drawer.Overlay className="ud-overlay" />
-        <Drawer.Content className="ud-content">
+        <Drawer.Content className="ud-content"
+          onOpenAutoFocus={(e) => {
+            const a = document.activeElement
+            openerRef.current = a instanceof HTMLElement && a !== document.body ? a : null
+            e.preventDefault()
+            titleRef.current?.focus()
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            // Corre al terminar la animación de cierre: si mientras tanto el
+            // foco ya fue a otro lado (el buscador, el menú), se queda ahí.
+            const a = document.activeElement
+            if (a && a !== document.body) return
+            const back = openerRef.current
+            if (back?.isConnected) back.focus({ preventScroll: true })
+            // La lupa puede seguir en la página sin poder enfocarse (la
+            // ventana pasó a móvil y quedó en el menú cerrado): al contenido.
+            if (!back || document.activeElement !== back) document.getElementById('main')?.focus({ preventScroll: true })
+          }}>
           <div className="ud-head">
             <div className="dd-head-id">
               <span className="nf-avatar dd-avatar">
                 {initials(name || '')}
               </span>
               <div>
-                <Drawer.Title className="ud-title">{name}</Drawer.Title>
+                <Drawer.Title ref={titleRef} tabIndex={-1} className="ud-title">{name}</Drawer.Title>
                 <p className="dd-sub">
                   {driver?.company || '—'}
                   {driver?.driver_company ? ` · ${driver.driver_company}` : ''}

@@ -19,10 +19,17 @@
 // 400, 403, 404 o 409 se muestra el texto del server y se mira cómo quedó la
 // corrida; nada se reintenta solo. Tras una llamada que quedó sin respuesta,
 // la firma no se sube otra vez sin mirar antes si ya llegó.
+//
+// Fase 4 del DVIR (propuesta 5.2): la pestaña se llama "DVIR" y los títulos
+// son "New DVIR" y "Review & sign", con "Sign & submit DVIR". El final es
+// "DVIR submitted": número, unidad, hora, defectos y odómetro, con "View my
+// DVIR" ("View DVIR" para el personal). Un reenvío que vuelve ya enviado
+// termina en ese mismo final. La ruta sigue siendo /inspect.
 import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
 import { View, type HostInstance } from 'react-native'
 
+import { openDvir } from '@/components/dvir/DvirParts'
 import { DriverPicker, assignedTo } from '@/components/inspect/DriverPicker'
 import { PhotoWell } from '@/components/inspect/PhotoWell'
 import { SignaturePad, captureSignature } from '@/components/SignaturePad'
@@ -43,6 +50,7 @@ import { takePhoto } from '@/lib/photos'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
+import { clockTime, dayWord, parseInstant } from '@/lib/when'
 
 // `uris` son las fotos de este teléfono, solo para las miniaturas: no se
 // mandan (cada foto ya subió al sacarla).
@@ -65,7 +73,7 @@ const HINT: Record<WalkStep['type'], string> = {
 // Qué se manda y cuándo, en el inicio (spec §5.1).
 const FACTS: { icon: IconName; text: string }[] = [
   { icon: 'camera', text: 'Photos upload as you take them.' },
-  { icon: 'defects', text: 'Defects go to the shop when you sign off.' },
+  { icon: 'defects', text: 'Defects go to the shop when you sign and submit.' },
 ]
 
 // La forma (check, x) va con el texto: el veredicto no depende del color.
@@ -95,15 +103,16 @@ type StartNotice = { tone: 'info' | 'warn'; title: string; body: string }
 // Los textos de las corridas cerradas, como los dice el server (por si se
 // supo el estado leyendo la corrida y no por el error).
 const CLOSED: Record<string, string> = {
-  cancelled: 'This walkaround was cancelled.',
-  abandoned: "This walkaround was abandoned: it wasn't sent within 24 hours.",
+  cancelled: 'This inspection was cancelled.',
+  abandoned: "This inspection was abandoned: it wasn't sent within 24 hours.",
 }
-const NOTHING_SENT = 'No defects were sent to the shop. You can start a new walkaround.'
+const NOTHING_SENT = 'No defects were sent to the shop. You can start a new DVIR.'
 
-// Cancelar, con los mismos textos que la web (sin la palabra DVIR en la app).
-const CANCEL_TITLE = 'Cancel this walkaround?'
-const CANCEL_BODY = 'No defects will be sent to the shop and it can’t be reopened. '
-  + 'To inspect this unit again, start a new walkaround.'
+// Cancelar, con los mismos textos que la web: la corrida es la inspección y
+// el DVIR es lo que queda al enviarla.
+const CANCEL_TITLE = 'Cancel this inspection?'
+const CANCEL_BODY = 'It won’t make a DVIR, no defects go to the shop and it can’t be '
+  + 'reopened. To inspect this unit again, start a new DVIR.'
 
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`
 
@@ -183,6 +192,10 @@ export default function Inspect() {
   const status = useAsync(isDriver ? null : () => api.status(), [api, isDriver])
   const canInspect = isDriver || session?.user.role === 'admin' || !status.data
     || !Array.isArray(status.data.scopes) || status.data.scopes.includes('dvir.inspect')
+  // Chofer: cuántos DVIR firmó en 30 días, para el acceso a My DVIRs del
+  // inicio. `list` null = un servidor anterior sin la ruta: no se ofrece.
+  const signed = useAsync(isDriver ? () => api.myDvirs(30).then((list) => ({ list })) : null,
+    [api, isDriver])
   // El elegido, para esta unidad. Sin elegir: el único asignado a la unidad.
   const [chosen, setChosen] = useState<{ unit: string; d: RosterDriver } | null>(null)
   const pick = chosen && chosen.unit === unit ? chosen.d
@@ -197,6 +210,10 @@ export default function Inspect() {
   // Nota del final: el envío ya estaba hecho (un reenvío, o se supo al
   // cancelar o al subir una foto).
   const [doneNote, setDoneNote] = useState('')
+  // Hora del final mientras llega el DVIR: la del teléfono al recibir la
+  // respuesta de un envío nuevo (el server firma en ese momento). En un
+  // reenvío no se sabe: sale del DVIR.
+  const [doneAt, setDoneAt] = useState<Date | null>(null)
   // Solo con un server anterior: el chofer escrito a mano (vacío, no el
   // nombre de quien inspecciona).
   const [driver, setDriver] = useState('')
@@ -210,7 +227,7 @@ export default function Inspect() {
   // Una llamada sobre la corrida quedó sin respuesta: pudo haber llegado.
   // Antes de volver a subir la firma se mira la corrida en el server.
   const [unsure, setUnsure] = useState(false)
-  // 409 "This walkaround already has a DVIR.": lo tiene que ver un admin;
+  // 409 "This inspection already has a DVIR.": lo tiene que ver un admin;
   // esta corrida no se vuelve a enviar.
   const [blocked, setBlocked] = useState('')
   // Cancelando: la ruedita va en "Cancel", no en "Next".
@@ -267,9 +284,18 @@ export default function Inspect() {
   function finish(r: WalkaroundRun, note = '') {
     setResult(r)
     setDoneNote(note)
+    setDoneAt(r.already_submitted ? null : new Date())
     setUnsure(false)
     setPhase('done')
+    // Un DVIR más en My DVIRs.
+    signed.reload()
   }
+
+  // El DVIR que dejó el envío: su hora y su lectura para el final. Si no
+  // llega (sin red, un servidor anterior sin dvir_id), el final sale igual
+  // con lo que se sabe acá.
+  const doneId = phase === 'done' ? result?.dvir_id ?? null : null
+  const sent = useAsync(doneId ? () => api.dvir(doneId) : null, [api, doneId])
 
   /** Las fotos de cada paso como las cuenta el server: una subida sin
    * respuesta pudo haber llegado, y una foto quitada en la web no cuenta.
@@ -309,7 +335,7 @@ export default function Inspect() {
       return null
     }
     if (fresh.status !== 'in_progress') {
-      reset({ tone: 'warn', title: said || CLOSED[fresh.status] || 'This walkaround is closed.',
+      reset({ tone: 'warn', title: said || CLOSED[fresh.status] || 'This inspection is closed.',
         body: NOTHING_SENT })
       return null
     }
@@ -332,7 +358,7 @@ export default function Inspect() {
       return
     }
     if (e.status === 404) {
-      reset({ tone: 'warn', title: text, body: 'You can start a new walkaround.' })
+      reset({ tone: 'warn', title: text, body: 'You can start a new DVIR.' })
       return
     }
     if (e.status === 409 || e.status === 400) {
@@ -346,7 +372,7 @@ export default function Inspect() {
       }
       if (!fresh) return
       if (e.status === 409) {
-        // Sigue abierta: "This walkaround already has a DVIR." No se reintenta.
+        // Sigue abierta: "This inspection already has a DVIR." No se reintenta.
         setBlocked(`${text} Ask an admin to check it.`)
         return
       }
@@ -393,12 +419,12 @@ export default function Inspect() {
     })
   }, run)
 
-  /** "Cancel" (primer paso) y "Cancel walkaround" (los demás y la revisión):
+  /** "Cancel" (primer paso) y "Cancel inspection" (los demás y la revisión):
    * confirma y cancela en el server. Un server anterior no tiene la ruta
    * (404 o 405): vuelve al inicio, como antes. */
   const cancel = async () => {
     if (!run || busy) return
-    const ok = await confirm(CANCEL_TITLE, CANCEL_BODY, 'Cancel walkaround', 'Keep it')
+    const ok = await confirm(CANCEL_TITLE, CANCEL_BODY, 'Cancel inspection', 'Keep it')
     if (!ok) return
     const r = run
     setCancelling(true)
@@ -419,7 +445,7 @@ export default function Inspect() {
         }
         throw e
       }
-      reset({ tone: 'info', title: 'Walkaround cancelled', body: NOTHING_SENT })
+      reset({ tone: 'info', title: 'Inspection cancelled', body: NOTHING_SENT })
     }, r)
     setCancelling(false)
   }
@@ -469,7 +495,7 @@ export default function Inspect() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 0) {
         throw new ApiError(
-          `${e.message} Then tap Sign off & submit again: it won’t be sent twice.`, 0)
+          `${e.message} Then tap Sign & submit DVIR again: it won’t be sent twice.`, 0)
       }
       throw e
     }
@@ -484,7 +510,7 @@ export default function Inspect() {
     if (!unit) {
       return (
         <Screen key="start">
-          <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
+          <ScreenHeader eyebrow="Inspection" title="New DVIR" />
           <EmptyState icon="fleet" title="Pick your unit first."
             actions={[{ label: 'Go to My unit', kind: 'outline', onPress: () => router.push('/') }]} />
         </Screen>
@@ -492,10 +518,10 @@ export default function Inspect() {
     }
     return (
       <Screen key="start" footer={canInspect ? (
-        <Button title="Start walkaround" onPress={begin} loading={busy}
+        <Button title="Start inspection" onPress={begin} loading={busy}
           disabled={!isDriver && (rosterLoading || !who)} />
       ) : undefined}>
-        <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
+        <ScreenHeader eyebrow="Inspection" title="New DVIR" />
         {notice && (
           <Notice tone={notice.tone} title={notice.title} live onDismiss={() => setNotice(null)}>
             {notice.body}
@@ -513,8 +539,17 @@ export default function Inspect() {
             ))}
           </View>
         </Cell>
+        {isDriver && signed.data?.list ? (
+          <Cell pad={0} gap={0}>
+            <ListRow title="My DVIRs" leading="dvir" chevron last
+              meta={signed.data.list.length
+                ? `${plural(signed.data.list.length, 'DVIR')} in the last 30 days`
+                : 'None in the last 30 days'}
+              onPress={() => router.push('/dvirs')} />
+          </Cell>
+        ) : null}
         {!canInspect ? (
-          <Notice title="Your role can’t do a walkaround">
+          <Notice title="Your role can’t start a DVIR">
             An admin can turn it on for your role on the web, in Settings › Roles &amp;
             permissions. You can still see your units.
           </Notice>
@@ -584,7 +619,7 @@ export default function Inspect() {
       return { s, lead, meta }
     })
     // Un 400 que nombra un paso: el aviso lleva a ese paso. La barra sigue
-    // con "Back" y "Sign off & submit".
+    // con "Back" y "Sign & submit DVIR".
     const fix = problem?.step
     return (
       <Screen key="review" footer={
@@ -597,13 +632,13 @@ export default function Inspect() {
           )}
           <View style={sx.footRow}>
             <Button kind="outline" title="Back" onPress={() => setPhase(run.steps.length - 1)} />
-            <Button title="Sign off & submit" onPress={submit} loading={busy}
+            <Button title="Sign & submit DVIR" onPress={submit} loading={busy}
               disabled={!!blocked} />
           </View>
         </View>
       }>
         <ScreenHeader eyebrow={[run.unit, isDriver ? '' : run.driver, 'review'].filter(Boolean).join(' · ')}
-          title="Review & submit" />
+          title="Review & sign" />
         <Cell pad={0} gap={0}>
           {rows.map(({ s: step, lead, meta }, i) => (
             <ListRow key={step.id} title={step.label} leading={lead.icon} leadingTone={lead.tone}
@@ -619,7 +654,7 @@ export default function Inspect() {
         )}
         {!blocked && (
           <View style={sx.cancelRow}>
-            <Button kind="quiet" size="md" icon="x" title="Cancel walkaround" full={false}
+            <Button kind="quiet" size="md" icon="x" title="Cancel inspection" full={false}
               onPress={() => void cancel()} loading={cancelling} disabled={busy} />
           </View>
         )}
@@ -631,18 +666,37 @@ export default function Inspect() {
   if (phase === 'done') {
     const r = result
     const n = r?.defects_created ?? 0
+    const id = r?.dvir_id ?? null
+    const dv = sent.data && sent.data.id === id ? sent.data : null
+    // "DVIR submitted" (propuesta 5.2): número, unidad, hora, defectos y
+    // odómetro. La hora y la lectura son las del DVIR; mientras no llega,
+    // la hora del teléfono (envío nuevo) y la lectura que se escribió acá.
+    // Es la lectura que quedó en el DVIR, no si entró al registro de
+    // millas (en un reenvío, odometer_logged viene en false).
+    const at = parseInstant(dv?.signed_at) ?? doneAt
+    const day = at ? dayWord(at) : ''
+    const read = run.steps.find((x) => x.type === 'read')
+    const typed = read ? Number(st(read.id).value) : 0
+    const odo = dv ? dv.odometer : typed > 0 ? typed : null
     // "Back to my unit" vuelve a la pestaña, y My unit se recarga sola al
     // volver (useRefreshOnReturn): ya trae lo que se acaba de reportar.
-    // En un reenvío el server no sabe si la primera vez anotó el odómetro
-    // (odometer_logged viene en false): ahí no se muestra.
+    // "View my DVIR" abre el detalle encima; "Back" vuelve a este final.
     return (
-      <FinalScreen status={n > 0 ? 'urgent' : 'ok'} title="Pre-trip complete"
+      <FinalScreen status={n > 0 ? 'urgent' : 'ok'} title="DVIR submitted"
         note={doneNote || undefined}
         facts={[
+          ...(id ? [{ label: 'DVIR', value: `#${id}` }] : []),
           { label: 'Unit', value: r?.unit ?? run.unit },
-          { label: 'Defects', value: n ? `${plural(n, 'defect')} reported` : 'No defects' },
-          ...(r?.odometer_logged ? [{ label: 'Odometer', value: 'Logged' }] : []),
+          ...(at ? [{
+            label: 'Signed', value: day === 'Today' ? clockTime(at) : `${day} ${clockTime(at)}`,
+          }] : []),
+          { label: 'Defects', value: n ? `${n} sent to the shop` : 'None' },
+          ...(odo ? [{ label: 'Odometer', value: `${odo.toLocaleString('en-US')} mi` }] : []),
         ]}
+        secondary={id ? {
+          label: isDriver ? 'View my DVIR' : 'View DVIR',
+          onPress: () => openDvir(id),
+        } : undefined}
         primary={{
           label: 'Back to my unit',
           onPress: () => { reset(); router.push('/') },
@@ -715,7 +769,7 @@ export default function Inspect() {
               onChange={(v) => patch(step.id, { verdict: v })} options={VERDICTS} />
             {state.verdict === 'defect' && (
               <Field label="What's wrong? (required)" multiline style={sx.note}
-                hint="Defects go to the shop when you sign off."
+                hint="Defects go to the shop when you sign and submit."
                 value={state.note} onChangeText={(v) => patch(step.id, { note: v })} />
             )}
           </>
@@ -744,7 +798,7 @@ export default function Inspect() {
         {/* Desde el paso 2, "Back" ocupa el lugar de "Cancel": cancelar queda acá. */}
         {idx > 0 && !blocked && (
           <View style={sx.cancelRow}>
-            <Button kind="quiet" size="md" icon="x" title="Cancel walkaround" full={false}
+            <Button kind="quiet" size="md" icon="x" title="Cancel inspection" full={false}
               onPress={() => void cancel()} loading={cancelling} disabled={busy} />
           </View>
         )}

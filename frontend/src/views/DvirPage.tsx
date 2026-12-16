@@ -1,348 +1,135 @@
-import { useState } from 'react'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  deleteBlock,
-  getBlock,
-  getTrends,
-  missingDrivers,
-  monthSummary,
-  recentBlocks,
-  type BlockDetail,
-  type MissingResponse,
-  type MonthSummary,
-  type RecentBlock,
-  type RecentSort,
-  type TrendsResponse,
-} from '../api'
-import { copyBlock } from '../clipboard'
-import { notifyOk, notifyErr } from '../toast'
-import CreateReportModal from '../components/CreateReportModal'
-import EldPreviewModal from '../components/EldPreviewModal'
-import DriverModal from '../components/DriverModal'
-import MissingDrivers from '../components/MissingDrivers'
-import PreviewTable from '../components/PreviewTable'
-import RecentBlocks from '../components/RecentBlocks'
-import SafeDonut from '../components/SafeDonut'
-import Skeleton from '../components/Skeleton'
-import TrendsChart from '../components/TrendsChart'
-import { Button } from '../components/ds'
+// La página DVIR (fase 3 de la fusión DVIR + walkaround, 4.1): una sola
+// función. Cabecera con "New DVIR" (solo con dvir.inspect) y cuatro
+// pestañas: DVIRs (los de la app, uno por renglón), Compliance (los paneles
+// de antes), Daily reports (la página DVIR de antes, completa) y Form (el
+// editor del formulario, antes Driver Workflows).
+//
+// New DVIR corre a pantalla completa dentro de DVIR (4.2). Se llega con el
+// botón, con navigate('walkaround') (alias) o con el intent 'dvir-new'; a
+// Form, con navigate('workflows') o 'dvir-tab'. Los intents también se
+// aplican con la página ya abierta (p. ej. desde el buscador).
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { getSetupStatus, recentBlocks } from '../api'
+import { Btn, Icon, PageHead } from '../components/cockpit'
+import { useNav, type DvirTab, type NavIntent } from '../cockpit/nav'
+import { usePerms } from '../perms'
+import { Compliance } from './dvir/Compliance'
+import { DailyReports } from './dvir/DailyReports'
+import { DvirList } from './dvir/DvirList'
+import { DvirTabs } from './dvir/DvirTabs'
+import { DVIR_TABS, panelId, tabId } from './dvir/tabs'
+import NewDvir from './dvir/NewDvir'
+import WorkflowsPage from './WorkflowsPage'
+import '../styles/dvir-f3.css'
 
-const EMPTY_MISSING: MissingResponse = { month: null, drivers: [] }
-const EMPTY_SUMMARY: MonthSummary = {
-  month: null, fleet_safe_pct: null, n_blocks: 0,
-}
-const EMPTY_TRENDS: TrendsResponse = { month: null, points: [] }
+const isDvirIntent = (i: NavIntent | null): i is Extract<NavIntent, { kind: 'dvir-new' | 'dvir-tab' }> =>
+  i?.kind === 'dvir-new' || i?.kind === 'dvir-tab'
 
 export default function DvirPage() {
-  const qc = useQueryClient()
-  const [sort, setSort] = useState<RecentSort>('created_at')
-  const [selected, setSelected] = useState<BlockDetail | null>(null)
-  const [modalOpen, setModalOpen] = useState(false)
-  const [eldOpen, setEldOpen] = useState(false)
-  const [driverModal, setDriverModal] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
+  const { can } = usePerms()
+  const canInspect = can('dvir.inspect')
+  const { intent, consumeIntent, confirmLeave } = useNav()
+  const idBase = useId().replace(/:/g, '')
+  // Form con cambios sin guardar: cambiar de pestaña o arrancar New DVIR
+  // pregunta primero (el guard lo pone el editor), y las flechas de las
+  // pestañas solo mueven el foco.
+  const [formDirty, setFormDirty] = useState(false)
+  // Al salir de New DVIR el foco va a la pestaña DVIRs (el botón que se
+  // tocó ya no existe).
+  const refocusTab = useRef(false)
 
-  const recentQuery = useQuery({
-    queryKey: ['recent-blocks', sort],
-    queryFn: () => recentBlocks(sort),
-    placeholderData: keepPreviousData,
+  const [tab, setTab] = useState<DvirTab>(() => (intent?.kind === 'dvir-tab' ? intent.tab : 'dvirs'))
+  const [newDvir, setNewDvir] = useState(() => intent?.kind === 'dvir-new')
+  // La unidad del intent (perfil → "All DVIRs for this unit"): la lista
+  // se remonta con el filtro puesto.
+  const [listUnit, setListUnit] = useState(() => (intent?.kind === 'dvir-tab' ? intent.unit ?? '' : ''))
+  const [listKey, setListKey] = useState(0)
+  // New DVIR pedido estando ahí (el buscador, también tras "Leave without
+  // submitting") arranca de cero; Form con cambios, tras "Discard changes",
+  // vuelve a lo guardado. Si no, la corrida o los cambios seguían en
+  // pantalla sin el aviso.
+  const [newKey, setNewKey] = useState(0)
+  const [formKey, setFormKey] = useState(0)
+  // Un intent que llega con la página ya abierta (el buscador, una guía) se
+  // aplica durante el render, sin un frame de más. La pantalla pedida
+  // empieza arriba, como si llegara desde otra sección (App solo vuelve
+  // arriba al cambiar la sección o el perfil).
+  const [seen, setSeen] = useState<NavIntent | null>(intent)
+  const [toTop, setToTop] = useState(0)
+  if (intent !== seen) {
+    setSeen(intent)
+    if (isDvirIntent(intent)) setToTop((n) => n + 1)
+    if (intent?.kind === 'dvir-new') { setNewDvir(true); setNewKey((k) => k + 1) }
+    if (intent?.kind === 'dvir-tab') {
+      setTab(intent.tab); setNewDvir(false)
+      setListUnit(intent.unit ?? ''); setListKey((k) => k + 1)
+      if (intent.tab === 'form' && formDirty) setFormKey((k) => k + 1)
+    }
+  }
+  useLayoutEffect(() => { if (toTop) window.scrollTo(0, 0) }, [toTop])
+  useEffect(() => {
+    if (isDvirIntent(intent)) consumeIntent()
+  }, [intent, consumeIntent])
+  useEffect(() => {
+    if (newDvir || !refocusTab.current) return
+    refocusTab.current = false
+    document.getElementById(tabId(idBase, tab))?.focus()
+  }, [newDvir, tab, idBase])
+
+  // "DVIRs from your ELD are listed by day in Daily reports" (hasta E2): si
+  // la org tiene reportes diarios o un ELD conectado (la demo cuenta).
+  const blocksQ = useQuery({
+    queryKey: ['recent-blocks', 'created_at'], queryFn: () => recentBlocks('created_at'),
+    enabled: tab === 'dvirs' && !newDvir,
   })
-  const missingQuery = useQuery({
-    queryKey: ['missing-drivers'], queryFn: missingDrivers })
-  const summaryQuery = useQuery({
-    queryKey: ['month-summary'], queryFn: monthSummary })
-  const trendsQuery = useQuery({ queryKey: ['trends'], queryFn: getTrends })
+  const setupQ = useQuery({
+    queryKey: ['setup-status'], queryFn: getSetupStatus,
+    enabled: tab === 'dvirs' && !newDvir, staleTime: 5 * 60_000,
+  })
+  const eldLine = (blocksQ.data?.length ?? 0) > 0
+    || !!setupQ.data?.steps.find((s) => s.key === 'eld')?.done
 
-  const recent: RecentBlock[] = recentQuery.data ?? []
-  const missing = missingQuery.data ?? EMPTY_MISSING
-  const summary = summaryQuery.data ?? EMPTY_SUMMARY
-  const trends = trendsQuery.data ?? EMPTY_TRENDS
-  const err = recentQuery.error ?? missingQuery.error
-    ?? summaryQuery.error ?? trendsQuery.error
-  const error = err ? (err instanceof Error ? err.message : 'Error') : null
-  const fetching = recentQuery.isFetching || missingQuery.isFetching
-    || summaryQuery.isFetching || trendsQuery.isFetching
-  const recentLoading = recentQuery.isPending
-  const sideLoading = missingQuery.isPending || summaryQuery.isPending
-  const trendsLoading = trendsQuery.isPending
-
-  async function selectBlock(id: number) {
-    try {
-      setSelected(await getBlock(id))
-    } catch {
-      /* ignorar */
-    }
+  if (newDvir) {
+    return (
+      <NewDvir key={newKey}
+        onExit={() => { refocusTab.current = true; setNewDvir(false); setTab('dvirs') }}
+        onShowForm={() => { refocusTab.current = true; setNewDvir(false); setTab('form') }}
+      />
+    )
   }
 
-  async function handleCreated() {
-    setSort('created_at')
-    qc.invalidateQueries({ queryKey: ['missing-drivers'] })
-    qc.invalidateQueries({ queryKey: ['month-summary'] })
-    qc.invalidateQueries({ queryKey: ['trends'] })
-    try {
-      const r = await recentBlocks('created_at')
-      qc.setQueryData(['recent-blocks', 'created_at'], r)
-      if (r[0]) selectBlock(r[0].id)
-    } catch {
-      /* ignorar */
-    }
-  }
-
-  function refresh() {
-    recentQuery.refetch()
-    missingQuery.refetch()
-    summaryQuery.refetch()
-    trendsQuery.refetch()
-  }
-
-  async function handleDelete(id: number) {
-    if (!window.confirm('Delete this DVIR report? This cannot be undone.')) {
-      return
-    }
-    try {
-      await deleteBlock(id)
-      if (selected?.id === id) setSelected(null)
-      qc.invalidateQueries({ queryKey: ['recent-blocks'] })
-      qc.invalidateQueries({ queryKey: ['month-summary'] })
-      qc.invalidateQueries({ queryKey: ['trends'] })
-      qc.invalidateQueries({ queryKey: ['missing-drivers'] })
-      notifyOk('Report deleted')
-    } catch (e) {
-      notifyErr('Could not delete', e)
-    }
-  }
-
-  async function copyDay() {
-    if (!selected) return
-    try {
-      await copyBlock(selected.columns, selected.groups, selected.date_label)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-      notifyOk('Day copied to clipboard')
-    } catch (e) {
-      notifyErr('Could not copy', e)
-    }
-  }
-
-  const donut = selected
-    ? {
-        pct: selected.fleet_safe_pct,
-        title: `Fleet SAFE · ${selected.date_label}`,
-        caption: `${selected.company} · day ${selected.date_label}`,
-      }
-    : {
-        pct: summary.fleet_safe_pct,
-        title: 'Fleet SAFE this month',
-        caption: summary.month
-          ? `${summary.n_blocks}-day average`
-          : '',
-      }
+  const startNew = canInspect ? () => confirmLeave(() => setNewDvir(true)) : undefined
+  const changeTab = (t: DvirTab) => { if (t !== tab) confirmLeave(() => setTab(t)) }
+  // Los enlaces que cambian de pestaña (la nota del ELD, el vacío de
+  // Compliance) no están en la pestaña nueva: el foco va a su pestaña.
+  const showTab = (t: DvirTab) => { refocusTab.current = true; setTab(t) }
+  const tabLabel = DVIR_TABS.find((t) => t.id === tab)?.label ?? ''
 
   return (
-    <div className="page page-wide">
-      {fetching && <div className="loadbar" aria-hidden="true" />}
-      <div className="page-head">
-        <div>
-          <h1>DVIR Dashboard</h1>
-          <p className="page-sub">
-            Daily fleet inspections: reports, compliance and pending
-            drivers.
-          </p>
-        </div>
-        <div className="head-actions">
-          <Button variant="ghost" onClick={refresh} loading={fetching}
-            title="Refresh"
-            icon={
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
-                stroke="currentColor" strokeWidth="2" strokeLinecap="round"
-                strokeLinejoin="round">
-                <path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16" />
-              </svg>
-            }>
-            {fetching ? 'Refreshing…' : 'Refresh'}
-          </Button>
-          <Button variant="ghost" onClick={() => setEldOpen(true)}
-            title="Importar DVIR + actividad desde el ELD (beta)"
-            icon={
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="2" width="16" height="16" strokeLinecap="round"
-                strokeLinejoin="round">
-                <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
-              </svg>
-            }>
-            Import from ELD
-          </Button>
-          <Button variant="primary" onClick={() => setModalOpen(true)}
-            icon={
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="2" width="17" height="17" strokeLinecap="round">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            }>
-            Create DVIR Report
-          </Button>
-        </div>
+    <div className="page page-wide fx-page dvx">
+      <PageHead
+        title="DVIR"
+        sub="Inspections your drivers sign in the Rigsmith app."
+        actions={canInspect ? (
+          <Btn kind="ink" icon={<Icon name="plus" size={18} />} onClick={startNew}>
+            New DVIR
+          </Btn>
+        ) : undefined}
+      />
+      <DvirTabs value={tab} onChange={changeTab} idBase={idBase} manual={formDirty} />
+      <div role="tabpanel" id={panelId(idBase)} aria-labelledby={tabId(idBase, tab)}
+        className="dvx-tabpanel" data-tab={tab} aria-label={tabLabel ? undefined : 'DVIR'}>
+        {tab === 'dvirs' && (
+          <DvirList key={listKey} initialUnit={listUnit || undefined} eldLine={eldLine}
+            onShowDaily={() => showTab('daily')} onNew={startNew} />
+        )}
+        {tab === 'compliance' && (
+          <Compliance onShowDaily={() => showTab('daily')} onShowDvirs={() => showTab('dvirs')} />
+        )}
+        {tab === 'daily' && <DailyReports />}
+        {tab === 'form' && <WorkflowsPage key={formKey} onDirtyChange={setFormDirty} />}
       </div>
-
-      {error && (
-        <div className="banner error">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 8v5M12 16h.01" />
-          </svg>
-          <span>{error}</span>
-        </div>
-      )}
-
-      <div className="dvir-grid">
-        <section className="card grid-recent">
-          <div className="card-head">
-            <h2>Recent DVIRs</h2>
-            <span className="sub">Sort by any metric</span>
-          </div>
-          <div className="card-body">
-            {recentLoading ? (
-              <div className="skel-rows">
-                {Array.from({ length: 7 }).map((_, i) => (
-                  <Skeleton key={i} h={38} />
-                ))}
-              </div>
-            ) : (
-              <RecentBlocks
-                blocks={recent}
-                sort={sort}
-                onSort={setSort}
-                onSelect={selectBlock}
-                onDelete={handleDelete}
-                selectedId={selected?.id ?? null}
-              />
-            )}
-          </div>
-        </section>
-
-        <div className="grid-side">
-          <section className="card">
-            <div className="card-head">
-              <h2>Top missing DVIR this month</h2>
-            </div>
-            <div className="card-body">
-              {sideLoading ? (
-                <div className="skel-rows">
-                  {Array.from({ length: 5 }).map((_, i) => (
-                    <Skeleton key={i} h={28} />
-                  ))}
-                </div>
-              ) : (
-                <MissingDrivers data={missing} onSelect={setDriverModal} />
-              )}
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="card-head">
-              <h2>{donut.title}</h2>
-            </div>
-            <div className="card-body">
-              {sideLoading ? (
-                <Skeleton className="skel-chart" h={180} />
-              ) : (
-                <SafeDonut pct={donut.pct} caption={donut.caption} />
-              )}
-            </div>
-          </section>
-        </div>
-
-        <section className="card grid-trends">
-          <div className="card-head">
-            <h2>Monthly trend</h2>
-            <span className="sub">incidents per day (NO DVIR + Unsafe)</span>
-          </div>
-          <div className="card-body">
-            {trendsLoading ? (
-              <Skeleton className="skel-chart" h={180} />
-            ) : (
-              <TrendsChart points={trends.points} />
-            )}
-          </div>
-        </section>
-
-        <section className="card grid-preview">
-          <div className="card-head">
-            <h2>Preview</h2>
-            {selected && (
-              <>
-                <span className="sub">
-                  {selected.company} · {selected.date_label}
-                </span>
-                <button className="btn-copy" onClick={copyDay}>
-                  {copied ? (
-                    <>
-                      <svg viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" strokeWidth="2"
-                        strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M20 6 9 17l-5-5" />
-                      </svg>
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <svg viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" strokeWidth="2">
-                        <rect x="9" y="9" width="11" height="11" rx="2" />
-                        <path d="M5 15V5a2 2 0 0 1 2-2h10" />
-                      </svg>
-                      Copy day
-                    </>
-                  )}
-                </button>
-              </>
-            )}
-          </div>
-          <div className="card-body">
-            {selected ? (
-              <PreviewTable
-                columns={selected.columns}
-                groups={selected.groups}
-                dateLabel={selected.date_label}
-              />
-            ) : (
-              <div className="empty">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  strokeWidth="1.6">
-                  <path d="M9 17V7h10v10z" />
-                  <path d="M5 3v14a2 2 0 0 0 2 2h12" />
-                </svg>
-                <p>
-                  Select a report from the list to see the daily block
-                  here.
-                </p>
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
-
-      {modalOpen && (
-        <CreateReportModal
-          onClose={() => setModalOpen(false)}
-          onCreated={handleCreated}
-        />
-      )}
-
-      {eldOpen && (
-        <EldPreviewModal
-          onClose={() => setEldOpen(false)}
-          onImported={handleCreated}
-        />
-      )}
-
-      {driverModal && (
-        <DriverModal
-          name={driverModal}
-          onClose={() => setDriverModal(null)}
-        />
-      )}
     </div>
   )
 }

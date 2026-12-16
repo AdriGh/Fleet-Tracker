@@ -7,7 +7,10 @@
 //     bad / sin inspeccionar) y su posición (LF, 2LO…);
 //   - cada pieza de carrocería pintada si tiene defectos abiertos (conteo por
 //     zona de truckZones, el mismo contrato que tenía TruckDiagram).
-// Con `onSelect` las llantas son botones (paso "tires" del walkaround).
+// Con `onSelect` las llantas son botones (paso "tires" del walkaround). Con
+// `keyboard={false}` solo responden al toque y al mouse: la pantalla ya tiene
+// otro control equivalente de 44 px (los botones de posición de New DVIR) y
+// las llantas del dibujo miden 22 px.
 import type { KeyboardEvent } from 'react'
 import type { UnitLayout } from '../api'
 import { ZONE_LABEL, type ZoneId } from '../truckZones'
@@ -21,12 +24,14 @@ interface Props {
   zones?: Record<string, number>
   selected?: string
   onSelect?: (pos: string) => void
+  /** Con onSelect: false = las llantas no entran en el orden del teclado. */
+  keyboard?: boolean
   legend?: boolean
   className?: string
 }
 
 export default function UnitDiagram({
-  layout, tires = {}, zones = {}, selected, onSelect, legend = true,
+  layout, tires = {}, zones = {}, selected, onSelect, keyboard = true, legend = true,
   className = '',
 }: Props) {
   const g = geometryFor(layout)
@@ -60,6 +65,7 @@ export default function UnitDiagram({
     const sel = selected === t.pos
     const label = tireLabel(t.pos, st)
     const interactive = !!onSelect
+    const focusable = interactive && keyboard
     const onKey = (e: KeyboardEvent<SVGGElement>) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
@@ -69,10 +75,10 @@ export default function UnitDiagram({
     return (
       <g key={t.pos}
         className={`ud-tire ${state} ${sel ? 'sel' : ''} ${interactive ? 'is-btn' : ''}`}
-        {...(interactive ? {
+        {...(focusable ? {
           role: 'button', tabIndex: 0, 'aria-label': label,
           'aria-pressed': sel, onClick: () => onSelect?.(t.pos), onKeyDown: onKey,
-        } : {})}>
+        } : interactive ? { onClick: () => onSelect?.(t.pos) } : {})}>
         <title>{label}</title>
         {sel && (
           <rect className="ud-tire-ring" x={t.x - 3} y={t.y - 3}
@@ -92,7 +98,7 @@ export default function UnitDiagram({
       <span className="ud-front" aria-hidden="true">▲ Front</span>
       <svg viewBox={`0 0 ${g.width} ${g.height}`} className="ud-svg"
         role="img"
-        aria-label={`${layout.label}, top view${onSelect ? ', tap a tire to inspect it' : ''}`}>
+        aria-label={`${layout.label}, top view${onSelect && keyboard ? ', tap a tire to inspect it' : ''}`}>
         {g.parts.map(part)}
         {g.axles.map((a, i) => (
           <line key={i} className="ud-axle" x1={a.x1} y1={a.y} x2={a.x2} y2={a.y} />

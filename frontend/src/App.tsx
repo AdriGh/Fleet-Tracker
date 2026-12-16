@@ -1,6 +1,6 @@
 import {
   lazy, Suspense, type CSSProperties, type ReactElement, useCallback, useEffect,
-  useMemo, useRef, useState,
+  useLayoutEffect, useMemo, useRef, useState,
 } from 'react'
 import { Toaster } from 'sonner'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -10,11 +10,11 @@ import {
 } from './api'
 import { PermsContext, type Perms } from './perms'
 import { PLAN_FALLBACK, PlanContext, REQUIRED_PLAN, type Plan } from './plan'
-import { NavContext, type NavApi, type NavIntent } from './cockpit/nav'
+import { NavContext, navAlias, type LeaveGuard, type NavApi, type NavIntent } from './cockpit/nav'
 import { accentOnFor } from './cockpit/color'
 import PlanGate from './components/PlanGate'
 import { notifyWarn } from './toast'
-import { Icon } from './components/cockpit'
+import { ConfirmDialog, Icon } from './components/cockpit'
 import Sidebar from './components/shell/Sidebar'
 import Palette, { type PaletteMode, type PalettePage } from './components/shell/Palette'
 import TipLayer from './components/shell/TipLayer'
@@ -30,8 +30,7 @@ import MaintBoardPage from './views/MaintBoardPage'
 import UnitProfilePage from './views/UnitProfilePage'
 import DriverDrawer from './components/DriverDrawer'
 import ReeferPage from './views/ReeferPage'
-import WalkaroundPage from './views/WalkaroundPage'
-import WorkflowsPage from './views/WorkflowsPage'
+import { DvirDrawer } from './views/dvir/DvirDrawer'
 import WorkOrdersPage from './views/WorkOrdersPage'
 import PartsPage from './views/PartsPage'
 import PurchasingPage from './views/PurchasingPage'
@@ -60,12 +59,13 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     title: 'Operations',
+    // Fase 3 de la fusión DVIR + walkaround: Walkaround (New DVIR) y Driver
+    // Workflows (la pestaña Form) viven dentro de DVIR; sus ids siguen
+    // funcionando como alias (navAlias en cockpit/nav.ts).
     items: [
       { id: 'dvir', label: 'DVIR' },
-      { id: 'walkaround', label: 'Walkaround' },
       { id: 'defectos', label: 'Defects' },
       { id: 'coldchain', label: 'Cold Chain', feature: 'cold_chain' },
-      { id: 'workflows', label: 'Driver Workflows' },
     ],
   },
   {
@@ -238,18 +238,64 @@ export default function App() {
   // Navegar a una sección SIEMPRE cierra el perfil de unidad abierto
   // (si no, el perfil se superpone y el clic en el sidebar "no hace nada")
   // y cierra el drawer móvil.
-  const navigate = useCallback((id: string, intent?: NavIntent) => {
-    setProfileUnit(null); setSection(id); setDrawerOpen(false)
-    setPalette((p) => (p.open ? { ...p, open: false } : p))
-    setNavIntent(intent ?? null)
+  // 'walkaround' y 'workflows' (guías, onboarding, la `section` del backend)
+  // llevan a DVIR: New DVIR y la pestaña Form (navAlias).
+  // Guard de salida (cockpit/nav.ts): New DVIR a mitad o el editor de Form
+  // con cambios. Con guard, navegar o abrir un perfil pregunta primero.
+  const leaveGuard = useRef<LeaveGuard | null>(null)
+  const [leaving, setLeaving] = useState<{ guard: LeaveGuard; run: () => void } | null>(null)
+  const setLeaveGuard = useCallback((g: LeaveGuard | null) => { leaveGuard.current = g }, [])
+  const confirmLeave = useCallback((run: () => void) => {
+    const g = leaveGuard.current
+    if (g) { setLeaving({ guard: g, run }); return }
+    run()
+    // Sin aviso, lo mismo que tras confirmarlo: si lo que se tocó ya no está
+    // (el botón New DVIR de la cabecera, una guía, View defects), el foco va
+    // al contenido en vez de quedar en body. Si sigue (el menú, una pestaña)
+    // o la pantalla nueva enfoca algo, no cambia nada.
+    window.requestAnimationFrame(() => {
+      const a = document.activeElement
+      if (!a || a === document.body) document.getElementById('main')?.focus({ preventScroll: true })
+    })
   }, [])
+  useEffect(() => {
+    // Cerrar o recargar la pestaña con un guard: el aviso del navegador.
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (!leaveGuard.current) return
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onUnload)
+    return () => window.removeEventListener('beforeunload', onUnload)
+  }, [])
+  // goTo navega sin preguntar; navigate pregunta antes si hay guard.
+  const goTo = useCallback((id: string, intent?: NavIntent) => {
+    const to = navAlias(id, intent)
+    setProfileUnit(null); setSection(to.section); setDrawerOpen(false)
+    setPalette((p) => (p.open ? { ...p, open: false } : p))
+    setNavIntent(to.intent ?? null)
+  }, [])
+  const navigate = useCallback((id: string, intent?: NavIntent) => confirmLeave(() => goTo(id, intent)),
+    [confirmLeave, goTo])
+  const openUnit = useCallback((unit: string) => confirmLeave(() => setProfileUnit(unit)), [confirmLeave])
+  // Otra pantalla (sección o perfil de unidad) empieza arriba: si no, abría
+  // con el scroll de la anterior y su título quedaba fuera de la vista. Las
+  // que llevan a una fila (Cold Chain) la buscan después, en un efecto.
+  useLayoutEffect(() => { window.scrollTo(0, 0) }, [section, profileUnit])
+  // Detalle de un DVIR (cajón ancho): se abre sobre cualquier pantalla
+  // (la lista DVIR, el perfil de unidad, Defects, el final de New DVIR).
+  const [dvirId, setDvirId] = useState<number | null>(null)
   const nav = useMemo<NavApi>(() => ({
-    navigate, openUnit: setProfileUnit, intent: navIntent,
-    consumeIntent: () => setNavIntent(null),
-  }), [navigate, navIntent])
+    navigate, openUnit, openDvir: setDvirId, intent: navIntent,
+    consumeIntent: () => setNavIntent(null), setLeaveGuard, confirmLeave,
+  }), [navigate, openUnit, navIntent, setLeaveGuard, confirmLeave])
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
   // /api/auth/status decide entre wizard, login o app.
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
+  // Sign out en curso: hasta que termina el logout, la pantalla de carga
+  // tapa el shell. Así no queda nada de la sesión que se cierra para tocar
+  // (otro Sign out, un cajón) ni un aviso de salida que pase a la siguiente.
+  const [signingOut, setSigningOut] = useState(false)
   const statusQuery = useQuery({
     queryKey: ['auth-status'],
     queryFn: authStatus,
@@ -264,9 +310,17 @@ export default function App() {
     }
   }, [statusQuery.data])
 
-  // Un 401 de cualquier llamada -> volver al login.
+  // Un 401 de cualquier llamada -> volver al login. Lo que quedó abierto (un
+  // aviso de salida, un cajón, el buscador, el menú del teléfono) se cierra:
+  // si no, volvía con la sesión siguiente, el botón del aviso de Sign out la
+  // cerraba y, con el menú, la entrada quedaba sin scroll.
   useEffect(() => {
     const onUnauthorized = () => {
+      setLeaving(null)
+      setDvirId(null)
+      setDriverName(null)
+      setDrawerOpen(false)
+      setPalette((p) => (p.open ? { ...p, open: false } : p))
       setSessionUser(null)
       qc.removeQueries()
       statusQuery.refetch()
@@ -367,36 +421,55 @@ export default function App() {
     setDriverName(name)
     setDrawerOpen(false)
   }, [isMobile, focusMain])
-  const palOpenUnit = useCallback((unit: string) => {
+  const palOpenUnit = useCallback((unit: string) => confirmLeave(() => {
     setProfileUnit(unit)
     setDrawerOpen(false)
     focusMain()
-  }, [focusMain])
-  const palOpenWo = useCallback((id: number) => {
-    navigate('workorders', { kind: 'wo-open', id })
+  }), [focusMain, confirmLeave])
+  // Con guard, el foco va al contenido solo si se sale: si no, quedaba
+  // detrás del diálogo "Leave without submitting?". El anuncio de la OT
+  // (onOpened), lo mismo: con Stay no se abrió.
+  const palOpenWo = useCallback((id: number, onOpened?: () => void) => confirmLeave(() => {
+    goTo('workorders', { kind: 'wo-open', id })
     focusMain()
-  }, [navigate, focusMain])
-  const palNavigate = useCallback((id: string) => {
-    navigate(id)
+    onOpened?.()
+  }), [goTo, focusMain, confirmLeave])
+  const palNavigate = useCallback((id: string) => confirmLeave(() => {
+    goTo(id)
     focusMain()
-  }, [navigate, focusMain])
+  }), [goTo, focusMain, confirmLeave])
   // Páginas de la paleta: las mismas del nav (sin las "soon"); las bloqueadas
   // por plan dicen qué plan las trae y abren PlanGate, como el nav.
+  // DVIR suma dos entradas propias: New DVIR y su pestaña Form (con los
+  // nombres viejos como palabras de búsqueda).
   const palettePages = useMemo<PalettePage[]>(() => (
     [...NAV_SECTIONS.flatMap((g) => g.items), ...ADMIN_ITEMS]
       .filter((i) => !i.soon)
-      .map((i) => ({
-        id: i.id,
-        label: i.label,
-        plan: i.feature && !plan.has(i.feature) ? REQUIRED_PLAN[i.feature] : undefined,
-      }))
-  ), [plan])
+      .flatMap((i) => {
+        const page: PalettePage = {
+          id: i.id,
+          label: i.label,
+          plan: i.feature && !plan.has(i.feature) ? REQUIRED_PLAN[i.feature] : undefined,
+        }
+        if (i.id !== 'dvir') return [page]
+        const extra: PalettePage[] = [
+          { id: 'dvir-compliance', label: 'Compliance', side: 'DVIR', keywords: 'dvir no dvir unsafe safe rate' },
+          { id: 'dvir-daily', label: 'Daily reports', side: 'DVIR', keywords: 'dvir recent dvirs eld import excel' },
+          { id: 'workflows', label: 'Form', side: 'DVIR', keywords: 'dvir form driver workflows pre-trip' },
+        ]
+        // New DVIR solo para quien puede hacer uno (dvir.inspect), como el botón.
+        if (perms.can('dvir.inspect')) {
+          extra.unshift({ id: 'walkaround', label: 'New DVIR', side: 'DVIR', keywords: 'walkaround pre-trip inspection' })
+        }
+        return [{ ...page, keywords: 'inspections dvirs' }, ...extra]
+      })
+  ), [plan, perms])
 
   useShellShortcuts({
     onPalette: openPalette,
     onToggleSidebar: () => setNavCollapsed((c) => !c),
     canToggleSidebar: !isMobile && !palette.open,
-    enabled: authed,
+    enabled: authed && !signingOut,
   })
 
   // Papel cuadriculado: una pantalla puede correr la grilla (PaperContext).
@@ -495,8 +568,8 @@ export default function App() {
     localStorage.setItem('dvir-theme', theme)
   }, [theme])
 
-  // Splash mínimo mientras se resuelve el estado de auth.
-  if (statusQuery.isPending) {
+  // Splash mínimo mientras se resuelve el estado de auth o sale el logout.
+  if (statusQuery.isPending || signingOut) {
     return (
       <div className="auth-splash" aria-busy="true">
         <Logo />
@@ -595,12 +668,22 @@ export default function App() {
         version={version}
         appName={branding?.app_name || 'Rigsmith'}
         tagline={branding?.tagline || 'Your fleet, forged right.'}
-        onSignOut={() => {
-          logout()
-          setSessionUser(null)
-          qc.removeQueries()
-          statusQuery.refetch()
-        }}
+        onSignOut={() => confirmLeave(() => {
+          // Con New DVIR a mitad o Form con cambios, pregunta primero.
+          // /auth/status va después del logout: si sale antes, todavía lleva
+          // la cookie, dice authenticated y la sesión vuelve. Mientras tanto,
+          // la pantalla de carga en lugar del shell.
+          setSigningOut(true)
+          // En el teléfono, Sign out está dentro del menú: se cierra, o seguía
+          // abierto (y el body sin scroll) en la entrada y en la sesión siguiente.
+          setDrawerOpen(false)
+          void logout().finally(() => {
+            setSessionUser(null)
+            qc.removeQueries()
+            statusQuery.refetch()
+            setSigningOut(false)
+          })
+        })}
         paletteOpen={palette.open}
         onOpenPalette={openPalette}
         searchRef={searchRef}
@@ -612,9 +695,11 @@ export default function App() {
         style={gridY == null ? undefined : ({ '--grid-y': `${gridY}px` } as CSSProperties)}
       >
         <main className="container" id="main" tabIndex={-1}>
+          {/* Back y la tarjeta de Fleet pasan por confirmLeave: el botón que
+              se tocó ya no está, así que el foco va al contenido. */}
           {profileUnit && (
             <UnitProfilePage unit={profileUnit}
-              onClose={() => setProfileUnit(null)} />
+              onClose={() => confirmLeave(() => setProfileUnit(null))} />
           )}
           {!profileUnit && <>
           {section === 'dashboard' && <Dashboard onNavigate={navigate} />}
@@ -628,15 +713,13 @@ export default function App() {
           ))}
           {section === 'dvir' && <DvirPage />}
           {section === 'defectos' && <DefectsPage />}
-          {section === 'flota' && <FleetPage onOpenUnit={setProfileUnit} />}
+          {section === 'flota' && <FleetPage onOpenUnit={openUnit} />}
           {section === 'pm' && <MaintBoardPage kind="pm" />}
           {section === 'dot' && <MaintBoardPage kind="dot" />}
           {section === 'coldchain' && (plan.has('cold_chain') ? <ReeferPage /> : (
             <PlanGate feature="cold_chain" title="Cold Chain"
               sub="Reefer temperatures, alarms and history." />
           ))}
-          {section === 'walkaround' && <WalkaroundPage onNavigate={navigate} />}
-          {section === 'workflows' && <WorkflowsPage />}
           {section === 'workorders' && <WorkOrdersPage />}
           {section === 'parts' && <PartsPage />}
           {section === 'purchasing' && <PurchasingPage />}
@@ -656,6 +739,37 @@ export default function App() {
       {/* Drawer del conductor: se abre desde el buscador, sobre cualquier
           pantalla (por eso vive acá y no dentro de una vista). */}
       <DriverDrawer name={driverName} onClose={() => setDriverName(null)} />
+      <DvirDrawer id={dvirId} onClose={() => setDvirId(null)} />
+      <ConfirmDialog
+        open={leaving != null}
+        title={leaving?.guard.title ?? ''}
+        body={leaving ? <p className="dvr-what">{leaving.guard.body}</p> : null}
+        confirmLabel={leaving?.guard.confirmLabel ?? 'Leave'}
+        cancelLabel={leaving?.guard.cancelLabel ?? 'Stay'}
+        tone="danger"
+        className="dvx-modal"
+        onConfirm={() => {
+          // El guard lo quita su dueño al desmontarse (New DVIR, Form): si
+          // seguía en pantalla, seguía con el aviso.
+          const run = leaving?.run
+          setLeaving(null)
+          run?.()
+          // Si lo que abrió el aviso ya no está (el botón New DVIR de la
+          // cabecera), el foco va al contenido, como con Stay.
+          window.requestAnimationFrame(() => {
+            const a = document.activeElement
+            if (!a || a === document.body) document.getElementById('main')?.focus({ preventScroll: true })
+          })
+        }}
+        onCancel={() => {
+          setLeaving(null)
+          // Desde el buscador, lo que tenía el foco ya no está: al contenido.
+          window.requestAnimationFrame(() => {
+            const a = document.activeElement
+            if (!a || a === document.body) document.getElementById('main')?.focus({ preventScroll: true })
+          })
+        }}
+      />
 
       {/* Shell: paleta (Ctrl K / ⌘K), tooltip único y región viva. */}
       <Palette

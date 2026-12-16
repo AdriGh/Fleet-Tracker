@@ -553,6 +553,17 @@ export function ListRow({
   // lleva aria-pressed y una fila sin rol no lleva nada (lo dice el check y
   // el texto); en nativo, selected.
   const pressedRole = !NATIVE && (role ?? (chevron ? 'link' : 'button')) === 'button'
+  // En web, react-native-web deja el Enter de un rol `link` al navegador
+  // (lo trata como un <a>), y el div con ese rol no hace nada: la fila que
+  // navega se abre a mano. Una sola vez por tecla (sin la repetición).
+  const enterKey = !NATIVE && onPress && !disabled
+    && (role ?? (chevron ? 'link' : 'button')) === 'link'
+    ? {
+      onKeyDown: (e: { nativeEvent: { key?: string; repeat?: boolean } }) => {
+        if (e.nativeEvent.key === 'Enter' && !e.nativeEvent.repeat) onPress()
+      },
+    } as object
+    : {}
   const inner = (
     <>
       {leading ? <Icon name={leading} size={24} color={leadColor} /> : null}
@@ -594,6 +605,7 @@ export function ListRow({
       aria-disabled={disabled || undefined}
       disabled={disabled}
       onPress={onPress}
+      {...enterKey}
       {...ring.handlers}
       {...INSET_FOCUS}
       style={({ pressed }) => [base, pressed && !disabled && st.pressHover, ring.on && st.ringIn]}>

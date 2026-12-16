@@ -9,6 +9,11 @@
 // barras; la pestaña entera cumple los 48 dp. En iOS 26 y posteriores el
 // fondo de la barra lo dibuja el sistema y backgroundColor y shadowColor no
 // tienen efecto.
+//
+// Fase 4 del DVIR: la pestaña de la inspección se llama "DVIR". Solo cambia
+// la etiqueta: la ruta sigue siendo /inspect (rigsmith://inspect y las
+// versiones viejas de la app la usan). El ícono del sistema (una lista con
+// checks) ya dice lo mismo.
 import { NativeTabs } from 'expo-router/native-tabs'
 
 import { useTheme } from '@/lib/theme'
@@ -33,7 +38,7 @@ export default function AppTabs() {
         <NativeTabs.Trigger.Icon sf="truck.box.fill" md="local_shipping" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="inspect" contentStyle={content}>
-        <NativeTabs.Trigger.Label>Inspect</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>DVIR</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="checklist" md="fact_check" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="account" contentStyle={content}>

@@ -240,7 +240,7 @@ async def start_walkaround(user_id: int, unit: str) -> dict:
 def _own_run(session, user_id: int, run_id: int) -> Walkaround:
     run = session.get(Walkaround, run_id)
     if run is None or run.user_id != user_id:
-        raise PortalError("Walkaround not found.", 404)
+        raise PortalError("Inspection not found.", 404)
     return run
 
 
@@ -255,7 +255,7 @@ def get_walkaround(user_id: int, run_id: int) -> dict:
         _own_run(session, user_id, run_id)
     run = walkarounds.get(run_id)
     if run is None:
-        raise PortalError("Walkaround not found.", 404)
+        raise PortalError("Inspection not found.", 404)
     return run
 
 
@@ -294,7 +294,7 @@ def check_step(user_id: int, step_id: int) -> None:
     with SessionLocal() as session:
         step = session.get(WalkaroundStep, step_id)
         if step is None:
-            raise PortalError("Walkaround step not found.", 404)
+            raise PortalError("Inspection step not found.", 404)
         _own_run(session, user_id, step.walkaround_id)
     try:
         walkarounds.check_step(step_id, actor_id=user_id)

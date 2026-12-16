@@ -333,7 +333,7 @@ async def reporting_eld_preview(date: str, company: str | None = None):
         day = datetime.strptime(date, "%Y-%m-%d").date()
     except ValueError:
         raise HTTPException(
-            status_code=422, detail="date debe ser YYYY-MM-DD")
+            status_code=422, detail="The date must be YYYY-MM-DD.")
     return await samsara.report_eld_diagnostic(company, day)
 
 
@@ -357,10 +357,13 @@ async def reporting_eld_import(body: EldImportIn):
     try:
         day = datetime.strptime(body.date, "%Y-%m-%d").date()
     except ValueError:
-        raise HTTPException(status_code=422, detail="date debe ser YYYY-MM-DD")
+        raise HTTPException(status_code=422,
+                            detail="The date must be YYYY-MM-DD.")
     company = (body.company or "").strip().upper()
     if not company:
-        raise HTTPException(status_code=422, detail="Falta la empresa")
+        raise HTTPException(
+            status_code=422,
+            detail="Choose a company: the report is saved per company.")
 
     incl_pretrip = engine.template_pretrip(body.template)
     rows = await samsara.report_dvir_rows(company, day)
@@ -371,9 +374,9 @@ async def reporting_eld_import(body: EldImportIn):
     if not rows and not activity:
         raise HTTPException(
             status_code=422,
-            detail=(f"Samsara no devolvio datos de {company} para {body.date}. "
-                    "Si esa empresa no esta en Samsara (p.ej. MCC), usa "
-                    "'Create DVIR Report' con los archivos."))
+            detail=(f"The ELD returned no data for {company} on {body.date}. "
+                    "If that company isn't in your ELD, use Create DVIR "
+                    "Report with its files."))
 
     roster = engine.load_roster(
         config.DEFAULT_ROSTER if config.DEFAULT_ROSTER.exists() else None)
@@ -422,10 +425,16 @@ def dvir_summary():
 
 @router.get("/dvir/defects")
 def dvir_defects(company: str | None = None, status: str | None = None,
-                 unit: str | None = None):
-    """Defectos reportados en los DVIR, con filtros."""
+                 unit: str | None = None,
+                 group_of: int | None = Query(None, ge=1, le=2_147_483_647)):
+    """Defectos reportados en los DVIR, con filtros. `group_of` (opcional,
+    el id de un defecto de la app; un id fuera del INTEGER de la base da
+    422): solo los reportes de su grupo, con la clave del backend (todas
+    las grafías de la unidad, también archivada); los de su cierre si está
+    cerrado. [] si no es de la app."""
+    ids = app_defects.group_of(group_of) if group_of is not None else None
     return db.list_defects(company=company or None, status=status or None,
-                           unit=unit or None)
+                           unit=unit or None, ids=ids)
 
 
 @router.get("/dvir/open-defects")
@@ -2742,7 +2751,7 @@ async def _evidence_upload(parent: str, parent_id: int,
         raise HTTPException(404, {
             "defect": "Defect not found",
             "wo": "Work order not found",
-            "walkstep": "Walkaround step not found",
+            "walkstep": "Inspection step not found.",
         }.get(parent, "Parent not found"))
     saved = []
     try:
@@ -3012,7 +3021,7 @@ def walkaround_start(body: WalkaroundStartIn, request: Request):
 def walkaround_get(run_id: RunId):
     run = walkarounds.get(run_id)
     if run is None:
-        raise HTTPException(status_code=404, detail="Walkaround not found")
+        raise HTTPException(status_code=404, detail="Inspection not found.")
     return run
 
 

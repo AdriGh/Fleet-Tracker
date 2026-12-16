@@ -47,7 +47,7 @@ import sys
 import tempfile
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 
 _BACKEND = Path(__file__).resolve().parent.parent
@@ -1005,13 +1005,38 @@ def test_fleet_tz():
     r = client.post("/api/org", json={"fleet_tz": FAR_EAST}, headers=h)
     assert r.status_code == 200 and r.json()["fleet_tz"] == FAR_EAST
     assert engine._fleet_tz().key == FAR_EAST
-    run = _start()
-    _photos(run)
-    out = walkarounds.submit(run["id"], _results(run, "defect", "Out"))
-    dv = _dvir_row(out["dvir_id"])
-    local = dv.signed_at.replace(tzinfo=timezone.utc) + timedelta(hours=14)
-    assert dv.fleet_day == local.date()
-    assert _defects_of(dv.id)[0].block_date == dv.fleet_day
+    # El reloj de la flota, fijo a las 12:00 UTC de mañana: en UTC+14 ya es
+    # pasado mañana. Así el día de la flota no coincide con la fecha UTC ni
+    # con la del server (submitted_at, date.today()), a cualquier hora y en
+    # cualquier zona de la máquina.
+    real_now = fleet_time.utc_now
+    noon = datetime.combine(real_now().date() + timedelta(days=1), time(12))
+    fleet_time.utc_now = lambda: noon
+    try:
+        run = _start()
+        _photos(run)
+        out = walkarounds.submit(run["id"], _results(run, "defect", "Out"))
+        dv = _dvir_row(out["dvir_id"])
+        assert dv.signed_at == noon
+        assert dv.fleet_day == noon.date() + timedelta(days=1)
+        assert _defects_of(dv.id)[0].block_date == dv.fleet_day
+        # Last DVIR de Fleet sale del mismo día de la flota, no de la fecha
+        # del server: con ella el DVIR de hoy figuraba como de otro día.
+        assert app_defects.fleet_today() == dv.fleet_day
+        last = app_defects.last_walkaround_by_unit()[engine.norm(TRACTOR)]
+        assert last == dv.fleet_day
+        # La ventana del auto-archivo se mide con el hoy de la flota: 30
+        # días después, el DVIR está en el borde de una ventana de 30 y
+        # fuera de una de 29. Con date.today() quedaría dentro de las dos.
+        fleet_time.utc_now = lambda: noon + timedelta(days=30)
+        assert app_defects.fleet_today() == dv.fleet_day + timedelta(days=30)
+        for days, shown in ((30, dv.fleet_day.isoformat()), (29, None)):
+            units = [{"unit": TRACTOR, "source": "manual", "open_defects": 0,
+                      "last_dvir": None}]
+            app_defects.add_to_fleet(units, auto_days=days)
+            assert units[0]["last_dvir"] == shown, (days, units)
+    finally:
+        fleet_time.utc_now = real_now
     # El motor del reporte del ELD también lee la zona del taller.
     assert engine.parse_signed_at("2026-05-15T08:27:00Z") == \
         datetime(2026, 5, 15, 22, 27)

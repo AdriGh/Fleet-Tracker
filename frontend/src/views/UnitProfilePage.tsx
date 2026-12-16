@@ -16,6 +16,10 @@ import { notifyOk, notifyErr } from '../toast'
 import { usePlan } from '../plan'
 import { analyzeUnit } from '../defectGroups'
 import { countable, normUnit } from '../appDefects'
+import { listDvirs } from '../dvirApi'
+import { useNav } from '../cockpit/nav'
+import { fmtDay } from './dvir/format'
+import { UnitDvirHistory } from './dvir/UnitDvirHistory'
 import type { Kind } from '../truckZones'
 import UnitMap from '../components/UnitMap'
 import { PIPELINE, STATUS_META, WoDrawer } from './WorkOrdersPage'
@@ -73,6 +77,7 @@ export default function UnitProfilePage({ unit, onClose }: {
 }) {
   const qc = useQueryClient()
   const plan = usePlan()
+  const { openDvir } = useNav()
   const [tab, setTab] = useState<Tab>('campaigns')
   const [openWo, setOpenWo] = useState<number | null>(null)
 
@@ -96,6 +101,13 @@ export default function UnitProfilePage({ unit, onClose }: {
   const wosQ = useQuery({
     queryKey: ['unit-wos', unit],
     queryFn: () => listWorkOrders('', unit),
+  })
+  // Los últimos 10 DVIR de la unidad (fase 3): "DVIR history" y el "Last
+  // DVIR" de los datos rápidos. ['dvirs', …] se refresca al enviar un DVIR
+  // y al cerrar o reabrir un defecto.
+  const dvirsQ = useQuery({
+    queryKey: ['dvirs', 'unit', unit],
+    queryFn: () => listDvirs({ unit, limit: 10 }),
   })
   const docsQ = useQuery({
     queryKey: ['unit-docs', unit],
@@ -215,6 +227,13 @@ export default function UnitProfilePage({ unit, onClose }: {
     () => (reeferQ.data?.units ?? []).find((u) => u.unit === unit),
     [reeferQ.data, unit])
   const engine = vinQ.data?.ok ? vinQ.data.engine : undefined
+  // "Last DVIR" (4.5): el más nuevo entre el último DVIR de la app y el
+  // último que Fleet ya conoce (el del ELD, o el día del último walkaround).
+  // Si gana el de la app (o es el mismo día), enlaza a su detalle.
+  const lastApp = (dvirsQ.data?.dvirs ?? []).find((d) => !d.withdrawn && !d.merged_into)
+  const lastAppDay = lastApp ? (lastApp.fleet_day ?? lastApp.signed_at?.slice(0, 10) ?? '') : ''
+  const lastFleetDay = dateOf(info?.last_dvir ?? null)
+  const lastIsApp = !!lastApp && lastAppDay >= lastFleetDay
 
   const wos = wosQ.data?.workorders ?? []
   const active = wos.filter((w) => w.status !== 'invoiced')
@@ -412,15 +431,15 @@ export default function UnitProfilePage({ unit, onClose }: {
             </div>
             <div className="card-body up-diagram-body">
               {/* v2.21: el layout de ejes REAL de la unidad; cada llanta con
-                  su última calificación del walkaround. */}
+                  su última calificación del DVIR (el walkaround). */}
               <UnitMap unit={unit} zones={zones} editable
                 hints={{ kind: info?.kind, unit_type: info?.unit_type,
                   subtype: info?.subtype }} />
               <p className="up-diagram-cap">
                 Top view of <b>this unit</b> ({unit})
                 {info?.model ? <> · <b>{info.model}</b></> : null}
-                {' '}— tires keep the rating of the last walkaround until the
-                next one, even after a repair; red parts have an open defect.
+                {' '}— tires keep the rating of the last DVIR until the next
+                one, even after a repair; red parts have an open defect.
               </p>
               {defectGroups.length > 0 ? (
                 <div className="up-zone-note">
@@ -549,11 +568,21 @@ export default function UnitProfilePage({ unit, onClose }: {
             </div>
             <div className="up-spec-row">
               <span className="k">Last DVIR</span>
-              <span className="v">{dateOf(info?.last_dvir ?? null) || '—'}</span>
+              <span className="v">
+                {lastIsApp && lastApp ? (
+                  <button type="button" className="ck-link up-dvir-link"
+                    aria-label={`Last DVIR: #${lastApp.id}, ${fmtDay(lastAppDay)}. Open it`}
+                    onClick={() => openDvir(lastApp.id)}>
+                    {fmtDay(lastAppDay)} · #{lastApp.id}
+                  </button>
+                ) : lastFleetDay ? fmtDay(lastFleetDay) : '—'}
+              </span>
             </div>
           </div>
         </section>
       </div>
+
+      <UnitDvirHistory unit={unit} q={dvirsQ} />
 
       <div className="up-tabs" role="tablist">
         {TABS.map((t) => (

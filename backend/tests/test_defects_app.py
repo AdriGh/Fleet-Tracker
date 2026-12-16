@@ -20,6 +20,8 @@ Lo que NO hay que perder:
   - cerrar el grupo lo saca de todo, deja un evento por fila, y reabrirlo
     lo devuelve;
   - una unidad archivada no aparece;
+  - group_of trae el grupo entero de un defecto de la app (las grafías de
+    la unidad, la unidad archivada y el cierre), para el detalle del DVIR;
   - con demo implícita, las filas sintéticas no entran en los conteos;
   - todo lo anterior también si el ELD falla o no hay ELD (solo CSV).
 """
@@ -48,8 +50,8 @@ from fastapi.testclient import TestClient            # noqa: E402
 
 from app import config, db                           # noqa: E402
 from app.core import (                               # noqa: E402
-    app_defects, auth, demo_eld, evidence, manual_units, samsara, tenant,
-    workflows,
+    app_defects, auth, demo_eld, evidence, fleet_time, manual_units, samsara,
+    tenant, walkarounds, workflows,
 )
 from app.main import app                             # noqa: E402
 
@@ -66,7 +68,10 @@ JPG = b"\xff\xd8\xff\xe0" + b"x" * 128     # bytes con pinta de JPEG alcanzan
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
 COMPANY = "BRAZOS DIESEL WORKS"
 DEMO_CO = demo_eld._COMPANY    # la empresa inventada del ELD de demo
-TODAY = date.today().isoformat()
+# El día de la flota (la zona por defecto: el taller no la configura). Los
+# defectos y el Last DVIR de la app usan ese día, no la fecha del server:
+# con date.today() el test fallaba de noche, cuando las dos no coinciden.
+TODAY = fleet_time.fleet_day(fleet_time.utc_now(), fleet_time.zone()).isoformat()
 
 _users: dict[tuple, dict] = {}
 
@@ -289,6 +294,13 @@ def test_new_shop_starts_inspection_without_form():
         assert workflows.active_workflow() is None
         with db.SessionLocal() as s:
             assert s.scalars(db.select(db.Workflow)).first() is None
+        # Sin formulario, arrancar dice dónde se arma (fase 3).
+        try:
+            walkarounds.start(unit="Trailer 4127", driver="L. Cordero")
+        except ValueError as e:
+            assert str(e) == "No active form. Set one up in DVIR → Form.", e
+        else:
+            raise AssertionError("arrancó una inspección sin formulario")
     finally:
         tenant.set_current_org(ORG)
     print("OK un taller nuevo arranca una inspección sin abrir Form")
@@ -599,9 +611,10 @@ def test_app_defect_everywhere():
     # La categoría que lee el perfil (antes de " - ") ubica la zona.
     assert [d["detail"].split(" - ")[0] for d in rows] == ["Lights", "Tires"]
     eld = [d for d in data["defects"] if d["source"] == "eld"]
+    # Fase 5: el ELD también trae su primer reporte (la edad sale de ahí).
     assert eld and all(d["id"] is None and d["ids"] == [] and
-                       d["opened_at"] is None and d["demo"] is False
-                       for d in eld)
+                       d["opened_at"] <= d["block_date"] and
+                       d["demo"] is False for d in eld)
     assert [d["unit"] for d in data["defects"]] == \
         sorted(d["unit"] for d in data["defects"])
 
@@ -642,7 +655,7 @@ def test_app_defect_everywhere():
 def _backdate(unit: str, days: int) -> None:
     """Corre `days` días atrás los defectos de la app ya guardados de la
     unidad (para ver la fecha del primer reporte)."""
-    day = date.today() - timedelta(days=days)
+    day = date.fromisoformat(TODAY) - timedelta(days=days)
     with db.SessionLocal() as s:
         for d in s.scalars(db.select(db.Defect).where(
                 db.Defect.unit == unit, db.Defect.source == "walkaround")):
@@ -654,7 +667,7 @@ def test_rereports_are_one_group():
     """Dos reportes del mismo texto, o de la misma llanta, son un grupo ×2
     con la fecha del primero; Fleet cuenta grupos, no filas."""
     _backdate("Tractor 212", 3)
-    first_day = (date.today() - timedelta(days=3)).isoformat()
+    first_day = (date.fromisoformat(TODAY) - timedelta(days=3)).isoformat()
     _walk("Tractor 212", lights="left marker light OUT.",
           coupling="Glad hand seal leaking",
           tires={"LF": {"rating": "bad", "tread": 2}})
@@ -837,7 +850,7 @@ def test_reopen_from_stats_restores_the_whole_close():
     lo devuelve entero (×N y primer reporte)."""
     _walk("Tractor 240", lights="Left marker light out")
     _backdate("Tractor 240", 20)
-    old_day = (date.today() - timedelta(days=20)).isoformat()
+    old_day = (date.fromisoformat(TODAY) - timedelta(days=20)).isoformat()
     _walk("Tractor 240", lights="Left marker light out")
     group = _app_rows(_get("/api/dvir/open-defects")["defects"],
                       "Tractor 240")[0]
@@ -973,6 +986,181 @@ def test_archived_unit_is_hidden():
     assert _app_rows(_get("/api/dvir/open-defects")["defects"], "418")
     print("OK una unidad archivada no aparece (tampoco sus defectos de la "
           "app)")
+
+
+def test_group_of_is_the_whole_group():
+    """/dvir/defects?group_of=<id> (el detalle del DVIR cierra y reabre con
+    eso): los reportes del grupo con la clave del backend. Abierto: los de
+    todas las grafías de la unidad, también si está archivada (open-defects
+    no la trae). Cerrado: los de su clave en su cierre, aunque abarque las
+    dos grafías; ni otro cierre ni otro grupo del mismo cierre ("Close all
+    for this unit"). Sin el tope de 400 filas y sin cruzar de taller."""
+    def group(of: int) -> list[int]:
+        return [r["id"] for r in _get(f"/api/dvir/defects?group_of={of}")]
+
+    def app_row(unit: str, detail: str, org_id: int | None = None):
+        """Un defecto de la app abierto, insertado directo (sin walkaround)."""
+        day = date.fromisoformat(TODAY)
+        return db.Defect(org_id=org_id, source="walkaround", company=COMPANY,
+                         block_date=day, date_label=f"{day.month}.{day.day}",
+                         driver="L. Cordero", unit=unit, unit_kind="truck",
+                         dvir_type="Pre-trip", status="open", detail=detail,
+                         mechanic="", mechanic_notes="")
+
+    for unit in ("Tractor 265", "TRACTOR 265", "Tractor 265"):
+        _walk(unit, lights="Left marker light out")
+    _walk("Tractor 265", coupling="Glad hand seal leaking")    # otro grupo
+    web = [g for g in _get("/api/dvir/open-defects")["defects"]
+           if g["source"] == "walkaround" and g["unit"].upper() ==
+           "TRACTOR 265" and g["detail"].startswith("Lights")]
+    assert [g["reports"] for g in web] == [3], web
+    ids = web[0]["ids"]
+    for one in ids:
+        assert sorted(group(one), reverse=True) == ids, one
+    rows = _get(f"/api/dvir/defects?group_of={ids[-1]}")
+    assert {r["unit"] for r in rows} == {"Tractor 265", "TRACTOR 265"}
+    assert all(r["status"] == "open" and r["source"] == "walkaround"
+               for r in rows)
+    # El filtro exacto de siempre trae una sola grafía: por eso group_of.
+    assert len(db.list_defects(unit="TRACTOR 265", status="open")) == 1
+
+    # Cerrado: el cierre entero desde cualquiera de sus reportes. Un reporte
+    # nuevo de lo mismo no entra en él: ni abierto ni con su propio cierre
+    # (la regla de defect-stats: un grupo por clave y por cierre, por su
+    # resolved_at).
+    assert _close(ids).status_code == 200
+    for one in ids:
+        assert sorted(group(one), reverse=True) == ids, one
+    assert all(r["status"] == "resolved" for r in
+               _get(f"/api/dvir/defects?group_of={ids[0]}"))
+    _walk("TRACTOR 265", lights="Left marker light out")
+    reborn = [r["id"] for r in db.list_defects(unit="TRACTOR 265",
+                                               status="open")]
+    new = [i for i in reborn if i not in ids]
+    assert len(new) == 1 and group(new[0]) == new
+    # Su cierre, un minuto después: resolved_at no guarda fracciones y dos
+    # cierres en el mismo segundo serían uno solo.
+    now = app_defects._now
+    app_defects._now = lambda: now() + timedelta(minutes=1)
+    try:
+        assert _close(new).status_code == 200
+    finally:
+        app_defects._now = now
+    assert group(new[0]) == new
+    for one in ids:
+        assert sorted(group(one), reverse=True) == ids, one
+    resolved = sorted(
+        g["ids"] for g in _get("/api/dvir/defect-stats?days=7")["defects"]
+        if g["source"] == "walkaround" and g["status"] == "Resolved"
+        and g["unit"].upper() == "TRACTOR 265")
+    assert resolved == sorted([ids, new]), resolved
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": group(ids[1]), "note": "Lamp still out"})
+    assert r.status_code == 200 and sorted(r.json()["reopened"],
+                                           reverse=True) == ids, r.text
+    assert group(new[0]) == new         # el otro cierre sigue como estaba
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": group(new[0]), "note": "Lamp still out"})
+    assert r.status_code == 200 and r.json()["reopened"] == new, r.text
+    assert sorted(group(ids[0]), reverse=True) == sorted(ids + new,
+                                                         reverse=True)
+
+    # "Close all for this unit": un solo pedido cierra los dos grupos de la
+    # 265 con el mismo resolved_at. Cada uno sigue siendo su grupo (la clave,
+    # además del cierre), igual que sus filas Resolved en defect-stats.
+    lights = sorted(ids + new, reverse=True)
+    glad = next(g["ids"] for g in _get("/api/dvir/open-defects")["defects"]
+                if g["source"] == "walkaround"
+                and g["unit"].upper() == "TRACTOR 265"
+                and g["detail"].startswith("Air Lines"))
+    assert len(glad) == 1, glad
+    assert _close(lights + glad).status_code == 200
+    for one in lights:
+        assert sorted(group(one), reverse=True) == lights, one
+    assert group(glad[0]) == glad
+    resolved = sorted(
+        g["ids"] for g in _get("/api/dvir/defect-stats?days=7")["defects"]
+        if g["source"] == "walkaround" and g["status"] == "Resolved"
+        and g["unit"].upper() == "TRACTOR 265")
+    assert resolved == sorted([lights, glad]), resolved
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": lights + glad, "note": "Closed by mistake"})
+    assert r.status_code == 200 and sorted(r.json()["reopened"]) == sorted(
+        lights + glad), r.text
+
+    # Una unidad archivada: open-defects no la trae, group_of sí, y entero.
+    # El grupo se elige por su texto: la 418 ya tiene otro de luces, de un
+    # solo reporte (test_archived_unit_is_hidden).
+    _walk("418", lights="Left marker light out")
+    _walk("418", lights="Left marker light out")
+    g418 = next(g for g in _app_rows(
+        _get("/api/dvir/open-defects")["defects"], "418")
+        if g["detail"].endswith("Left marker light out"))
+    assert g418["reports"] == 2, g418
+    r = client.post("/api/fleet/archive", headers=_headers(),
+                    json={"id": "demo-418", "action": "archive"})
+    assert r.status_code == 200, r.text
+    try:
+        assert not _app_rows(_get("/api/dvir/open-defects")["defects"],
+                             "418")
+        for one in g418["ids"]:
+            assert sorted(group(one), reverse=True) == g418["ids"], one
+    finally:
+        r = client.post("/api/fleet/archive", headers=_headers(),
+                        json={"id": "demo-418", "action": "unarchive"})
+        assert r.status_code == 200, r.text
+
+    # Un grupo de más de 400 reportes (el tope de /dvir/defects) viene
+    # entero: Close… y Reopen… no dejan ninguno afuera.
+    with db.SessionLocal() as s:
+        big = [app_row("Tractor 270",
+                       "Lights & reflectors — Clearance lamp out")
+               for _ in range(401)]
+        s.add_all(big)
+        s.flush()
+        big_ids = sorted((d.id for d in big), reverse=True)
+        s.commit()
+    try:
+        # Entero, en el orden que sea: lo que se prueba es el tope, y el
+        # detalle ordena los ids por su cuenta.
+        got = group(big_ids[-1])
+        assert sorted(got, reverse=True) == big_ids, (len(got), len(big_ids))
+    finally:
+        with db.SessionLocal() as s:
+            s.query(db.Defect).filter(db.Defect.id.in_(big_ids)).delete(
+                synchronize_session=False)
+            s.commit()
+
+    # Un importado, uno que no existe y otro taller: nada. Tampoco cruza el
+    # mismo defecto (misma unidad y mismo texto) de otro taller, en ningún
+    # sentido. Un id fuera del INTEGER de la base: 422.
+    imported = db.list_defects(company=DEMO_CO)[0]["id"]
+    assert group(imported) == [] and group(999999) == []
+    other = _new_org("northline-groups", "Northline Reefer Service")
+    with db.SessionLocal() as s:
+        row = app_row("Tractor 265",
+                      "Lights & reflectors — Left marker light out",
+                      org_id=other)
+        s.add(row)
+        s.flush()
+        theirs = row.id
+        s.commit()
+
+    def group_in(org: int, of: int) -> list[int]:
+        r = client.get(f"/api/dvir/defects?group_of={of}",
+                       headers=_headers("admin", org))
+        assert r.status_code == 200, r.text
+        return [x["id"] for x in r.json()]
+
+    assert group_in(other, ids[0]) == []
+    assert group_in(other, theirs) == [theirs]
+    assert group(theirs) == []
+    for bad in (0, -1, 2 ** 31, "x"):
+        r = client.get(f"/api/dvir/defects?group_of={bad}",
+                       headers=_headers())
+        assert r.status_code == 422, (bad, r.status_code)
+    print("OK group_of trae el grupo entero: las dos grafías, la unidad "
+          "archivada y el cierre")
 
 
 @contextmanager
@@ -1228,6 +1416,7 @@ if __name__ == "__main__":
     test_crossed_changes_leave_one_event()
     test_odd_payloads_are_422_not_500()
     test_archived_unit_is_hidden()
+    test_group_of_is_the_whole_group()
     test_archived_duplicate_keeps_live_unit()
     test_implicit_demo_rows_do_not_count()
     test_eld_error_and_csv_only_branches()

@@ -65,9 +65,9 @@ ABANDON_AFTER = timedelta(hours=24)
 _MAX_READING = 2_147_483_647
 
 _CLOSED = {
-    "submitted": "This walkaround was already submitted.",
-    "cancelled": "This walkaround was cancelled.",
-    "abandoned": "This walkaround was abandoned: it wasn't sent within 24 "
+    "submitted": "This inspection was already submitted.",
+    "cancelled": "This inspection was cancelled.",
+    "abandoned": "This inspection was abandoned: it wasn't sent within 24 "
                  "hours.",
 }
 
@@ -83,11 +83,11 @@ class RunError(ValueError):
 
 
 def _not_found() -> RunError:
-    return RunError("Walkaround not found.", 404)
+    return RunError("Inspection not found.", 404)
 
 
 def _closed(status: str) -> RunError:
-    return RunError(_CLOSED.get(status, "This walkaround is closed."), 409)
+    return RunError(_CLOSED.get(status, "This inspection is closed."), 409)
 
 
 def _check_owner(run: Walkaround, actor_id: int | None) -> None:
@@ -227,7 +227,8 @@ def start(unit: str, driver: str, company: str = "", kind: str = "",
     walkaround_step. kind/unit_type/subtype son pistas del fleet para el
     layout por defecto de la unidad; `user_id` es quién la arranca (v2.23:
     el chofer de la app solo ve las suyas; fase 2b: solo esa persona la
-    envía). ValueError si faltan datos o no hay workflow.
+    envía). ValueError si faltan datos o no hay formulario (fase 3: el
+    error dice dónde se arma, DVIR → Form).
 
     Fase 2a:
       - si el formulario no tiene un paso de firma obligatorio, la copia
@@ -256,8 +257,7 @@ def start(unit: str, driver: str, company: str = "", kind: str = "",
         raise ValueError("Enter the driver's name.")
     wf = workflows.active_workflow()
     if wf is None or not wf["steps"]:
-        raise ValueError(
-            "No active workflow. Build one in Driver Workflows first.")
+        raise ValueError("No active form. Set one up in DVIR → Form.")
     abandon_stale()
     layout_id = unit_layouts.layout_for(unit, kind, unit_type, subtype)["id"]
     steps = [dict(st) for st in wf["steps"]]
@@ -308,7 +308,7 @@ def check_step(step_id: int, actor_id: int | None = None) -> None:
         run = (None if st is None
                else session.get(Walkaround, st.walkaround_id))
         if run is None:
-            raise RunError("Walkaround step not found.", 404)
+            raise RunError("Inspection step not found.", 404)
         _check_owner(run, actor_id)
         if _expire_if_stale(session, run):
             session.commit()
@@ -496,7 +496,7 @@ def _after_conflict(session, run: Walkaround) -> dict:
         return _replay(session, run)
     if run.status != "in_progress":
         raise _closed(run.status)
-    raise RunError("This walkaround already has a DVIR.", 409)
+    raise RunError("This inspection already has a DVIR.", 409)
 
 
 def _materialize(session, run: Walkaround, steps: list[WalkaroundStep],

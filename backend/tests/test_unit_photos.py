@@ -8,7 +8,8 @@ Lo que NO hay que perder:
   - el fallback demo solo aplica en modo demo y una foto real siempre gana;
   - units_with_photo lista subidas + demo sin duplicar;
   - la validación rechaza extensión rara / archivo vacío / gigante;
-  - setup_status marca los pasos solo cuando el dato EXISTE.
+  - setup_status marca los pasos solo cuando el dato EXISTE; el paso del
+    DVIR cuenta un DVIR de la app o un día importado (fase 3).
 """
 import os
 import sys
@@ -106,6 +107,9 @@ def test_setup_status():
     # En esta DB fresca no hay DVIRs ni WOs: esos pasos NO pueden estar hechos.
     assert by["dvir"]["done"] is False
     assert by["wo"]["done"] is False
+    # Fase 3: el paso habla de un DVIR, de la app o del ELD.
+    assert by["dvir"]["label"] == "Do your first DVIR (app or ELD)"
+    assert by["dvir"]["section"] == "dvir"
     # Demo: flota y ELD cuentan como resueltos (la demo muestra el producto).
     assert by["fleet"]["done"] is True
     assert by["eld"]["done"] is True
@@ -114,10 +118,35 @@ def test_setup_status():
     print(f"OK setup-status: {st['done']}/{st['total']} en DB fresca demo")
 
 
+def test_setup_status_counts_app_dvir():
+    """Un DVIR de la app (sin ningún día importado) marca el paso."""
+    from datetime import date, datetime
+    with db.SessionLocal() as s:
+        assert s.scalars(db.select(db.ReportBlock)).first() is None
+        s.add(db.Dvir(org_id=db.default_org_id(), source="app",
+                      unit="Tractor 212", driver="L. Cordero",
+                      result="safe", status="safe", signed=True,
+                      signed_at=datetime(2026, 12, 15, 14, 0),
+                      fleet_day=date(2026, 12, 15),
+                      created_at=datetime(2026, 12, 15, 14, 0)))
+        s.commit()
+    try:
+        by = {x["key"]: x for x in setup_status.setup_status()["steps"]}
+        assert by["dvir"]["done"] is True, by["dvir"]
+    finally:
+        with db.SessionLocal() as s:
+            s.query(db.Dvir).delete()
+            s.commit()
+    by = {x["key"]: x for x in setup_status.setup_status()["steps"]}
+    assert by["dvir"]["done"] is False, "sin el DVIR vuelve a faltar"
+    print("OK setup-status: un DVIR de la app cuenta para el paso del DVIR")
+
+
 if __name__ == "__main__":
     test_upload_replaces()
     test_validation()
     test_demo_fallback()
     test_index()
     test_setup_status()
+    test_setup_status_counts_app_dvir()
     print("\nALL UNIT PHOTO TESTS PASSED")

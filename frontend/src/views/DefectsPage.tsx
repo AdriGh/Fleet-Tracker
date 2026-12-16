@@ -352,14 +352,17 @@ const RANGES = [
 
 export default function DefectsPage() {
   const { terminalOf, labelOf, present } = useTerminals()
-  const [rangeDays, setRangeDays] = useState(7)
-  const [company, setCompany] = useState('')
-  const [status, setStatus] = useState('')
-  // "View defects" del final del walkaround llega con la unidad (intent).
+  // "View defects" del final de New DVIR llega con la unidad (intent); la
+  // tarjeta del Dashboard, con los abiertos: 90 días y estado Open (la
+  // tarjeta cuenta los abiertos de cualquier edad).
   const { intent, consumeIntent } = useNav()
+  const fromCard = intent?.kind === 'defects-open'
+  const [rangeDays, setRangeDays] = useState(() => (fromCard ? 90 : 7))
+  const [company, setCompany] = useState('')
+  const [status, setStatus] = useState(() => (fromCard ? 'Unsafe' : ''))
   const [unit, setUnit] = useState(() => (intent?.kind === 'defects-unit' ? intent.unit : ''))
   useEffect(() => {
-    if (intent?.kind === 'defects-unit') consumeIntent()
+    if (intent?.kind === 'defects-unit' || intent?.kind === 'defects-open') consumeIntent()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const [terminal, setTerminal] = useState('')
@@ -905,7 +908,8 @@ export default function DefectsPage() {
                                   <span className="dfa-unit-chips">
                                     {r.app.length > 0 && (
                                       <Pill tone="outline" size="sm"
-                                        title={`${r.app.length} reported in walkarounds in the Rigsmith app`}>
+                                        title={r.app.length === 1 ? '1 reported in a DVIR in the Rigsmith app'
+                                          : `${r.app.length} reported in DVIRs in the Rigsmith app`}>
                                         <span aria-hidden="true">App {r.app.length}</span>
                                         <span className="sr-only">
                                           {r.app.length === 1

@@ -113,12 +113,17 @@ def load() -> list[dict]:
                         "dtype": dtype,
                         "detail": f"{dtype} - {comment}" if comment else dtype,
                         "_day": day or datetime.date(1970, 1, 1),
+                        "_first": day,
                         "_n": 1,
                     }
                 else:
                     cur["_n"] += 1
                     if day and day > cur["_day"]:
                         cur["_day"] = day
+                    # El primer reporte del grupo (fase 5): de ahí sale la
+                    # edad del defecto, no del re-reporte más nuevo.
+                    if day and (cur["_first"] is None or day < cur["_first"]):
+                        cur["_first"] = day
 
     # Tipo (camión/tráiler) por unidad, a partir de todos sus defectos.
     unit_types: dict[str, set[str]] = {}
@@ -129,9 +134,11 @@ def load() -> list[dict]:
     out: list[dict] = []
     for rec in seen.values():
         day = rec["_day"]
+        first = rec["_first"]
         out.append({
             "date_label": f"{day.month}.{day.day}",
             "block_date": day.isoformat(),
+            "opened_at": first.isoformat() if first else None,
             "company": company_of(rec["unit"]),
             "driver": "",
             "unit": rec["unit"],

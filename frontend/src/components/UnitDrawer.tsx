@@ -11,7 +11,7 @@ import {
 } from '../api'
 import { notifyOk, notifyErr } from '../toast'
 import { usePerms } from '../perms'
-import { defectText, isAppDefect, isDemoDefect } from '../appDefects'
+import { defectText, isAppDefect, isDemoDefect, walkType } from '../appDefects'
 import { AppDefectMeta } from './defects/AppDefectMeta'
 
 const norm = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '')
@@ -82,7 +82,7 @@ export default function UnitDrawer(
       const wo = await createWorkOrder({
         unit: unit.unit,
         title,
-        complaint: `From open defect (${dvirType || 'DVIR'}): ${detail}`,
+        complaint: `From open defect (${walkType(dvirType) || 'DVIR'}): ${detail}`,
         company: unit.company,
         source: 'defect',
       })

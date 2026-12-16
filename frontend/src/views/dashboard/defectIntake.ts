@@ -1,60 +1,35 @@
-// Defectos abiertos sin orden de trabajo (§4.4.2): una sola fuente de datos
-// (fetchOpenDefects) y el cruce con la lista de OT. Sin JSX.
+// Defectos abiertos sin orden de trabajo (§4.4.2 y la sección 6 de la fusión
+// DVIR + walkaround): una sola lista de defectos (la de Defects) y el cruce
+// por unidad con las OT vivas. Sin JSX.
 import { useQuery } from '@tanstack/react-query'
-import { listDefects, listOpenDefects, type Defect, type WorkOrder } from '../../api'
-import { groupIds, isAppDefect, isDemoDefect } from '../../appDefects'
+import { getOpenDefectsFeed, listWorkOrders, type Defect, type WorkOrder } from '../../api'
+import { countable, normUnit, walkType } from '../../appDefects'
 import { useAppDefectRows } from '../../components/defects/useAppDefectRows'
 import { ageDays } from '../../cockpit/time'
+import { LIVE_STATUSES, isTruncated } from '../../cockpit/wo'
 import { bodyOf, items } from '../../defectGroups'
 import type { Load } from './dashData'
 
 /**
- * Un defecto de la tarjeta. Los grupos de la app traen además el texto crudo
- * de cada reporte (`aliases`): las OT creadas antes de la fase 1 copiaron ese
- * texto al complaint, y con él siguen cruzando.
+ * ÚNICO acceso a los defectos de la tarjeta: GET /api/dvir/open-defects, la
+ * misma lista que Defects (los grupos de la app, una vez cada uno, y los del
+ * ELD o de los archivos). Las filas sintéticas del ELD de demo no cuentan.
+ * `partial`: el ELD no respondió y la lista cayó a los archivos, así que
+ * pueden faltar defectos (la tarjeta lo avisa).
  */
-export type IntakeDefect = Defect & { aliases?: string[] }
-
-/** Tope de filas de GET /api/dvir/defects (db.list_defects). */
-const SAVED_LIMIT = 400
+export async function fetchOpenDefects(): Promise<{ defects: Defect[]; partial: boolean }> {
+  const feed = await getOpenDefectsFeed()
+  return { defects: feed.defects.filter(countable), partial: !!feed.error }
+}
 
 /**
- * ÚNICO acceso a los defectos de la tarjeta. Desde la fase 1 de la fusión,
- * GET /api/dvir/open-defects trae en una sola lista el feed del ELD o el CSV y
- * los defectos de la app, agrupados por unidad y defecto: la tarjeta lee solo
- * esa lista (antes sumaba también /api/dvir/defects y contaba dos veces los de
- * la app). Las filas sintéticas del ELD de demo no cuentan.
- * /api/dvir/defects?status=open se pide aparte solo para el texto crudo de los
- * reportes de la app (el cruce con las OT viejas); si falla, la tarjeta igual
- * carga y cruza con el texto agrupado (y avisa: `partial`).
+ * Las OT vivas (open, assigned, in progress), pedidas por estado: la lista
+ * general trae solo las 200 más nuevas de cualquier estado, y una OT viva vieja
+ * puede quedar afuera. `capped`: alguna de estas listas también llegó al tope.
  */
-export async function fetchOpenDefects(): Promise<{ defects: IntakeDefect[]; partial: boolean }> {
-  const [feed, saved] = await Promise.allSettled([listOpenDefects(), listDefects({ status: 'open' })])
-  if (feed.status === 'rejected') throw feed.reason
-  const raw = new Map<number, string>()
-  const seen = new Set<number>()
-  if (saved.status === 'fulfilled') {
-    for (const d of saved.value) {
-      if (typeof d.id === 'number') seen.add(d.id)
-      if (d.source === 'walkaround' && typeof d.id === 'number' && d.detail) raw.set(d.id, d.detail)
-    }
-  }
-  // /dvir/defects trae como mucho los 400 reportes más nuevos: si llegó al
-  // tope, a un grupo viejo le pueden faltar sus textos crudos.
-  const capped = saved.status === 'fulfilled' && saved.value.length >= SAVED_LIMIT
-  let missing = saved.status === 'rejected'
-  const defects: IntakeDefect[] = []
-  for (const d of feed.value) {
-    if (isDemoDefect(d)) continue
-    if (!isAppDefect(d)) { defects.push(d); continue }
-    if (capped && groupIds(d).some((id) => !seen.has(id))) missing = true
-    const aliases = [...new Set(groupIds(d).map((id) => raw.get(id)).filter((s): s is string => !!s))]
-      .filter((s) => norm(s) !== norm(d.detail))
-    defects.push(aliases.length ? { ...d, aliases } : d)
-  }
-  // Sin los textos crudos, un grupo con OT de antes de la fase 1 puede
-  // contarse como sin OT: la tarjeta lo avisa.
-  return { defects, partial: missing }
+export async function fetchLiveWos(): Promise<{ wos: WorkOrder[]; capped: boolean }> {
+  const lists = await Promise.all([...LIVE_STATUSES].map((s) => listWorkOrders(s)))
+  return { wos: lists.flatMap((l) => l.workorders), capped: lists.some(isTruncated) }
 }
 
 /** trim + minúsculas + espacios colapsados. */
@@ -64,47 +39,38 @@ export const norm = (s?: string | null) => (s ?? '').trim().toLowerCase().replac
 export const defectText = (d: Defect) => (d.detail || '').trim() || `${d.dvir_type || 'DVIR'} defect`
 
 /**
- * Día del primer reporte 'YYYY-MM-DD' (o null): el más viejo gana en la
- * deduplicación. En los grupos de la app es opened_at (block_date es el
- * reporte más nuevo); en el resto, block_date.
+ * Día del primer reporte 'YYYY-MM-DD' (o null): `opened_at` (el primer reporte
+ * del grupo en la app y en el ELD; la fecha del bloque en los archivos) y, si
+ * no viene, block_date. 1970-01-01 es el relleno de una fila sin fecha.
  */
-const dayOf = (d: Defect) => {
-  const day = d.opened_at || d.block_date || ''
-  return /^\d{4}-\d{2}-\d{2}/.test(day) ? day.slice(0, 10) : null
+export const dayOf = (d: Defect): string | null => {
+  const day = (d.opened_at || d.block_date || '').slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && day !== '1970-01-01' ? day : null
 }
 
-/**
- * Lo que identifica al defecto dentro del complaint de su OT. Con detalle, el
- * detalle. Sin detalle, el texto de respaldo más el día del reporte: es la misma
- * referencia en las dos fuentes (el feed no trae id), así el mismo defecto se
- * deduplica, la OT creada cruza y dos defectos sin detalle de la misma unidad en
- * días distintos no se funden en una fila.
- */
-const woMarker = (d: Defect) => {
-  const detail = (d.detail || '').trim()
-  return detail || `${defectText(d)} (reported ${dayOf(d) ?? 'undated'})`
+/** Unidades (normUnit) con una OT viva de origen defect. */
+export function unitsWithLiveDefectWo(wos: WorkOrder[]): Set<string> {
+  const out = new Set<string>()
+  for (const w of wos) {
+    const unit = normUnit(w.unit)
+    if (unit && w.source === 'defect' && LIVE_STATUSES.has(w.status)) out.add(unit)
+  }
+  return out
 }
 
-/** Clave de deduplicación entre fuentes: unidad y detalle normalizados. */
-export const defectKey = (d: Defect) => `${norm(d.unit)}|${norm(woMarker(d))}`
-
-/**
- * ¿Ya tiene OT? Una OT de origen defect, de la misma unidad, cuyo complaint
- * contiene el detalle (o, sin detalle, la referencia de woMarker), normalizados.
- * En un grupo de la app vale también el texto crudo de cualquiera de sus
- * reportes (`aliases`). Cualquier estado vale.
- */
-export function hasWorkOrder(d: IntakeDefect, wos: WorkOrder[]): boolean {
-  const markers = [norm(woMarker(d)), ...(d.aliases ?? []).map(norm)].filter(Boolean)
-  const unit = norm(d.unit)
-  return wos.some((w) => w.source === 'defect' && norm(w.unit) === unit
-    && markers.some((m) => norm(w.complaint).includes(m)))
+/** La OT viva de origen defect de la unidad (la más nueva), si hay. */
+export function liveDefectWoFor(unit: string, wos: WorkOrder[]): WorkOrder | undefined {
+  const key = normUnit(unit)
+  if (!key) return undefined
+  return wos
+    .filter((w) => w.source === 'defect' && LIVE_STATUSES.has(w.status) && normUnit(w.unit) === key)
+    .sort((a, b) => b.id - a.id)[0]
 }
 
 /**
  * Texto corto de la fila, solo de presentación: el cuerpo del primer ítem sin
  * la categoría ("Engine - Coolant leak" → "Coolant leak") y "+N more" si el
- * detalle trae varios. El cruce con las OT sigue usando el detalle completo.
+ * detalle trae varios.
  */
 export function defectShort(d: Defect): string {
   const list = items(d.detail || '')
@@ -115,39 +81,55 @@ export function defectShort(d: Defect): string {
 
 export type DefectRow = {
   key: string
-  defect: IntakeDefect
+  defect: Defect
   unit: string
+  /** normUnit(unit): la clave del cruce con las OT. */
+  unitKey: string
   /** El detalle completo (nombres accesibles y tooltip). */
   text: string
   /** Lo que se ve en la fila (defectShort). */
   short: string
-  /** Días calendario desde el primer reporte (dayOf); null si no tiene fecha. */
+  /** Primer reporte 'YYYY-MM-DD' (dayOf), o null. */
+  firstDay: string | null
+  /** Días calendario desde el primer reporte; null si no tiene fecha. */
   days: number | null
+  /** ×N: las filas del grupo en la app, `reports` en el ELD y en los archivos. */
+  reports: number
+}
+
+/** Clave estable de una fila: el grupo de la app por su id; el resto, por origen, empresa, unidad y texto. */
+function rowKey(d: Defect): string {
+  if (d.source === 'walkaround' && typeof d.id === 'number') return `app:${d.id}`
+  return [d.source || 'eld', norm(d.company), normUnit(d.unit), norm(defectText(d))].join('|')
 }
 
 const UNIT_COLLATOR = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 
 /**
- * Deduplica (se queda con el primer reporte más viejo), quita los que ya tienen
- * OT y ordena del más viejo al más nuevo, después por unidad (numérico) y por
- * texto. Los que no tienen fecha van al final.
+ * Los grupos abiertos cuya unidad no tiene una OT viva de origen defect (la
+ * aproximación por unidad de la fase 5: una OT de defecto viva cubre todos los
+ * defectos de su unidad). Cada grupo cuenta una vez y nada se fusiona solo:
+ * es la misma lista que Defects, así que nunca pasa de los abiertos. Del más
+ * viejo al más nuevo, después por unidad (numérico) y por texto; los que no
+ * tienen fecha, al final.
  */
-export function defectsWithoutWo(defects: IntakeDefect[], wos: WorkOrder[], now: Date): DefectRow[] {
-  const byKey = new Map<string, IntakeDefect>()
-  for (const d of defects) {
-    const k = defectKey(d)
-    const prev = byKey.get(k)
-    if (!prev) { byKey.set(k, d); continue }
-    const a = dayOf(prev)
-    const b = dayOf(d)
-    if (b != null && (a == null || b < a)) byKey.set(k, d)
-  }
+export function defectsWithoutWo(defects: Defect[], wos: WorkOrder[], now: Date): DefectRow[] {
+  const covered = unitsWithLiveDefectWo(wos)
+  const seen = new Map<string, number>()
   const rows: DefectRow[] = []
-  for (const [key, d] of byKey) {
-    if (hasWorkOrder(d, wos)) continue
+  for (const d of defects) {
+    const unitKey = normUnit(d.unit)
+    if (unitKey && covered.has(unitKey)) continue
+    const base = rowKey(d)
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    const firstDay = dayOf(d)
     rows.push({
-      key, defect: d, unit: (d.unit || '').trim(), text: defectText(d), short: defectShort(d),
-      days: ageDays(dayOf(d), now),
+      key: n ? `${base}#${n}` : base,
+      defect: d, unit: (d.unit || '').trim(), unitKey,
+      text: defectText(d), short: defectShort(d),
+      firstDay, days: ageDays(firstDay, now),
+      reports: Math.max(1, Math.trunc(d.reports ?? 1) || 1),
     })
   }
   return rows.sort((a, b) => {
@@ -161,6 +143,7 @@ export function defectsWithoutWo(defects: IntakeDefect[], wos: WorkOrder[], now:
 
 export type AgeBucket = 'today' | 'd1to3' | 'over3'
 
+/** Los tramos del dueño (D10): Today, 1–3 d y Over 3 d. */
 export function ageBucket(days: number | null): AgeBucket | null {
   if (days == null) return null
   if (days <= 0) return 'today'
@@ -169,16 +152,18 @@ export function ageBucket(days: number | null): AgeBucket | null {
 
 /**
  * Cuerpo de createWorkOrder con el mismo formato que UnitDrawer (defectToWo):
- * así hasWorkOrder reconoce la OT creada. Sin detalle, el complaint lleva la
- * referencia de woMarker en lugar del detalle vacío.
+ * "+ WO" crea la OT como hoy, sin enlace al defecto. Sin detalle, el complaint
+ * lleva el texto de respaldo y el día del primer reporte.
  */
 export function defectWoBody(d: Defect) {
+  const detail = (d.detail || '').trim()
+  const marker = detail || `${defectText(d)} (reported ${dayOf(d) ?? 'undated'})`
   return {
     unit: d.unit,
     company: d.company,
     source: 'defect',
     title: defectText(d).slice(0, 90),
-    complaint: `From open defect (${d.dvir_type || 'DVIR'}): ${woMarker(d)}`,
+    complaint: `From open defect (${walkType(d.dvir_type) || 'DVIR'}): ${marker}`,
   }
 }
 
@@ -187,18 +172,23 @@ export type DefectIntake = {
   error: unknown
   rows: DefectRow[]
   buckets: Record<AgeBucket, number> & { undated: number }
+  /** Unidades distintas (normUnit) entre las filas. */
   units: number
   /** Días del más viejo con fecha, o null. */
   oldest: number | null
+  /** El ELD no respondió: pueden faltar defectos. */
   partial: boolean
+  /** No se pudo ver todas las OT vivas: el cruce usó las 200 más nuevas. */
   truncated: boolean
+  /** Las OT con las que se cruzó (para el "+ WO" de una unidad que ya tiene una). */
+  wos: WorkOrder[]
   refetch: () => void
 }
 
 /**
- * Query ['defect-intake'] cruzada con la lista de OT del puente. Mientras la
- * lista no está, la tarjeta no puede saber qué defecto ya tiene OT: sigue en
- * carga (o en error, si la lista falló).
+ * Query ['defect-intake'] cruzada con la lista de OT del puente. Si esa lista
+ * llegó al tope de 200, las OT vivas se piden aparte por estado. Mientras el
+ * cruce no está completo, la tarjeta sigue en carga (o en error, si falló).
  */
 export function useDefectIntake(list: {
   wos?: WorkOrder[]
@@ -208,12 +198,16 @@ export function useDefectIntake(list: {
   refetch: () => void
 }, now: Date): DefectIntake {
   const q = useQuery({ queryKey: ['defect-intake'], queryFn: fetchOpenDefects })
+  // Bajo ['workorders'] para que cualquier alta o cambio de OT la recargue.
+  const liveQ = useQuery({ queryKey: ['workorders', 'live'], queryFn: fetchLiveWos, enabled: list.truncated })
   // Lo nuevo de la app (un chofer reportó, alguien cerró) recarga la tarjeta sola.
   useAppDefectRows()
-  const ready = !!q.data && !!list.wos
+  const liveSettled = !list.truncated || !!liveQ.data || liveQ.isError
+  const ready = !!q.data && !!list.wos && liveSettled
   const failed = (!q.data && q.isError) || (!list.wos && list.isError)
   const state: Load = ready ? 'ready' : failed ? 'error' : 'loading'
-  const rows = ready ? defectsWithoutWo(q.data!.defects, list.wos!, now) : []
+  const wos = list.truncated && liveQ.data ? [...(list.wos ?? []), ...liveQ.data.wos] : (list.wos ?? [])
+  const rows = ready ? defectsWithoutWo(q.data!.defects, wos, now) : []
   const buckets = { today: 0, d1to3: 0, over3: 0, undated: 0 }
   for (const r of rows) {
     const b = ageBucket(r.days)
@@ -226,13 +220,15 @@ export function useDefectIntake(list: {
     error: !q.data && q.isError ? q.error : list.error,
     rows,
     buckets,
-    units: new Set(rows.map((r) => r.unit)).size,
+    units: new Set(rows.map((r) => r.unitKey || r.unit)).size,
     oldest: dated.length ? Math.max(...dated.map((r) => r.days!)) : null,
     partial: !!q.data?.partial,
-    truncated: list.truncated,
+    truncated: list.truncated && (!liveQ.data || liveQ.data.capped),
+    wos,
     refetch: () => {
       if (!q.data || q.isError) void q.refetch()
       if (!list.wos || list.isError) list.refetch()
+      if (list.truncated && liveQ.isError) void liveQ.refetch()
     },
   }
 }
