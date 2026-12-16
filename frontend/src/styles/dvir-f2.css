@@ -203,3 +203,8 @@
   .dvr-wf-cat .fx-select { max-width: none; }
   .dvr-wf-cat > .fx-field-help { text-align: left; }
 }
+
+/* ---- Settings: zona de la flota ---------------------------------------------------------- */
+.dvr-tz { display: grid; gap: var(--s-2); max-width: 460px; }
+.dvr-tz .settings-sub-h { margin: 0; }
+.dvr-tz .fx-select { width: 100%; }

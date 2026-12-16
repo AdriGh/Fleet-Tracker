@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   addCompany, assignTeam, assignTerminal, createAppUser, deleteCompany,
@@ -30,6 +30,7 @@ import Modal from '../components/Modal'
 import RosterPage from './RosterPage'
 import PermissionsMatrix from '../components/PermissionsMatrix'
 import DriverAppCard from '../components/DriverAppCard'
+import '../styles/dvir-f2.css'
 
 const PAGE_SIZE = 50
 
@@ -1007,6 +1008,11 @@ function CompanyCard() {
 
               <hr className="settings-divider" />
 
+              <FleetZoneField value={form.fleet_tz}
+                onChange={(fleet_tz) => setForm({ ...form, fleet_tz })} />
+
+              <hr className="settings-divider" />
+
               <h3 className="settings-sub-h">Notice CC routing</h3>
               <p className="settings-help">
                 Comma-separated emails per terminal (from your{' '}
@@ -1187,16 +1193,98 @@ function CompanyCard() {
   )
 }
 
+// ----- Zona de la flota (fase 2 de la fusión DVIR + walkaround) -------------
+// Define qué día cuenta un DVIR (y "hoy" en el cumplimiento). Una por
+// taller; sin elegir, la del backend (fleet_time.default_name: Central).
+// Solo nombres IANA genéricos. Primero las de EE. UU. continental, Alaska y
+// Hawái; después todas las que conoce el navegador. Si el servidor no
+// conoce alguna, el 400 del backend se muestra al guardar.
+const DEFAULT_FLEET_TZ = 'America/Chicago'
+const US_ZONES: { id: string; name: string }[] = [
+  { id: 'America/New_York', name: 'Eastern' },
+  { id: 'America/Chicago', name: 'Central' },
+  { id: 'America/Denver', name: 'Mountain' },
+  { id: 'America/Phoenix', name: 'Arizona, no DST' },
+  { id: 'America/Los_Angeles', name: 'Pacific' },
+  { id: 'America/Anchorage', name: 'Alaska' },
+  { id: 'Pacific/Honolulu', name: 'Hawaii' },
+]
+
+function otherZones(): string[] {
+  const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] }
+  try {
+    const all = intl.supportedValuesOf?.('timeZone') ?? []
+    const us = new Set(US_ZONES.map((z) => z.id))
+    return all.filter((z) => !us.has(z) && z.includes('/'))
+  } catch {
+    return []
+  }
+}
+
+/** La hora de ahora en esa zona ("3:42 PM"), para que se vea qué se elige. */
+function nowIn(zone: string): string {
+  try {
+    return new Date().toLocaleTimeString('en-US', {
+      timeZone: zone, hour: 'numeric', minute: '2-digit',
+    })
+  } catch {
+    return ''
+  }
+}
+
+function FleetZoneField({ value, onChange }: {
+  value: string
+  onChange: (zone: string) => void
+}) {
+  const id = useId()
+  const others = useMemo(otherZones, [])
+  const zone = value || DEFAULT_FLEET_TZ
+  const known = US_ZONES.some((z) => z.id === zone) || others.includes(zone)
+  const now = nowIn(zone)
+  return (
+    <div className="dvr-tz">
+      <h3 className="settings-sub-h" id={`${id}-h`}>Fleet time zone</h3>
+      <div className="fx-field">
+        <label className="fx-field-label" htmlFor={`${id}-tz`}>Time zone</label>
+        <select id={`${id}-tz`} className="fx-select dvr-t44" value={zone}
+          aria-describedby={`${id}-help`}
+          onChange={(e) => onChange(e.target.value)}>
+          <optgroup label="United States">
+            {US_ZONES.map((z) => (
+              <option key={z.id} value={z.id}>
+                {z.id} ({z.name}{z.id === DEFAULT_FLEET_TZ ? ', default' : ''})
+              </option>
+            ))}
+          </optgroup>
+          {!known && <option value={zone}>{zone}</option>}
+          {others.length > 0 && (
+            <optgroup label="All time zones">
+              {others.map((z) => <option key={z} value={z}>{z}</option>)}
+            </optgroup>
+          )}
+        </select>
+        <span className="fx-field-help" id={`${id}-help`}>
+          Sets which day a DVIR counts for, and &ldquo;today&rdquo; in
+          compliance. Use the zone where your trucks run.
+          {now ? ` It's ${now} there now.` : ''}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 // ----- Usuarios (G7, solo admin) -------------------------------------------
 // H4: 5 roles. 'safety' = cumplimiento (DVIR/PM/DOT, avisos, PII).
 const USER_ROLES = ['admin', 'dispatcher', 'safety', 'mechanic', 'viewer']
 // Resumen legible de lo que puede cada rol (se muestra bajo el selector).
+// "DVIRs for drivers" = dvir.inspect, que de fábrica tienen todos menos el
+// viewer (el admin puede cambiarlo en Roles & permissions).
 const ROLE_HINTS: Record<string, string> = {
   admin: 'Full access, including company settings and users.',
-  dispatcher: 'Work orders, invoicing, dispatch, notices, PII.',
+  dispatcher: 'Work orders, invoicing, dispatch, notices, PII, DVIRs for drivers.',
   safety: 'Compliance: DVIR/PM/DOT, notices, driver PII. No invoicing/dispatch.',
-  mechanic: 'Work orders, PM/DOT and fleet. No invoicing, notices or PII.',
-  viewer: 'Read-only across the app.',
+  mechanic: 'Work orders, PM/DOT, fleet and DVIRs for drivers. No invoicing, notices or PII.',
+  viewer: 'Read-only across the app. Can’t do a DVIR for a driver.',
 }
 
 // Matriz de permisos (Increment 5): expone los scopes RBAC por rol (read-only).
