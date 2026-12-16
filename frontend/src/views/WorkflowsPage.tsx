@@ -260,7 +260,15 @@ export default function WorkflowsPage() {
   })
   const deleteM = useMutation({
     mutationFn: (id: number) => deleteWorkflow(id),
-    onSuccess: () => { setWid(null); invalidate(); notifyOk('Workflow deleted') },
+    onSuccess: (_, id) => {
+      // Fuera de la caché antes de invalidar: si no, se vuelve a pedir el
+      // borrado (404) y, si era el activo, la selección vuelve a caer en él.
+      qc.setQueryData<WorkflowSummary[]>(['workflows'], (list) => list?.filter((w) => w.id !== id))
+      qc.removeQueries({ queryKey: ['workflow', id], exact: true })
+      setWid(null)
+      invalidate()
+      notifyOk('Workflow deleted')
+    },
     onError: (e) => notifyErr('Could not delete the workflow', e),
   })
   const activateM = useMutation({
