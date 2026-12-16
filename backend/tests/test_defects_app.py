@@ -993,9 +993,19 @@ def test_group_of_is_the_whole_group():
     eso): los reportes del grupo con la clave del backend. Abierto: los de
     todas las grafías de la unidad, también si está archivada (open-defects
     no la trae). Cerrado: el cierre entero, aunque abarque las dos
-    grafías."""
+    grafías, y solo ese cierre. Sin el tope de 400 filas y sin cruzar de
+    taller."""
     def group(of: int) -> list[int]:
         return [r["id"] for r in _get(f"/api/dvir/defects?group_of={of}")]
+
+    def app_row(unit: str, detail: str, org_id: int | None = None):
+        """Un defecto de la app abierto, insertado directo (sin walkaround)."""
+        day = date.fromisoformat(TODAY)
+        return db.Defect(org_id=org_id, source="walkaround", company=COMPANY,
+                         block_date=day, date_label=f"{day.month}.{day.day}",
+                         driver="L. Cordero", unit=unit, unit_kind="truck",
+                         dvir_type="Pre-trip", status="open", detail=detail,
+                         mechanic="", mechanic_notes="")
 
     for unit in ("Tractor 265", "TRACTOR 265", "Tractor 265"):
         _walk(unit, lights="Left marker light out")
@@ -1014,8 +1024,9 @@ def test_group_of_is_the_whole_group():
     # El filtro exacto de siempre trae una sola grafía: por eso group_of.
     assert len(db.list_defects(unit="TRACTOR 265", status="open")) == 1
 
-    # Cerrado: el cierre entero desde cualquiera de sus reportes, y un
-    # reporte nuevo de lo mismo no entra en él.
+    # Cerrado: el cierre entero desde cualquiera de sus reportes. Un reporte
+    # nuevo de lo mismo no entra en él: ni abierto ni con su propio cierre
+    # (la regla de defect-stats: un grupo por cierre, por su resolved_at).
     assert _close(ids).status_code == 200
     for one in ids:
         assert sorted(group(one), reverse=True) == ids, one
@@ -1026,10 +1037,30 @@ def test_group_of_is_the_whole_group():
                                                status="open")]
     new = [i for i in reborn if i not in ids]
     assert len(new) == 1 and group(new[0]) == new
+    # Su cierre, un minuto después: resolved_at no guarda fracciones y dos
+    # cierres en el mismo segundo serían uno solo.
+    now = app_defects._now
+    app_defects._now = lambda: now() + timedelta(minutes=1)
+    try:
+        assert _close(new).status_code == 200
+    finally:
+        app_defects._now = now
+    assert group(new[0]) == new
+    for one in ids:
+        assert sorted(group(one), reverse=True) == ids, one
+    resolved = sorted(
+        g["ids"] for g in _get("/api/dvir/defect-stats?days=7")["defects"]
+        if g["source"] == "walkaround" and g["status"] == "Resolved"
+        and g["unit"].upper() == "TRACTOR 265")
+    assert resolved == sorted([ids, new]), resolved
     r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
                     json={"ids": group(ids[1]), "note": "Lamp still out"})
     assert r.status_code == 200 and sorted(r.json()["reopened"],
                                            reverse=True) == ids, r.text
+    assert group(new[0]) == new         # el otro cierre sigue como estaba
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": group(new[0]), "note": "Lamp still out"})
+    assert r.status_code == 200 and r.json()["reopened"] == new, r.text
     assert sorted(group(ids[0]), reverse=True) == sorted(ids + new,
                                                          reverse=True)
 
@@ -1055,14 +1086,48 @@ def test_group_of_is_the_whole_group():
                         json={"id": "demo-418", "action": "unarchive"})
         assert r.status_code == 200, r.text
 
-    # Un importado, uno que no existe y otro taller: nada. Un id fuera del
-    # INTEGER de la base: 422.
+    # Un grupo de más de 400 reportes (el tope de /dvir/defects) viene
+    # entero: Close… y Reopen… no dejan ninguno afuera.
+    with db.SessionLocal() as s:
+        big = [app_row("Tractor 270",
+                       "Lights & reflectors — Clearance lamp out")
+               for _ in range(401)]
+        s.add_all(big)
+        s.flush()
+        big_ids = sorted((d.id for d in big), reverse=True)
+        s.commit()
+    try:
+        assert group(big_ids[-1]) == big_ids
+    finally:
+        with db.SessionLocal() as s:
+            s.query(db.Defect).filter(db.Defect.id.in_(big_ids)).delete(
+                synchronize_session=False)
+            s.commit()
+
+    # Un importado, uno que no existe y otro taller: nada. Tampoco cruza el
+    # mismo defecto (misma unidad y mismo texto) de otro taller, en ningún
+    # sentido. Un id fuera del INTEGER de la base: 422.
     imported = db.list_defects(company=DEMO_CO)[0]["id"]
     assert group(imported) == [] and group(999999) == []
     other = _new_org("northline-groups", "Northline Reefer Service")
-    r = client.get(f"/api/dvir/defects?group_of={ids[0]}",
-                   headers=_headers("admin", other))
-    assert r.status_code == 200 and r.json() == [], r.text
+    with db.SessionLocal() as s:
+        row = app_row("Tractor 265",
+                      "Lights & reflectors — Left marker light out",
+                      org_id=other)
+        s.add(row)
+        s.flush()
+        theirs = row.id
+        s.commit()
+
+    def group_in(org: int, of: int) -> list[int]:
+        r = client.get(f"/api/dvir/defects?group_of={of}",
+                       headers=_headers("admin", org))
+        assert r.status_code == 200, r.text
+        return [x["id"] for x in r.json()]
+
+    assert group_in(other, ids[0]) == []
+    assert group_in(other, theirs) == [theirs]
+    assert group(theirs) == []
     for bad in (0, -1, 2 ** 31, "x"):
         r = client.get(f"/api/dvir/defects?group_of={bad}",
                        headers=_headers())
