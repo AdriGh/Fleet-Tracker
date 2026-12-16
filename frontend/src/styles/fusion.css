@@ -1125,6 +1125,20 @@ button.fx-stub:hover .fx-stub-go { transform: translateX(4px); }
 }
 
 /* ==============================================================================================
+   Toasts (sonner con richColors)
+   En claro, el texto de éxito, info, aviso y error no llegaba a 4.5:1 sobre su fondo (4.3, 4.35,
+   3.1 y 4.4): se oscurece (5.6, 5.3, 6.1 y 5.3). La X pasa de 20 a 24 px. sonner inyecta su hoja
+   después de esta: `body` le gana en especificidad. En oscuro ya pasan (6.6 a 12.3).
+   ============================================================================================== */
+body [data-sonner-toaster][data-sonner-theme='light'] {
+  --success-text: hsl(140, 100%, 23%);
+  --info-text: hsl(210, 92%, 40%);
+  --warning-text: hsl(31, 92%, 30%);
+  --error-text: hsl(360, 100%, 40%);
+}
+body [data-sonner-toast][data-styled='true'] [data-close-button] { width: 24px; height: 24px; }
+
+/* ==============================================================================================
    Preferencias del sistema
    ============================================================================================== */
 @media (forced-colors: active) {
