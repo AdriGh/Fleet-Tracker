@@ -11,6 +11,9 @@
 // ActionBar. Texto e ícono en `ink`; las inactivas, en `ink2`. El foco lo
 // dibuja el CSS de theme.ts. El estado elegido va con aria-selected
 // (react-native-web no lee accessibilityState).
+//
+// Fase 4 del DVIR: la pestaña de la inspección dice "DVIR", con el ícono
+// `dvir` de la maqueta; la ruta sigue siendo /inspect.
 import {
   TabList, TabSlot, TabTrigger, Tabs, type TabListProps, type TabTriggerSlotProps,
 } from 'expo-router/ui'
@@ -74,7 +77,7 @@ export default function AppTabs() {
             <TabButton icon="fleet">My unit</TabButton>
           </TabTrigger>
           <TabTrigger name="inspect" href="/inspect" asChild>
-            <TabButton icon="walkaround">Inspect</TabButton>
+            <TabButton icon="dvir">DVIR</TabButton>
           </TabTrigger>
           <TabTrigger name="account" href="/account" asChild>
             <TabButton icon="user">Account</TabButton>
