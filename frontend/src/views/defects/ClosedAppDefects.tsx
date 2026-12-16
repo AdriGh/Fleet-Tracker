@@ -15,6 +15,7 @@ import { AppDefectMeta, ReportedBy } from '../../components/defects/AppDefectMet
 import { DefectHistory } from '../../components/defects/DefectHistory'
 import { DefectWhat } from '../../components/defects/DefectWhat'
 import { reopenChange, type DefectChange } from '../../components/defects/defectChange'
+import { DvirLink } from './DvirLink'
 import '../../styles/defects-app.css'
 
 function ClosedRow({ defect, unit, byId, canEdit, onChange }: {
@@ -44,6 +45,7 @@ function ClosedRow({ defect, unit, byId, canEdit, onChange }: {
         <ReportedBy defect={defect} />
       </div>
       <div className="dfa-actions">
+        <DvirLink defect={defect} byId={byId} describedBy={`${uid}-what`} />
         <Btn size="sm" kind="quiet" aria-expanded={hist} aria-controls={`${uid}-hist`}
           aria-describedby={`${uid}-what`} onClick={() => setHist((h) => !h)}>
           History
