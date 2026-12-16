@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   fetchEvidenceCounts, listDefects, listDefectStats, listFleet,
@@ -9,6 +9,7 @@ import {
   countable, displayDetail, defectText, groupIds, isAppDefect, isDemoDefect, normUnit,
 } from '../appDefects'
 import { usePerms } from '../perms'
+import { useNav } from '../cockpit/nav'
 import { Pill } from '../components/cockpit'
 import { DefectChangeDialog } from '../components/defects/DefectChangeDialog'
 import { SourceChip } from '../components/defects/AppDefectMeta'
@@ -354,7 +355,13 @@ export default function DefectsPage() {
   const [rangeDays, setRangeDays] = useState(7)
   const [company, setCompany] = useState('')
   const [status, setStatus] = useState('')
-  const [unit, setUnit] = useState('')
+  // "View defects" del final del walkaround llega con la unidad (intent).
+  const { intent, consumeIntent } = useNav()
+  const [unit, setUnit] = useState(() => (intent?.kind === 'defects-unit' ? intent.unit : ''))
+  useEffect(() => {
+    if (intent?.kind === 'defects-unit') consumeIntent()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const [terminal, setTerminal] = useState('')
   const [sortKey, setSortKey] = useState<SortKey>('count')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')

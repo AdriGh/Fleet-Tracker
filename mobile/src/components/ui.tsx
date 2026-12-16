@@ -549,6 +549,10 @@ export function ListRow({
       : leadingTone === 'urgent' ? t.c.red
         : t.c.ink2
   const base = [st.row, meta ? st.rowTwo : null]
+  // Elegida: como en Chip, aria-selected solo donde vale. En web, un botón
+  // lleva aria-pressed y una fila sin rol no lleva nada (lo dice el check y
+  // el texto); en nativo, selected.
+  const pressedRole = !NATIVE && (role ?? (chevron ? 'link' : 'button')) === 'button'
   const inner = (
     <>
       {leading ? <Icon name={leading} size={24} color={leadColor} /> : null}
@@ -575,7 +579,7 @@ export function ListRow({
   if (!onPress) {
     return (
       <View style={base} accessible={NATIVE} accessibilityLabel={NATIVE ? name : undefined}
-        aria-selected={selected}>
+        aria-selected={NATIVE ? selected : undefined}>
         {inner}
       </View>
     )
@@ -585,7 +589,8 @@ export function ListRow({
       accessibilityRole={role ?? (chevron ? 'link' : 'button')}
       accessibilityLabel={name}
       accessibilityHint={accessibilityHint}
-      aria-selected={selected}
+      aria-selected={NATIVE ? selected : undefined}
+      aria-pressed={pressedRole ? selected : undefined}
       aria-disabled={disabled || undefined}
       disabled={disabled}
       onPress={onPress}

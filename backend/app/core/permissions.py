@@ -24,6 +24,10 @@ SCOPES: tuple[str, ...] = (
     "tms.edit",          # editar perfil/compliance de conductores (roster)
     "fleet.edit",        # archivar unidades, unit settings, app settings
     "alerts.manage",     # configurar alertas de flota
+    # D8 (fusión DVIR + walkaround): hacer un DVIR desde la web o desde un
+    # teléfono del taller, por un chofer del roster ("Entered by"). Las
+    # rutas del chofer de la app (/api/me/*) no lo usan.
+    "dvir.inspect",
 )
 
 # Etiquetas legibles para la UI (Settings → Users).
@@ -36,18 +40,23 @@ SCOPE_LABELS: dict[str, str] = {
     "tms.edit": "Driver roster & compliance",
     "fleet.edit": "Fleet: archive, unit & app settings",
     "alerts.manage": "Configure fleet alerts",
+    "dvir.inspect": "Do DVIRs for a driver (web & shop phones)",
 }
 
 # Matriz rol → scopes. `admin` se resuelve aparte (todos). Confirmada con el
 # usuario (jun-13): safety NO factura ni hace dispatch; mechanic solo
 # mantenimiento + flota (sin avisos, PII, TMS ni alertas).
+# D8 B: dvir.inspect lo tienen admin, dispatcher, safety y mechanic; el
+# viewer no hace DVIR. En las orgs con roles propios lo agrega la migración
+# d7a3e9f5b1c4 a los roles con maint.edit o fleet.edit.
 ROLE_SCOPES: dict[str, set[str]] = {
     "admin": set(SCOPES),
     "dispatcher": {"maint.edit", "wo.invoice", "notices.send", "pii.view",
-                   "tms.edit", "fleet.edit", "alerts.manage"},
+                   "tms.edit", "fleet.edit", "alerts.manage",
+                   "dvir.inspect"},
     "safety": {"maint.edit", "notices.send", "pii.view", "fleet.edit",
-               "alerts.manage"},
-    "mechanic": {"maint.edit", "fleet.edit"},
+               "alerts.manage", "dvir.inspect"},
+    "mechanic": {"maint.edit", "fleet.edit", "dvir.inspect"},
     "viewer": set(),
     # v2.23: la membresía de un chofer de la app móvil no tiene scopes ni
     # inicia sesión: el chofer entra con su cuenta y el middleware lo limita

@@ -52,6 +52,26 @@ async function readError(res: Response): Promise<string> {
   return `Error ${res.status}`
 }
 
+/** Error de la API con su código HTTP. El walkaround, sus fotos y "Redact"
+ * lo usan para distinguir un 400 (falta algo), un 403 (no es de quien mira)
+ * y un 409 (ya está cerrado o firmado); el texto es el `detail` del backend. */
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+async function apiError(res: Response): Promise<ApiError> {
+  return new ApiError(res.status, await readError(res))
+}
+
+/** El código HTTP de un error de la API, o null si no vino de la API. */
+export const errorStatus = (e: unknown): number | null =>
+  e instanceof ApiError ? e.status : null
+
 export async function getHealth(): Promise<{ status: string; version: string }> {
   const res = await fetch('/api/health')
   if (!res.ok) throw new Error(await readError(res))
@@ -1000,6 +1020,9 @@ export interface OrgConfig {
   shop: ShopIdentity
   billing: Record<string, BillingAddress>
   invoice: InvoiceConfig
+  // Fase 2 del DVIR: zona IANA de la flota (en qué día cuenta un DVIR). El
+  // GET siempre trae la vigente; elegir la de por defecto la guarda vacía.
+  fleet_tz: string
 }
 
 export async function getOrg(): Promise<OrgConfig> {
@@ -1016,7 +1039,8 @@ export async function saveOrg(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(partial),
   })
-  if (!res.ok) throw new Error(await readError(res))
+  // 400 = zona que no existe: el texto del backend dice cómo escribirla.
+  if (!res.ok) throw await apiError(res)
   return res.json()
 }
 
@@ -2967,7 +2991,19 @@ export interface EvidencePhoto {
   size: number
   note: string
   uploaded_at: string
+  // Fase 2 del DVIR. `locked`: es parte de un DVIR firmado y no se borra
+  // (solo un admin la quita con "Redact"). `redacted`: ya se quitó; vuelve
+  // como lápida, sin archivo, con quién, cuándo (ISO con zona) y por qué.
+  locked?: boolean
+  redacted?: boolean
+  redacted_at?: string | null
+  redacted_by?: number | null
+  redacted_by_name?: string
+  redact_reason?: string
 }
+
+/** Lo más largo que acepta el motivo de "Redact" (backend: evidence.MAX_REASON). */
+export const REDACT_REASON_MAX = 200
 
 // Los dos padres cuelgan de rutas distintas (defect bajo /defects, WO bajo
 // /workorders) pero el contrato de fotos es idéntico.
@@ -2976,10 +3012,13 @@ const EVIDENCE_BASE: Record<EvidenceParent, string> = {
   wo: '/api/workorders',
 }
 
+// Con includeRedacted vienen también las lápidas de las fotos quitadas con
+// "Redact" (sin eso, el backend las omite, como antes).
 export async function listEvidencePhotos(
-  parent: EvidenceParent, parentId: number,
+  parent: EvidenceParent, parentId: number, includeRedacted = false,
 ): Promise<EvidencePhoto[]> {
-  const res = await fetch(`${EVIDENCE_BASE[parent]}/${parentId}/photos`)
+  const qs = includeRedacted ? '?include_redacted=1' : ''
+  const res = await fetch(`${EVIDENCE_BASE[parent]}/${parentId}/photos${qs}`)
   if (!res.ok) throw new Error(await readError(res))
   return (await res.json()).photos as EvidencePhoto[]
 }
@@ -3009,9 +3048,25 @@ export async function fetchEvidencePhotoUrl(photoId: number): Promise<string> {
   return URL.createObjectURL(await res.blob())
 }
 
+// 403: la foto es de un walkaround de otra persona. 409: es parte de un DVIR
+// firmado o ya se quitó con "Redact". El texto del backend dice cuál.
 export async function deleteEvidencePhoto(photoId: number): Promise<void> {
   const res = await fetch(`/api/evidence/${photoId}`, { method: 'DELETE' })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) throw await apiError(res)
+}
+
+// "Redact" (solo admin): borra el archivo y deja la lápida con el motivo
+// (obligatorio, hasta REDACT_REASON_MAX). 409 si ya se había quitado.
+export async function redactEvidencePhoto(
+  photoId: number, reason: string,
+): Promise<EvidencePhoto> {
+  const res = await fetch(`/api/evidence/${photoId}/redact`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  })
+  if (!res.ok) throw await apiError(res)
+  return (await res.json()).photo as EvidencePhoto
 }
 
 // Conteo bulk id → nº de fotos para los chips de la lista de defectos:
@@ -3088,6 +3143,9 @@ export interface WorkflowStep {
   type: WorkflowStepType
   label: string
   required: boolean
+  // Fase 2 del DVIR: categoría del diagrama de defectos ('' = sin). Las
+  // llantas siempre son "Tires"; la firma y la lectura no llevan.
+  category?: string
 }
 
 export interface WorkflowSummary {
@@ -3107,10 +3165,20 @@ export interface Workflow {
 }
 
 // Lo que viaja al guardar (sin id/pos: el backend reescribe pos secuencial).
+// `category` va siempre ('' la borra): sin el campo, el backend conserva la
+// que tenía un paso del mismo tipo y texto.
 export interface WorkflowStepInput {
   type: WorkflowStepType
   label: string
   required: boolean
+  category?: string
+}
+
+// La lista cerrada de categorías del diagrama (backend: workflows.CATEGORIES).
+export async function listWorkflowCategories(): Promise<string[]> {
+  const res = await fetch('/api/workflows/categories')
+  if (!res.ok) throw new Error(await readError(res))
+  return (await res.json()).categories as string[]
 }
 
 export async function listWorkflows(): Promise<WorkflowSummary[]> {
@@ -3125,6 +3193,8 @@ export async function getWorkflow(id: number): Promise<Workflow> {
   return res.json()
 }
 
+// 400 con el texto del backend: sin firma obligatoria no hay DVIR, o una
+// categoría que no está en la lista.
 export async function createWorkflow(
   name: string, steps: WorkflowStepInput[],
 ): Promise<Workflow> {
@@ -3133,7 +3203,7 @@ export async function createWorkflow(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, steps }),
   })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) throw await apiError(res)
   return res.json()
 }
 
@@ -3145,7 +3215,7 @@ export async function updateWorkflow(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, steps }),
   })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) throw await apiError(res)
   return res.json()
 }
 
@@ -3174,6 +3244,7 @@ export interface WalkStep {
   type: WorkflowStepType
   label: string
   required: boolean
+  category?: string
   verdict: string
   value: string
   note: string
@@ -3181,28 +3252,55 @@ export interface WalkStep {
   tires?: TireResult[]      // solo pasos 'tires', después del submit
 }
 
+// Fase 2 del DVIR: una corrida abierta se envía (y nace el DVIR), se cancela
+// (no es un DVIR) o se abandona sola a las 24 h sin enviar.
+export type WalkaroundStatus = 'in_progress' | 'submitted' | 'cancelled' | 'abandoned'
+
 export interface WalkaroundRun {
   id: number
   unit: string
   driver: string
   company: string
   workflow_name: string
-  status: string
-  started_at: string
+  status: WalkaroundStatus
+  started_at: string        // hora del server, sin zona
   submitted_at: string | null
   defects_created: number
+  dvir_id?: number | null   // el DVIR que produjo (null mientras está abierta)
+  user_id?: number | null   // quien la arrancó: solo esa persona la envía o cancela
   layout: UnitLayout        // layout de ejes snapshoteado (v2.21)
   steps: WalkStep[]
   odometer_logged?: boolean
+  already_submitted?: boolean   // un reenvío: mismo DVIR, nada nuevo
 }
 
 export interface WalkaroundRecent {
   id: number
   unit: string
   driver: string
-  status: string
-  started_at: string
+  status: WalkaroundStatus
+  started_at: string        // hora del server, sin zona
+  submitted_at: string | null
   defects_created: number
+  dvir_id: number | null
+  user_id: number | null
+}
+
+/** Un chofer del roster del taller, para elegir por quién se hace el DVIR
+ * (sin datos de contacto; el RosterDriver de arriba es el del TMS). */
+export interface DvirRosterDriver {
+  name: string
+  company: string
+  truck: string
+  trailer: string
+}
+
+// D8 ("Entered by"): el personal del taller elige al chofer de esta lista;
+// el nombre viaja tal cual vino (roster_name) y el backend lo valida.
+export async function listDvirRoster(): Promise<DvirRosterDriver[]> {
+  const res = await fetch('/api/dvirs/roster')
+  if (!res.ok) throw new Error(await readError(res))
+  return (await res.json()).drivers as DvirRosterDriver[]
 }
 
 // El workflow activo (contrato del editor v2.15): el walkaround arranca de acá.
@@ -3213,18 +3311,29 @@ export async function getActiveWorkflow(): Promise<Workflow | null> {
   return res.json()
 }
 
+// Con `roster_name` (el chofer elegido del roster) el backend ignora `driver`
+// y le pone su empresa. 400 con el texto: falta el chofer, no está en el
+// roster o no hay workflow activo. 403 sin el permiso dvir.inspect.
 export async function startWalkaround(
   unit: string, driver: string, company: string, hints: UnitHints = {},
+  rosterName = '',
 ): Promise<WalkaroundRun> {
   const res = await fetch('/api/walkarounds', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ unit, driver, company, ...hints }),
+    body: JSON.stringify({
+      unit, driver, company, ...hints,
+      ...(rosterName ? { roster_name: rosterName } : {}),
+    }),
   })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) throw await apiError(res)
   return res.json()
 }
 
+// Idempotente: reenviar una corrida ya enviada devuelve 200 con el mismo
+// dvir_id y already_submitted. 400 = falta algo en un paso; 403 = la arrancó
+// otra persona; 409 = cancelada, abandonada o con un DVIR que no es suyo.
+// `verdict` solo cuenta en los pasos de foto y de chequeo.
 export async function submitWalkaround(
   runId: number,
   results: {
@@ -3237,17 +3346,38 @@ export async function submitWalkaround(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ results }),
   })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) throw await apiError(res)
   return res.json()
 }
 
-export async function recentWalkarounds(): Promise<WalkaroundRecent[]> {
-  const res = await fetch('/api/walkarounds/recent')
+// Cancelar no hace un DVIR. Solo quien la arrancó (403); 409 si ya se envió;
+// una ya cancelada o abandonada vuelve 200 (sirve reintentar).
+// La corrida como la ve el server (fotos por paso incluidas): tras un 400
+// del envío, para no seguir con conteos viejos (una firma que no llegó).
+export async function getWalkaround(runId: number): Promise<WalkaroundRun> {
+  const res = await fetch(`/api/walkarounds/${runId}`)
+  if (!res.ok) throw await apiError(res)
+  return res.json()
+}
+
+export async function cancelWalkaround(runId: number): Promise<WalkaroundRun> {
+  const res = await fetch(`/api/walkarounds/${runId}/cancel`, { method: 'POST' })
+  if (!res.ok) throw await apiError(res)
+  return res.json()
+}
+
+// Sin includeClosed el backend solo manda las abiertas y las enviadas.
+export async function recentWalkarounds(
+  includeClosed = false,
+): Promise<WalkaroundRecent[]> {
+  const qs = includeClosed ? '?include_closed=1' : ''
+  const res = await fetch(`/api/walkarounds/recent${qs}`)
   if (!res.ok) throw new Error(await readError(res))
   return (await res.json()).walkarounds
 }
 
 // La foto del paso DURANTE la corrida (la firma también: canvas → PNG).
+// 403 = la corrida es de otra persona; 409 = ya está cerrada.
 export async function uploadWalkstepPhoto(
   stepId: number, file: File | Blob, filename = 'photo.jpg',
 ): Promise<void> {
@@ -3256,7 +3386,7 @@ export async function uploadWalkstepPhoto(
   const res = await fetch(`/api/walksteps/${stepId}/photos`, {
     method: 'POST', body: fd,
   })
-  if (!res.ok) throw new Error(await readError(res))
+  if (!res.ok) throw await apiError(res)
 }
 
 // ----- PM compliance por variante de motor (v2.18, Reports) ---------------

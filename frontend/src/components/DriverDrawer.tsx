@@ -61,6 +61,8 @@ export default function DriverDrawer(
     try {
       await saveTmsDriver(form)
       await qc.invalidateQueries({ queryKey: ['tms-drivers'] })
+      // El selector de chofer del walkaround (DVIR) lee el mismo roster.
+      void qc.invalidateQueries({ queryKey: ['dvir-roster'] })
       // El reporte de compliance depende de estas fechas.
       qc.invalidateQueries({ queryKey: ['driver-compliance'] })
       notifyOk('Profile saved', form.name)

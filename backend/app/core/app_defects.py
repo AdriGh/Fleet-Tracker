@@ -34,7 +34,7 @@ from ..db import (
     Defect, DefectEvent, Organization, SessionLocal, User, Walkaround,
     utc_iso,
 )
-from . import app_config, engine, manual_units, samsara
+from . import app_config, dvirs, engine, manual_units, samsara, workflows
 
 SOURCE = "walkaround"
 RESOLUTIONS = ("repaired", "not_needed", "duplicate")
@@ -44,12 +44,9 @@ MAX_NOTE = 2000
 # Etiquetas del formulario por defecto (workflows._DEFAULT_STEPS) -> la
 # categoría del diagrama que las ubica (frontend/src/truckZones.ts). Las
 # llaves son las etiquetas ya guardadas en defectos viejos: si el formulario
-# por defecto cambia, se agregan, no se reemplazan.
-_DEFAULT_CATEGORIES = {
-    "lights & reflectors": "Lights",
-    "tires & wheels": "Tires",
-    "coupling & air lines": "Air Lines",
-}
+# por defecto cambia, se agregan, no se reemplazan. Desde la fase 2a viven
+# en workflows (las usa también el submit).
+_DEFAULT_CATEGORIES = workflows.DEFAULT_CATEGORIES
 _TIRE = re.compile(r"^Tires - ([A-Za-z0-9]{1,6}):")
 _DASH = " — "           # raya larga con la que el walkaround une paso y nota
 
@@ -392,6 +389,11 @@ def close(ids, resolution: str, note: str,
                     resolution=res, note=text, user_id=user_id, mechanic="",
                     wo_id=None, at=now))
                 closed.append(d.id)
+        # Fase 2a: el DVIR cuyo último defecto abierto se cerró pasa a
+        # 'resolved', en la misma transacción.
+        changed = set(closed)
+        dvirs.recompute_status(session, {d.dvir_id for d in rows
+                                         if d.id in changed})
         session.commit()
     done = set(closed)      # `ids` y `rows` van en el mismo orden
     return {"closed": closed,
@@ -419,6 +421,10 @@ def reopen(ids, note: str, user_id: int | None = None) -> dict:
                     resolution="", note=text, user_id=user_id, mechanic="",
                     wo_id=None, at=now))
                 reopened.append(d.id)
+        # Y vuelve a 'unsafe' si se reabre uno de sus defectos.
+        changed = set(reopened)
+        dvirs.recompute_status(session, {d.dvir_id for d in rows
+                                         if d.id in changed})
         session.commit()
     done = set(reopened)
     return {"reopened": reopened,

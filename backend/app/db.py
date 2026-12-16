@@ -15,7 +15,7 @@ from pathlib import Path
 from sqlalchemy import (
     Boolean, Date, DateTime, Float, ForeignKey, Index, Integer,
     PrimaryKeyConstraint, String, Text, UniqueConstraint, create_engine,
-    event, func, select,
+    event, false, func, select,
 )
 from sqlalchemy.orm import (
     DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker,
@@ -116,6 +116,21 @@ class Defect(OrgScoped, Base):
                                             server_default="")
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime,
                                                          nullable=True)
+    # Fase 2a: de qué DVIR salió (dvir.id, solo los de la app) y de qué paso
+    # (walkaround_step.id); la categoría del paso, que lo ubica en el
+    # diagrama; la posición si es una llanta, y el primer reporte
+    # (`opened_at`, UTC sin zona): la firma del DVIR en los de la app, el
+    # día del bloque (00:00 en la zona de la flota) en los importados.
+    dvir_id: Mapped[int | None] = mapped_column(Integer, nullable=True,
+                                                index=True)
+    walkaround_step_id: Mapped[int | None] = mapped_column(Integer,
+                                                           nullable=True)
+    category: Mapped[str] = mapped_column(String(40), default="",
+                                          server_default="")
+    tire_pos: Mapped[str] = mapped_column(String(6), default="",
+                                          server_default="")
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime,
+                                                       nullable=True)
 
     block: Mapped[ReportBlock] = relationship(
         back_populates="defect_items")
@@ -143,6 +158,73 @@ class DefectEvent(OrgScoped, Base):
                                           server_default="")
     wo_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Dvir(OrgScoped, Base):
+    """Un DVIR: la inspección firmada de una unidad (fase 2a de la fusión
+    DVIR + walkaround). Nace al enviar un walkaround (source 'app'); los del
+    ELD y los de archivos llegan con la extensión E2 ('eld' | 'csv').
+
+    `walkaround` sigue guardando el cómo (pasos, fotos, llantas); acá queda
+    el registro. Todas las horas van en UTC sin zona; `fleet_day` es el día
+    local de la flota (org_config.fleet_tz). `result` es lo que se firmó y no
+    cambia; `status` es el estado actual ('resolved' cuando se cerraron todos
+    sus defectos). Las columnas de las extensiones (trailer,
+    inspection_type, driver_declared, prev_*, merged_into, raw_status,
+    withdrawn, external_id) existen desde ya y quedan vacías hasta su
+    decisión, así no hace falta otra migración."""
+    __tablename__ = "dvir"
+    __table_args__ = (
+        Index("ix_dvir_org_fleet_day", "org_id", "fleet_day"),
+        Index("ix_dvir_org_unit_signed", "org_id", "unit", "signed_at"),
+        # Una corrida, un DVIR: el respaldo del submit idempotente.
+        Index("ux_dvir_walkaround_id", "walkaround_id", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(String(8), default="app",
+                                        server_default="app")
+    external_id: Mapped[str | None] = mapped_column(String(128),
+                                                    nullable=True)
+    walkaround_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    company: Mapped[str] = mapped_column(String(64), default="",
+                                         server_default="")
+    driver: Mapped[str] = mapped_column(String(128), default="",
+                                        server_default="")
+    # El chofer de la app que lo firmó (su membresía), o quién del taller lo
+    # cargó por un chofer ("Entered by").
+    driver_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    entered_by_user_id: Mapped[int | None] = mapped_column(Integer,
+                                                           nullable=True)
+    unit: Mapped[str] = mapped_column(String(64))
+    unit_kind: Mapped[str] = mapped_column(String(16), default="truck",
+                                           server_default="truck")
+    trailer: Mapped[str] = mapped_column(String(64), default="",
+                                         server_default="")
+    inspection_type: Mapped[str] = mapped_column(String(8), default="",
+                                                 server_default="")
+    signed: Mapped[bool] = mapped_column(Boolean, default=False,
+                                         server_default=false())
+    result: Mapped[str] = mapped_column(String(8))           # safe | defects
+    status: Mapped[str] = mapped_column(String(12))  # safe|unsafe|resolved
+    driver_declared: Mapped[str] = mapped_column(String(12), default="",
+                                                 server_default="")
+    defects_count: Mapped[int] = mapped_column(Integer, default=0,
+                                               server_default="0")
+    signed_at: Mapped[datetime] = mapped_column(DateTime)
+    fleet_day: Mapped[date] = mapped_column(Date)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime,
+                                                        nullable=True)
+    odometer: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prev_dvir_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prev_reviewed: Mapped[bool | None] = mapped_column(Boolean,
+                                                       nullable=True)
+    merged_into: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    raw_status: Mapped[str] = mapped_column(String(32), default="",
+                                            server_default="")
+    withdrawn: Mapped[bool] = mapped_column(Boolean, default=False,
+                                            server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class Poi(Base):
@@ -490,6 +572,17 @@ class EvidencePhoto(OrgScoped, Base):
     size: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[str] = mapped_column(String(200), default="")
     uploaded_at: Mapped[datetime] = mapped_column(DateTime)
+    # Fase 2b: las fotos de una corrida enviada (firma y pasos OK incluidos)
+    # son parte de un DVIR firmado y no se borran (`locked`). Solo un admin
+    # puede quitar una ("Redact"): se borra el archivo y la fila queda como
+    # lápida con quién (user.id), cuándo (UTC sin zona) y por qué.
+    locked: Mapped[bool] = mapped_column(Boolean, default=False,
+                                         server_default=false())
+    redacted_at: Mapped[datetime | None] = mapped_column(DateTime,
+                                                         nullable=True)
+    redacted_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    redact_reason: Mapped[str] = mapped_column(String(200), default="",
+                                               server_default="")
 
 
 class MaintRecord(OrgScoped, Base):
@@ -836,6 +929,10 @@ class WorkflowStep(OrgScoped, Base):
     type: Mapped[str] = mapped_column(String(8))
     label: Mapped[str] = mapped_column(String(120))
     required: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Fase 2a: la categoría del diagrama (workflows.CATEGORIES) que ubica en
+    # el perfil de la unidad los defectos de este paso. '' = sin categoría.
+    category: Mapped[str] = mapped_column(String(40), default="",
+                                          server_default="")
 
 
 class Walkaround(OrgScoped, Base):
@@ -853,13 +950,17 @@ class Walkaround(OrgScoped, Base):
     company: Mapped[str] = mapped_column(String(64), default="")
     workflow_id: Mapped[int] = mapped_column(Integer)
     workflow_name: Mapped[str] = mapped_column(String(80))
+    # in_progress -> submitted (nace su DVIR) | cancelled (a mano) |
+    # abandoned (más de 24 h sin enviar, fase 2b).
     status: Mapped[str] = mapped_column(String(12), default="in_progress")
     started_at: Mapped[datetime] = mapped_column(DateTime)
     submitted_at: Mapped[datetime | None] = mapped_column(
         DateTime, nullable=True)
     defects_created: Mapped[int] = mapped_column(Integer, default=0)
     # v2.23: usuario que la arrancó. Un chofer de la app móvil solo ve y
-    # envía las suyas (core/driver_portal.py); NULL en las de la web.
+    # envía las suyas (core/driver_portal.py). Desde la fase 2b también en
+    # la web: solo quien la arrancó la envía, la cancela o le sube fotos
+    # (NULL en las corridas web de antes).
     user_id: Mapped[int | None] = mapped_column(Integer, nullable=True,
                                                 index=True)
 
@@ -881,6 +982,11 @@ class WalkaroundStep(OrgScoped, Base):
     verdict: Mapped[str] = mapped_column(String(8), default="")
     value: Mapped[str] = mapped_column(String(40), default="")
     note: Mapped[str] = mapped_column(String(300), default="")
+    # Fase 2a: la categoría del paso, copiada del formulario al arrancar
+    # (snapshot, como el resto del paso): el submit la usa para el detalle
+    # del defecto aunque el formulario cambie a mitad de la corrida.
+    category: Mapped[str] = mapped_column(String(40), default="",
+                                          server_default="")
 
 
 class WalkaroundTire(OrgScoped, Base):
@@ -1327,7 +1433,69 @@ def _migrate() -> None:
                 f"INSERT INTO tms_driver ({keep}) "
                 f"SELECT {keep} FROM tms_driver_old")
             conn.exec_driver_sql("DROP TABLE tms_driver_old")
+        _migrate_dvir(conn)
         conn.commit()
+
+
+def _migrate_dvir(conn) -> None:
+    """Fases 2a y 2b de la fusión DVIR + walkaround y D8, para el SQLite de
+    desarrollo (paridad con las migraciones Alembic b5e1c7d3f9a2,
+    c6f2d8e4a0b3 y d7a3e9f5b1c4). La tabla dvir la crea create_all; acá van
+    las columnas nuevas de tablas que ya existían y los rellenos, que corren
+    UNA sola vez: el de la 2a cuando aparece defect.dvir_id, y el de la 2b y
+    el permiso dvir.inspect cuando aparece evidence_photo.locked (una base
+    nueva ya nace con las columnas y no tiene nada que rellenar)."""
+    import logging
+
+    from .core import dvir_backfill
+
+    log = logging.getLogger("app.db")
+
+    def cols(table: str) -> set:
+        return {r[1] for r in conn.exec_driver_sql(
+            f"PRAGMA table_info({table})").fetchall()}
+
+    d_now = cols("defect")
+    first_2a = "dvir_id" not in d_now
+    for col, ddl in {
+        "dvir_id": "INTEGER",
+        "walkaround_step_id": "INTEGER",
+        "category": "VARCHAR(40) NOT NULL DEFAULT ''",
+        "tire_pos": "VARCHAR(6) NOT NULL DEFAULT ''",
+        "opened_at": "DATETIME",
+    }.items():
+        if col not in d_now:
+            conn.exec_driver_sql(f"ALTER TABLE defect ADD COLUMN {col} {ddl}")
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS ix_defect_dvir_id ON defect (dvir_id)")
+    for table in ("workflow_step", "walkaround_step"):
+        if "category" not in cols(table):
+            conn.exec_driver_sql(
+                f"ALTER TABLE {table} ADD COLUMN category "
+                "VARCHAR(40) NOT NULL DEFAULT ''")
+    if first_2a:
+        rep = dvir_backfill.backfill_2a(
+            conn, server_tz=dvir_backfill.server_zone())
+        for line in rep.lines():
+            log.info("relleno de la fase 2a: %s", line)
+
+    p_now = cols("evidence_photo")
+    first_2b = "locked" not in p_now
+    for col, ddl in {
+        "locked": "BOOLEAN NOT NULL DEFAULT 0",
+        "redacted_at": "DATETIME",
+        "redacted_by": "INTEGER",
+        "redact_reason": "VARCHAR(200) NOT NULL DEFAULT ''",
+    }.items():
+        if col not in p_now:
+            conn.exec_driver_sql(
+                f"ALTER TABLE evidence_photo ADD COLUMN {col} {ddl}")
+    if first_2b:
+        done = dvir_backfill.backfill_2b(conn)
+        granted = dvir_backfill.grant_dvir_inspect(conn)
+        log.info("relleno de la fase 2b: %s fotos bloqueadas, %s corridas "
+                 "abandonadas; dvir.inspect en %s roles", done["locked"],
+                 done["abandoned"], granted)
 
 
 def init_schema() -> None:
@@ -1425,6 +1593,13 @@ def save_block(company, date_label, block_date, groups, metrics,
 
     BlockHasPhotos si el bloque que se reemplazaría tiene fotos en algún
     defecto (no toca nada)."""
+    # Fase 2a: el primer reporte de un defecto importado es el día del
+    # bloque (el archivo no trae la hora): su 00:00 en la zona de la flota,
+    # en UTC. Se lee antes de abrir la sesión (leer la config puede
+    # escribirla la primera vez). Import diferido: org_config importa este
+    # módulo.
+    from .core import fleet_time, org_config
+    opened = fleet_time.day_start_utc(block_date, org_config.fleet_tz())
     with SessionLocal() as session:
         existing = _blocks_of(session, company, block_date)
         if _defects_have_photos(
@@ -1468,6 +1643,7 @@ def save_block(company, date_label, block_date, groups, metrics,
                 detail=d["detail"],
                 mechanic=d["mechanic"],
                 mechanic_notes=d["mechanic_notes"],
+                opened_at=opened,
             ))
         session.add(block)
         session.commit()
@@ -1608,6 +1784,12 @@ def list_defects(company=None, status=None, unit=None, limit=400):
             "block_id": r.block_id,
             "resolution": r.resolution or "",
             "resolved_at": utc_iso(r.resolved_at),
+            # Fase 2a: su DVIR (solo los de la app), la categoría y la
+            # llanta que lo ubican en el diagrama, y el primer reporte.
+            "dvir_id": r.dvir_id,
+            "category": r.category or "",
+            "tire_pos": r.tire_pos or "",
+            "opened_at": utc_iso(r.opened_at),
         } for r in rows]
 
 

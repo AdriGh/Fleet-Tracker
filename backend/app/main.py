@@ -190,10 +190,20 @@ def _scope_for(method: str, path: str) -> str | None:
     # Control remoto de reefers (setpoint/modo OEM vía Lynx): acción de flota.
     if path.startswith("/api/reefer/"):
         return "fleet.edit"
+    # Registro DVIR (fase 2a de la fusión DVIR + walkaround): /api/dvirs es
+    # de lectura. Declarado aparte para no caer por coincidencia de texto en
+    # el prefijo /api/dvir de abajo: una escritura futura (unmerge, E2) se
+    # declara explícita; hasta entonces, solo admin.
+    if path == "/api/dvirs" or path.startswith("/api/dvirs/"):
+        return "settings.manage"
     # SEC-1: mapa (POIs + búsqueda Google que factura), import de reporting ELD
     # y borrado de bloques DVIR -> acción de flota (no para 'viewer').
     if path.startswith(("/api/pois", "/api/reporting", "/api/dvir")):
         return "fleet.edit"
+    # "Redact" de una foto (fase 2b): solo admin. ANTES de la regla general
+    # de /api/evidence, que da maint.edit.
+    if path.startswith("/api/evidence/") and path.endswith("/redact"):
+        return "settings.manage"
     # Evidencia fotográfica (v2.14, elemento 01): subir/borrar fotos de
     # defectos y WOs es trabajo de mantenimiento. /evidence/counts viaja por
     # POST solo para mandar la lista de ids en el body: es una LECTURA bulk,
@@ -207,12 +217,13 @@ def _scope_for(method: str, path: str) -> str | None:
         return "maint.edit"
     if path.startswith(("/api/defects", "/api/evidence")):
         return "maint.edit"
-    # Walkaround (v2.16, elemento 02): el ACTOR es el driver — arrancar la
-    # corrida, subir la foto del paso y hacer submit debe funcionar para
-    # cualquier autenticado, no solo mantenimiento (el defecto que nace del
-    # submit lo crea el server, no un permiso del driver).
+    # Walkaround = hacer un DVIR desde la web o un teléfono del taller (D8 B
+    # de la fusión DVIR + walkaround): arrancar, subir fotos de un paso,
+    # enviar y cancelar exigen dvir.inspect (admin, dispatcher, safety y
+    # mechanic; el viewer no). Antes bastaba estar autenticado. El chofer de
+    # la app usa /api/me/*, que sigue igual (arriba).
     if path.startswith(("/api/walkarounds", "/api/walksteps")):
-        return None
+        return "dvir.inspect"
     # Escrituras abiertas a cualquier autenticado (generar reportes DVIR).
     if path in _AUTHONLY_WRITE:
         return None

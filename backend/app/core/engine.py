@@ -12,6 +12,7 @@ Reglas de negocio (validadas contra el informe original):
 import csv
 import io
 import re
+import time
 from datetime import datetime
 
 import pandas as pd
@@ -68,11 +69,34 @@ def norm(text) -> str:
     return re.sub(r"\s+", "", str(text or "").strip()).upper()
 
 
+# La zona de cada taller se recuerda unos segundos: parse_signed_at la pide
+# por cada firma del archivo.
+_TZ_TTL = 30.0
+_tz_cache: dict = {}
+
+
 def _fleet_tz():
-    """La zona de la flota: por ahora, la constante del módulo del ELD
-    (import diferido: el motor no depende de él al cargar)."""
-    from .samsara import _FLEET_TZ
-    return _FLEET_TZ
+    """La zona de la flota del taller actual (fase 2a: `fleet_tz` en la
+    configuración del taller; sin configurar, la hora Central del import
+    del ELD). Imports diferidos: el motor no depende de la base al
+    cargar."""
+    from . import org_config, tenant
+    org = tenant.get_current_org()
+    now = time.monotonic()
+    hit = _tz_cache.get(org)
+    if hit is not None and now - hit[0] < _TZ_TTL:
+        return hit[1]
+    tz = org_config.fleet_tz()
+    _tz_cache[org] = (now, tz)
+    return tz
+
+
+def forget_tz() -> None:
+    """Olvida las zonas recordadas: la llama org_config.save al guardar la
+    configuración de un taller, así el próximo import ya usa la nueva (las
+    de los demás talleres se vuelven a leer, nada más). Es por proceso:
+    otro worker la ve cuando vence la suya (_TZ_TTL)."""
+    _tz_cache.clear()
 
 
 def parse_signed_at(text):

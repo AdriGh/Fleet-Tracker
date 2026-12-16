@@ -40,17 +40,88 @@ _SEED_LOCK = threading.Lock()
 # sobre su diagrama (core/unit_layouts.py).
 STEP_TYPES = ("check", "photo", "read", "sign", "tires")
 
+# Categorías del diagrama de la unidad (fase 2a de la fusión DVIR +
+# walkaround): las mismas llaves que mapean a una zona en
+# frontend/src/truckZones.ts (camión y tráiler). El defecto de un paso nace
+# como "<categoría> - <etiqueta>: <nota>" y la web lo pinta en su zona.
+# Cerrada a propósito: una categoría que la web no conoce no pinta nada.
+CATEGORIES: tuple[str, ...] = (
+    "Air Conditioner", "Air Lines", "Brake Connections", "Brakes",
+    "Coupling Devices", "Doors", "Engine", "Exhaust", "Fluid Levels",
+    "Landing Gear", "Lights", "Lights, Front", "Lights, Rear", "Mirrors",
+    "Oil Pressure", "Rear End", "Reflectors", "Roof", "Suspension",
+    "Tire Chains", "Tires", "Transmission", "Wheels Rims", "Windows",
+    "Windshield Clean, Intact", "Windshield Wiper Fluid",
+    "Windshield Wipers",
+)
+_CATEGORY_BY_KEY = {c.lower(): c for c in CATEGORIES}
+TIRES_CATEGORY = "Tires"
+
+# Etiquetas del formulario por defecto -> su categoría. Las llaves son las
+# etiquetas ya guardadas en pasos y defectos viejos (las lee también
+# app_defects al traducir lo viejo): si el formulario cambia, se agregan,
+# no se reemplazan.
+DEFAULT_CATEGORIES = {
+    "lights & reflectors": "Lights",
+    "tires & wheels": "Tires",
+    "coupling & air lines": "Air Lines",
+}
+
 # Seed del primer workflow del tenant: un pre-trip genérico REAL (luces,
 # llantas, acople, odómetro, firma) — el manager edita sobre algo que ya
 # funciona en vez de mirar un editor vacío.
 _DEFAULT_NAME = "Pre-trip"
 _DEFAULT_STEPS = [
-    {"type": "photo", "label": "Lights & reflectors", "required": True},
-    {"type": "tires", "label": "Tires & wheels", "required": True},
-    {"type": "check", "label": "Coupling & air lines", "required": True},
-    {"type": "read", "label": "Odometer reading", "required": False},
-    {"type": "sign", "label": "Driver signature", "required": True},
+    {"type": "photo", "label": "Lights & reflectors", "required": True,
+     "category": "Lights"},
+    {"type": "tires", "label": "Tires & wheels", "required": True,
+     "category": TIRES_CATEGORY},
+    {"type": "check", "label": "Coupling & air lines", "required": True,
+     "category": "Air Lines"},
+    {"type": "read", "label": "Odometer reading", "required": False,
+     "category": ""},
+    {"type": "sign", "label": "Driver signature", "required": True,
+     "category": ""},
 ]
+# El paso de firma que start() agrega a la copia de un formulario que no
+# tiene ninguno obligatorio (fase 2a).
+SIGN_STEP = {"type": "sign", "label": "Driver signature", "required": True,
+             "category": ""}
+
+
+def default_category(label: str) -> str:
+    """La categoría de una etiqueta del formulario por defecto, o ''."""
+    return DEFAULT_CATEGORIES.get((label or "").strip().lower(), "")
+
+
+def step_category(stype: str, label: str, category: str = "") -> str:
+    """La categoría que vale para un paso: las llantas siempre "Tires", la
+    firma y la lectura ninguna, y el resto la suya o, si no tiene (pasos
+    guardados antes de la fase 2a o desde un editor que no la manda), la
+    del formulario por defecto para su etiqueta."""
+    if stype == "tires":
+        return TIRES_CATEGORY
+    if stype in ("sign", "read"):
+        return ""
+    return category or default_category(label)
+
+
+def clean_category(raw, stype: str) -> str:
+    """La categoría de un paso, con la grafía de CATEGORIES (sin importar
+    mayúsculas). Las llantas siempre son "Tires" (su defecto ya empieza con
+    "Tires - <posición>") y la firma y la lectura no tienen (no dan
+    defectos). ValueError si no es una de la lista."""
+    if stype == "tires":
+        return TIRES_CATEGORY
+    if stype in ("sign", "read"):
+        return ""
+    text = " ".join(str(raw or "").split())
+    if not text:
+        return ""
+    found = _CATEGORY_BY_KEY.get(text.lower())
+    if found is None:
+        raise ValueError(f"unknown category '{text[:40]}'")
+    return found
 
 
 def _steps_of(session, wid: int) -> list[dict]:
@@ -58,7 +129,8 @@ def _steps_of(session, wid: int) -> list[dict]:
         select(WorkflowStep).where(WorkflowStep.workflow_id == wid)
         .order_by(WorkflowStep.pos)).all()
     return [{"id": st.id, "pos": st.pos, "type": st.type,
-             "label": st.label, "required": st.required} for st in rows]
+             "label": st.label, "required": st.required,
+             "category": st.category or ""} for st in rows]
 
 
 def _wf_dict(session, wf: Workflow) -> dict:
@@ -71,7 +143,13 @@ def _wf_dict(session, wf: Workflow) -> dict:
 
 def _clean_steps(raw: list | None) -> list[dict]:
     """Valida y normaliza los pasos del payload. ValueError con mensaje
-    claro (el editor lo muestra tal cual en el toast)."""
+    claro (el editor lo muestra tal cual en el toast).
+
+    Fase 2a: cada paso puede traer su `category` (CATEGORIES) y el
+    formulario necesita al menos un paso de firma obligatorio: sin firma no
+    hay DVIR. Un paso que no la trae (None: el editor de antes no la
+    conoce) queda con category None y save_workflow le deja la que ya
+    tenía; '' la borra."""
     steps = []
     for i, s in enumerate(raw or [], start=1):
         stype = str((s or {}).get("type", "")).strip()
@@ -82,10 +160,21 @@ def _clean_steps(raw: list | None) -> list[dict]:
         label = str((s or {}).get("label", "")).strip()
         if not label:
             raise ValueError(f"Step {i}: label can't be empty.")
+        raw_category = (s or {}).get("category")
+        try:
+            category = (None if raw_category is None
+                        and stype not in ("tires", "sign", "read")
+                        else clean_category(raw_category, stype))
+        except ValueError as exc:
+            raise ValueError(f"Step {i}: {exc}. Pick one from the list.")
         steps.append({"type": stype, "label": label[:120],
-                      "required": bool((s or {}).get("required", False))})
+                      "required": bool((s or {}).get("required", False)),
+                      "category": category})
     if not steps:
         raise ValueError("A workflow needs at least one step.")
+    if not any(st["type"] == "sign" and st["required"] for st in steps):
+        raise ValueError("The form needs a required signature step: "
+                         "without it there's no DVIR.")
     return steps
 
 
@@ -155,12 +244,18 @@ def save_workflow(wid: int | None, payload: dict) -> dict:
 
     Replace-all en UNA transacción: se borran las hijas y se reinsertan con
     pos secuencial (0..n-1). Si algo del payload no valida, el ValueError
-    corta ANTES de tocar la base — nunca queda un workflow a medias."""
+    corta ANTES de tocar la base — nunca queda un workflow a medias.
+
+    Un paso que llega sin `category` (el editor web de antes de la fase 2a
+    manda solo tipo, etiqueta y obligatorio) conserva la del paso guardado
+    con el mismo tipo y la misma etiqueta: guardar desde ese editor no
+    borra las categorías."""
     name = str((payload or {}).get("name", "")).strip()
     if not name:
         raise ValueError("The workflow needs a name.")
     steps = _clean_steps((payload or {}).get("steps"))
     with SessionLocal() as s:
+        kept: dict[tuple[str, str], str] = {}
         if wid is None:
             wf = Workflow(name=name[:80], active=False,
                           updated_at=datetime.now())
@@ -170,11 +265,16 @@ def save_workflow(wid: int | None, payload: dict) -> dict:
             wf = s.scalars(select(Workflow).where(Workflow.id == wid)).first()
             if wf is None:
                 raise ValueError("Workflow not found.")
+            for old in _steps_of(s, wf.id):
+                kept.setdefault((old["type"], old["label"]), old["category"])
             wf.name = name[:80]
             wf.updated_at = datetime.now()
             s.execute(delete(WorkflowStep)
                       .where(WorkflowStep.workflow_id == wf.id))
         for pos, st in enumerate(steps):
+            if st["category"] is None:
+                st = {**st, "category": kept.get((st["type"], st["label"]),
+                                                 "")}
             s.add(WorkflowStep(workflow_id=wf.id, pos=pos, **st))
         s.commit()
         return _wf_dict(s, wf)
