@@ -419,8 +419,8 @@ export default function UnitProfilePage({ unit, onClose }: {
               <p className="up-diagram-cap">
                 Top view of <b>this unit</b> ({unit})
                 {info?.model ? <> · <b>{info.model}</b></> : null}
-                {' '}— tires show their last walkaround rating; red parts
-                have an open defect.
+                {' '}— tires keep the rating of the last walkaround until the
+                next one, even after a repair; red parts have an open defect.
               </p>
               {defectGroups.length > 0 ? (
                 <div className="up-zone-note">

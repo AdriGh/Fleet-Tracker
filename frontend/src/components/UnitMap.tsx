@@ -79,8 +79,10 @@ export default function UnitMap({
           <span>{layout.label}</span>
         )}
         <span className="muted">
+          {/* La calificación es la del último walkaround: cerrar un defecto
+              de llanta no la cambia hasta el siguiente. */}
           {last
-            ? `Tires checked ${new Date(last).toLocaleDateString('en-US', {
+            ? `Tire ratings as of the last inspection, ${new Date(last).toLocaleDateString('en-US', {
               month: 'short', day: 'numeric' })}`
             : 'No tire inspection yet'}
         </span>
