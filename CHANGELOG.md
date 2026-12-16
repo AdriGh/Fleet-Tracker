@@ -106,14 +106,25 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
   `POST /api/auth/logout`.
 - En el teléfono, después de *Sign out* la página de entrada vuelve a bajar y,
   al entrar otra vez, el menú ya no aparece abierto.
+- Si la sesión termina por un 401 (por ejemplo, con *Sign out* en otra
+  pestaña), la app vuelve a la entrada y cierra lo que estaba abierto: el
+  aviso de salida, el cajón de un DVIR o de un chofer, el buscador y el menú
+  del teléfono. Antes, todo eso reaparecía al volver a entrar, aunque
+  entrara otro usuario: si el aviso era el de *Sign out*, su botón cerraba
+  la sesión nueva, y en el teléfono, con el menú abierto, la página de
+  entrada no bajaba.
 - Al salir de una pantalla por un botón que después ya no está (*New DVIR*
   de la cabecera, las guías del Dashboard, *View defects*, *All DVIRs for
-  this unit*, el *Next:* del onboarding, las tarjetas del Dashboard o los
-  enlaces de Cold Chain), con aviso de salida o sin él, el foco va al
-  contenido en vez de perderse en la página.
+  this unit*, el *Next:* del onboarding, las tarjetas del Dashboard, los
+  enlaces de Cold Chain, la tarjeta de una unidad en Fleet o *Back* en su
+  perfil), con aviso de salida o sin él, el foco va al contenido en vez de
+  perderse en la página.
 - Al cambiar de pantalla, la nueva empieza arriba (o en la fila pedida, en
   Cold Chain) en vez de abrir con el scroll de la anterior, con el título
-  fuera de la vista.
+  fuera de la vista. También dentro de DVIR, cuando la pantalla se elige en
+  el buscador o en el menú.
+- En el teléfono, *Show them* del aviso de Defects baja hasta *Summary by
+  unit* sin dejar el título debajo de la barra de arriba.
 - Al abrir el cajón de un chofer, el foco entra en él y el Tab queda
   adentro; al cerrarlo, vuelve a la lupa o, en el teléfono, al contenido.
 
