@@ -10,7 +10,8 @@ import {
   listPM, saveUnitSettings, type FleetUnit, type UnitSettings,
 } from '../api'
 import { notifyOk, notifyErr } from '../toast'
-import { isAppDefect, isDemoDefect } from '../appDefects'
+import { usePerms } from '../perms'
+import { defectText, isAppDefect, isDemoDefect } from '../appDefects'
 import { AppDefectMeta } from './defects/AppDefectMeta'
 
 const norm = (s: string) => s.trim().toUpperCase().replace(/\s+/g, '')
@@ -34,6 +35,8 @@ export default function UnitDrawer(
   const open = !!unit
   const isTruck = unit?.kind === 'truck'
   const qc = useQueryClient()
+  // "→ WO" crea una orden: sin maint.edit no se ofrece (el backend la rechaza igual).
+  const canCreateWo = usePerms().can('maint.edit')
   const [archiving, setArchiving] = useState(false)
 
   // Device settings (G3): apodo, grupo, mute de alertas, notas.
@@ -206,15 +209,19 @@ export default function UnitDrawer(
                             {d.dvir_type && !isAppDefect(d) && (
                               <span className="ud-type">{d.dvir_type}</span>
                             )}
-                            <button className="btn btn-ghost btn-xs ud-towo"
-                              title="Create a work order from this defect"
-                              disabled={creatingWo === i}
-                              onClick={() =>
-                                defectToWo(i, d.detail, d.dvir_type)}>
-                              {creatingWo === i ? 'Creating…' : '→ WO'}
-                            </button>
+                            {canCreateWo && (
+                              <button className="btn btn-ghost btn-xs ud-towo"
+                                title="Create a work order from this defect"
+                                disabled={creatingWo === i}
+                                onClick={() =>
+                                  defectToWo(i, d.detail, d.dvir_type)}>
+                                {creatingWo === i ? 'Creating…' : '→ WO'}
+                              </button>
+                            )}
                           </div>
-                          <p className="ud-def-text">{d.detail || '—'}</p>
+                          <p className="ud-def-text">
+                            {(isAppDefect(d) ? defectText(d.detail) : d.detail) || '—'}
+                          </p>
                           {d.driver && <span className="ud-def-by">{d.driver}</span>}
                         </li>
                       ))}
@@ -223,8 +230,8 @@ export default function UnitDrawer(
                   {!defectsQ.isPending && demoCount > 0 && (
                     <p className="dfa-drawer-demo">
                       {demoCount === 1
-                        ? '1 sample defect from the demo ELD isn’t counted here.'
-                        : `${demoCount} sample defects from the demo ELD aren’t counted here.`}
+                        ? '1 sample defect from the demo ELD isn’t shown or counted here.'
+                        : `${demoCount} sample defects from the demo ELD aren’t shown or counted here.`}
                     </p>
                   )}
                 </section>
