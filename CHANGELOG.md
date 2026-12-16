@@ -100,14 +100,22 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
 - En el tema oscuro, las celdas de color de la vista previa del ELD ahora se
   leen.
 - En la versión web de la app, Enter abre las filas que navegan.
-- *Sign out* ya no vuelve a mostrar la app con la sesión ya cerrada: el
-  estado de la sesión se pide cuando termina el logout. Venía de la 2.24.0.
+- *Sign out* ya no vuelve a mostrar la app con la sesión ya cerrada: mientras
+  sale el logout se ve la pantalla de carga, y el estado de la sesión se pide
+  cuando termina. Venía de la 1.35.0, cuando *Sign out* pasó a llamar a
+  `POST /api/auth/logout`.
+- En el teléfono, después de *Sign out* la página de entrada vuelve a bajar y,
+  al entrar otra vez, el menú ya no aparece abierto.
 - Al salir de una pantalla por un botón que después ya no está (*New DVIR*
   de la cabecera, las guías del Dashboard, *View defects*, *All DVIRs for
-  this unit* o el *Next:* del onboarding), con aviso de salida o sin él, el
-  foco va al contenido en vez de perderse en la página.
+  this unit*, el *Next:* del onboarding, las tarjetas del Dashboard o los
+  enlaces de Cold Chain), con aviso de salida o sin él, el foco va al
+  contenido en vez de perderse en la página.
+- Al cambiar de pantalla, la nueva empieza arriba (o en la fila pedida, en
+  Cold Chain) en vez de abrir con el scroll de la anterior, con el título
+  fuera de la vista.
 - Al abrir el cajón de un chofer, el foco entra en él y el Tab queda
-  adentro; al cerrarlo, vuelve a lo que lo abrió.
+  adentro; al cerrarlo, vuelve a la lupa o, en el teléfono, al contenido.
 
 ### Migración
 - Ninguna: el head de Alembic sigue en `d7a3e9f5b1c4`.
