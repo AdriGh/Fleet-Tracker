@@ -20,7 +20,7 @@ import {
   authStatus, cancelWalkaround, errorStatus, getActiveWorkflow, listDvirRoster,
   listFleet, recentWalkarounds, startWalkaround, submitWalkaround,
   uploadWalkstepPhoto,
-  type RosterDriver, type TireRating, type UnitLayout, type WalkaroundRecent,
+  type DvirRosterDriver, type TireRating, type UnitLayout, type WalkaroundRecent,
   type WalkaroundRun, type WalkaroundStatus, type WalkStep,
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
@@ -279,7 +279,7 @@ function TireStep({ layout, drafts, cursor, onCursor, onPatch, onRestGood }: {
 // Mismo campo de siempre (puente de estilo, como Unit), ahora una lista
 // cerrada: el roster del taller, sin datos de contacto. Los choferes con la
 // unidad elegida asignada van primero.
-const driverLabel = (d: RosterDriver) =>
+const driverLabel = (d: DvirRosterDriver) =>
   d.company ? `${d.name} · ${d.company}` : d.name
 
 function DriverPicker({
@@ -288,8 +288,8 @@ function DriverPicker({
 }: {
   id: string
   unit: string
-  roster: RosterDriver[]
-  onUnit: RosterDriver[]
+  roster: DvirRosterDriver[]
+  onUnit: DvirRosterDriver[]
   loading: boolean
   failed: boolean
   value: string
@@ -298,7 +298,7 @@ function DriverPicker({
   onOpenSettings: () => void
 }) {
   const empty = !loading && !failed && roster.length === 0
-  const options = (list: RosterDriver[], prefix: string) => list.map((d, i) => (
+  const options = (list: DvirRosterDriver[], prefix: string) => list.map((d, i) => (
     <option key={`${prefix}${i}`} value={d.name}>{driverLabel(d)}</option>
   ))
   return (
@@ -440,9 +440,11 @@ export default function WalkaroundPage({ onNavigate }: {
   const fleetQ = useQuery({ queryKey: ['fleet'], queryFn: listFleet })
   const canEditForm = can('settings.manage')
   const wfQ = useQuery({ queryKey: ['workflow-active'], queryFn: getActiveWorkflow })
+  // Sin caché "fresca": al volver al inicio se pide de nuevo (un chofer
+  // agregado o quitado del roster se ve enseguida).
   const rosterQ = useQuery({
     queryKey: ['dvir-roster'], queryFn: listDvirRoster,
-    enabled: canInspect && phase === 'start',
+    enabled: canInspect && phase === 'start', staleTime: 0,
   })
   // Con las cerradas: cada corrida con su estado (también las canceladas y
   // las abandonadas a las 24 h, que no hicieron DVIR).

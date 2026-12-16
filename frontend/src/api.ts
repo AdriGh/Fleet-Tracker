@@ -3286,8 +3286,9 @@ export interface WalkaroundRecent {
   user_id: number | null
 }
 
-/** Un chofer del roster del taller, para elegir por quién se hace el DVIR. */
-export interface RosterDriver {
+/** Un chofer del roster del taller, para elegir por quién se hace el DVIR
+ * (sin datos de contacto; el RosterDriver de arriba es el del TMS). */
+export interface DvirRosterDriver {
   name: string
   company: string
   truck: string
@@ -3296,10 +3297,10 @@ export interface RosterDriver {
 
 // D8 ("Entered by"): el personal del taller elige al chofer de esta lista;
 // el nombre viaja tal cual vino (roster_name) y el backend lo valida.
-export async function listDvirRoster(): Promise<RosterDriver[]> {
+export async function listDvirRoster(): Promise<DvirRosterDriver[]> {
   const res = await fetch('/api/dvirs/roster')
   if (!res.ok) throw new Error(await readError(res))
-  return (await res.json()).drivers as RosterDriver[]
+  return (await res.json()).drivers as DvirRosterDriver[]
 }
 
 // El workflow activo (contrato del editor v2.15): el walkaround arranca de acá.
