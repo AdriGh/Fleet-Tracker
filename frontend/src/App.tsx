@@ -10,7 +10,7 @@ import {
 } from './api'
 import { PermsContext, type Perms } from './perms'
 import { PLAN_FALLBACK, PlanContext, REQUIRED_PLAN, type Plan } from './plan'
-import { NavContext, type NavApi, type NavIntent } from './cockpit/nav'
+import { NavContext, navAlias, type NavApi, type NavIntent } from './cockpit/nav'
 import { accentOnFor } from './cockpit/color'
 import PlanGate from './components/PlanGate'
 import { notifyWarn } from './toast'
@@ -30,8 +30,7 @@ import MaintBoardPage from './views/MaintBoardPage'
 import UnitProfilePage from './views/UnitProfilePage'
 import DriverDrawer from './components/DriverDrawer'
 import ReeferPage from './views/ReeferPage'
-import WalkaroundPage from './views/WalkaroundPage'
-import WorkflowsPage from './views/WorkflowsPage'
+import { DvirDrawer } from './views/dvir/DvirDrawer'
 import WorkOrdersPage from './views/WorkOrdersPage'
 import PartsPage from './views/PartsPage'
 import PurchasingPage from './views/PurchasingPage'
@@ -60,12 +59,13 @@ const NAV_SECTIONS: NavSection[] = [
   },
   {
     title: 'Operations',
+    // Fase 3 de la fusión DVIR + walkaround: Walkaround (New DVIR) y Driver
+    // Workflows (la pestaña Form) viven dentro de DVIR; sus ids siguen
+    // andando como alias (navAlias en cockpit/nav.ts).
     items: [
       { id: 'dvir', label: 'DVIR' },
-      { id: 'walkaround', label: 'Walkaround' },
       { id: 'defectos', label: 'Defects' },
       { id: 'coldchain', label: 'Cold Chain', feature: 'cold_chain' },
-      { id: 'workflows', label: 'Driver Workflows' },
     ],
   },
   {
@@ -238,13 +238,19 @@ export default function App() {
   // Navegar a una sección SIEMPRE cierra el perfil de unidad abierto
   // (si no, el perfil se superpone y el clic en el sidebar "no hace nada")
   // y cierra el drawer móvil.
+  // 'walkaround' y 'workflows' (guías, onboarding, la `section` del backend)
+  // llevan a DVIR: New DVIR y la pestaña Form (navAlias).
   const navigate = useCallback((id: string, intent?: NavIntent) => {
-    setProfileUnit(null); setSection(id); setDrawerOpen(false)
+    const to = navAlias(id, intent)
+    setProfileUnit(null); setSection(to.section); setDrawerOpen(false)
     setPalette((p) => (p.open ? { ...p, open: false } : p))
-    setNavIntent(intent ?? null)
+    setNavIntent(to.intent ?? null)
   }, [])
+  // Detalle de un DVIR (cajón ancho): se abre sobre cualquier pantalla
+  // (la lista DVIR, el perfil de unidad, Defects, el final de New DVIR).
+  const [dvirId, setDvirId] = useState<number | null>(null)
   const nav = useMemo<NavApi>(() => ({
-    navigate, openUnit: setProfileUnit, intent: navIntent,
+    navigate, openUnit: setProfileUnit, openDvir: setDvirId, intent: navIntent,
     consumeIntent: () => setNavIntent(null),
   }), [navigate, navIntent])
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
@@ -382,14 +388,23 @@ export default function App() {
   }, [navigate, focusMain])
   // Páginas de la paleta: las mismas del nav (sin las "soon"); las bloqueadas
   // por plan dicen qué plan las trae y abren PlanGate, como el nav.
+  // DVIR suma dos entradas propias: New DVIR y su pestaña Form (con los
+  // nombres viejos como palabras de búsqueda).
   const palettePages = useMemo<PalettePage[]>(() => (
     [...NAV_SECTIONS.flatMap((g) => g.items), ...ADMIN_ITEMS]
       .filter((i) => !i.soon)
-      .map((i) => ({
-        id: i.id,
-        label: i.label,
-        plan: i.feature && !plan.has(i.feature) ? REQUIRED_PLAN[i.feature] : undefined,
-      }))
+      .flatMap((i) => {
+        const page: PalettePage = {
+          id: i.id,
+          label: i.label,
+          plan: i.feature && !plan.has(i.feature) ? REQUIRED_PLAN[i.feature] : undefined,
+        }
+        return i.id !== 'dvir' ? [page] : [
+          { ...page, keywords: 'inspections daily reports compliance' },
+          { id: 'walkaround', label: 'New DVIR', side: 'DVIR', keywords: 'walkaround pre-trip inspection' },
+          { id: 'workflows', label: 'Form', side: 'DVIR', keywords: 'dvir form driver workflows pre-trip' },
+        ]
+      })
   ), [plan])
 
   useShellShortcuts({
@@ -635,8 +650,6 @@ export default function App() {
             <PlanGate feature="cold_chain" title="Cold Chain"
               sub="Reefer temperatures, alarms and history." />
           ))}
-          {section === 'walkaround' && <WalkaroundPage onNavigate={navigate} />}
-          {section === 'workflows' && <WorkflowsPage />}
           {section === 'workorders' && <WorkOrdersPage />}
           {section === 'parts' && <PartsPage />}
           {section === 'purchasing' && <PurchasingPage />}
@@ -656,6 +669,7 @@ export default function App() {
       {/* Drawer del conductor: se abre desde el buscador, sobre cualquier
           pantalla (por eso vive acá y no dentro de una vista). */}
       <DriverDrawer name={driverName} onClose={() => setDriverName(null)} />
+      <DvirDrawer id={dvirId} onClose={() => setDvirId(null)} />
 
       {/* Shell: paleta (Ctrl K / ⌘K), tooltip único y región viva. */}
       <Palette
