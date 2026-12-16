@@ -224,3 +224,8 @@
 .wk-page h1:focus-visible, .wk-subhead:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* El motivo de "Redact": una palabra larga sin espacios no desborda. */
 .dvr-dialog textarea, .dvr-dialog .fx-field-help { overflow-wrap: anywhere; }
+/* Botones del flujo (Back, Next, Review, Sign off & submit, Start walkaround,
+   New walkaround, View defects): medían 38-40 px; el walkaround se usa con el dedo. */
+.wk-foot > *, .wk-startbtn, .wk-done-actions > * { min-height: 44px; }
+/* "1 photo", "Signed" y la lectura en la revisión iban a 11.5 px. */
+.wk-review-meta { font-size: var(--fs-small); }
