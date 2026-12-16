@@ -7,6 +7,89 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.28.0] - 2026-12-16
+
+Fases 3 a 5 de la fusión DVIR + walkaround: DVIR pasa a ser una sola
+función. En la web, la página DVIR reúne los DVIR firmados, Compliance, los
+reportes diarios y el formulario, y *New DVIR* es la inspección de hoy. En la
+app, la pestaña se llama DVIR y el chofer ve sus DVIR. En el Dashboard, la
+tarjeta de defectos sin OT muestra la edad real de cada defecto.
+
+### Agregado
+- **Página DVIR** (web), con las pestañas *DVIRs* (la de inicio), *Compliance*,
+  *Daily reports* y *Form*. *DVIRs* lista los DVIR firmados
+  (`GET /api/dvirs`) con filtros de fechas, unidad, chofer y resultado, de a
+  25 por página.
+- **New DVIR**, a pantalla completa dentro de DVIR. La revisión dice cuántos
+  defectos se reportan al taller, y el final dice "DVIR submitted · #N", con
+  *View DVIR*, *View defects*, *New DVIR* y *Back to DVIRs*. Reenviar una
+  inspección ya enviada muestra el mismo final. Salir a mitad pregunta
+  primero, y el navegador avisa al cerrar o recargar.
+- **Detalle del DVIR**, en un cajón:
+  - quién firmó y cuándo, la duración, el odómetro y *Entered by*;
+  - los pasos con sus fotos y sus firmas, y las llantas sobre el diagrama;
+  - los defectos, numerados D-N, con su historia y *Close…* / *Reopen…*;
+  - las lápidas de *Redact*.
+
+  Las fotos que el taller suma después de firmar se ven aparte, como "Added
+  after signing", y no forman parte del DVIR. *Print* saca una hoja limpia
+  con todas las firmas.
+- **Perfil de la unidad:** *Last DVIR* y *DVIR history* (los últimos 10).
+- **Defects:** cada defecto de la app enlaza a su DVIR.
+- **App:**
+  - *My DVIRs*, con los DVIR del chofer de los últimos 30 días;
+  - el detalle de solo lectura de cada DVIR;
+  - la tarjeta *Last DVIR* en My unit.
+
+  Con un servidor anterior, estas pantallas no aparecen.
+- **`opened_at`** (opcional) en las filas del ELD y de los archivos de
+  `open-defects` y `defect-stats`:
+  - **ELD:** el primer reporte del grupo, en el día de la flota y nunca
+    después de `block_date`;
+  - **archivos:** el día más viejo de sus re-reportes.
+
+### Cambiado
+- **Menú:** Operations queda *DVIR · Defects · Cold Chain*. Walkaround pasa
+  a ser *New DVIR* y Driver Workflows, la pestaña *Form*. Los enlaces viejos
+  (`walkaround`, `workflows`) llevan ahí.
+- **Buscador (Ctrl K):** busca por palabras clave. Encuentra *New DVIR* (solo
+  con `dvir.inspect`), *Form*, *Compliance* y *Daily reports*.
+- **Daily reports:** es el nuevo nombre de *Recent DVIRs*, con una nota
+  temporal que lo avisa. *Import from ELD* y la papelera aparecen solo con
+  `fleet.edit`.
+- **Import from ELD:**
+  - la ventana y los errores del backend pasan al inglés, sin nombres de
+    proveedores ni de clientes;
+  - la vista previa se borra al cambiar la fecha o la empresa.
+- **Textos:** dicen DVIR donde decían walkaround. Esto incluye Defects, la
+  queja de una OT nueva, las guías y el onboarding ("Do your first DVIR (app
+  or ELD)", "Review your DVIR form"). Sin formulario activo, el error dice
+  "No active form. Set one up in DVIR → Form.". La corrida en curso es una
+  *inspection*: "Cancel inspection", y los errores y los 404 de una corrida
+  dicen "inspection".
+- **App:**
+  - la pestaña Inspect se llama *DVIR*; la ruta `/inspect` no cambia;
+  - los pasos dicen "New DVIR", "Review & sign" y "Sign & submit DVIR";
+  - el final dice "DVIR submitted", con *View my DVIR*;
+  - en My unit, el botón dice *Start DVIR*.
+- **Dashboard,** tarjeta "Defects without a work order":
+  - cruza por unidad con las OT vivas de origen defect;
+  - muestra "On N units · oldest X d" y la barra Over 3 d / 1–3 d / Today;
+  - lista los defectos del más viejo al más nuevo, con ×N;
+  - sin defectos pendientes, dice "Every reported defect has a work order.";
+  - *See all in Defects* abre los defectos abiertos.
+- La página DVIR y sus confirmaciones tienen objetivos de 44 px.
+
+### Corregido
+- *Last DVIR* en Fleet y en el perfil podía mostrar el día siguiente cuando
+  el servidor corre en UTC. Ahora sale del día de la flota de los DVIR.
+- En el tema oscuro, las celdas de color de la vista previa del ELD ahora se
+  leen.
+- En la versión web de la app, Enter abre las filas que navegan.
+
+### Migración
+- Ninguna: el head de Alembic sigue en `d7a3e9f5b1c4`.
+
 ## [2.27.0] - 2026-12-15
 
 Fase 2 de la fusión DVIR + walkaround: cada walkaround enviado deja un DVIR
