@@ -19,7 +19,7 @@ import {
 } from '../../api'
 import { getDvir, type DvirDefect, type DvirDetail, type DvirStep } from '../../dvirApi'
 import {
-  displayDetail, eventWhen, normUnit, resolutionLabel,
+  displayDetail, eventWhen, groupIds, normUnit, resolutionLabel,
 } from '../../appDefects'
 import { normKey } from '../../defectGroups'
 import { useNav } from '../../cockpit/nav'
@@ -81,8 +81,6 @@ function localDay(iso?: string | null): string {
 // en Defects; se reabre el cierre entero. La clave es la del backend
 // (app_defects.group_key): la llanta por posición; lo demás por el texto.
 const TIRE_RX = /^Tires - ([A-Za-z0-9]{1,6}):/
-const groupIdsOf = (r: Defect): number[] =>
-  r.ids?.length ? r.ids : typeof r.id === 'number' ? [r.id] : []
 
 function groupKeyOf(unit: string, detail: string): string {
   const raw = (detail ?? '').trim()
@@ -302,8 +300,8 @@ export function DvirDrawer({ id, onClose }: {
         const rows = await qc.fetchQuery({
           queryKey: ['open-defects'], queryFn: listOpenDefects, staleTime: 10_000,
         })
-        const group = rows.find((r) => r.source === 'walkaround' && groupIdsOf(r).includes(d.id))
-        members = group ? groupIdsOf(group).map((id) => ({ ...group, id })) : []
+        const group = rows.find((r) => r.source === 'walkaround' && groupIds(r).includes(d.id))
+        members = group ? groupIds(group).map((id) => ({ ...group, id })) : []
         // No está en la lista (otra pestaña lo cerró recién): el defecto solo.
         partial = !group
       } else {
