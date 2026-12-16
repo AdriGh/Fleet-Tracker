@@ -7,6 +7,60 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.27.0] - 2026-12-15
+
+Fase 2 de la fusión DVIR + walkaround: cada walkaround enviado deja un DVIR
+firmado, con su chofer, sus fotos y sus defectos, que ya no se puede cambiar.
+
+### Agregado
+- **Registro DVIR.** Al enviar un walkaround nace un DVIR con la firma, las
+  fotos, los defectos, el chofer y, si lo cargó el taller, *Entered by*.
+  `GET /api/dvirs` (filtros por unidad, chofer, estado, resultado y días de
+  flota), `GET /api/dvirs/{id}` y, para el chofer, `GET /api/me/dvirs`. La
+  lista y el detalle en pantalla llegan con la fase 3.
+- **Chofer del roster.** En la web y en la app, el personal elige al chofer
+  del roster del taller (`GET /api/dvirs/roster`); primero salen los
+  asignados a la unidad. El DVIR sale a nombre del chofer.
+- **Firma obligatoria** al final de todo formulario. En la web, el pad guarda
+  los trazos de cada paso, así que no se pierden con *Back* y *Next*.
+- **Cancelar de verdad.** *Cancel walkaround*, en cada paso y en la revisión,
+  cancela la corrida en el servidor. Las corridas abiertas pasan solas a
+  abandonadas a las 24 h.
+- **Fotos bloqueadas y Redact.** Las fotos de un DVIR firmado no se borran.
+  El admin puede quitarlas con *Redact* y un motivo de hasta 200 caracteres;
+  queda "Photo removed by … on …: …".
+- **Categoría por paso** en Driver Workflows, con la categoría por defecto a
+  la vista.
+- **Zona horaria de la flota** por taller en Settings (nombre IANA, Central
+  por defecto). El import del ELD la usa para fechar los DVIR.
+- **Permiso `dvir.inspect`** ("Do DVIRs for a driver") en la matriz de roles,
+  para admin, dispatcher, safety y mechanic. Sin él, la web y la app no
+  ofrecen arrancar un walkaround.
+
+### Cambiado
+- El final del walkaround dice "DVIR #N submitted", con "No defects" o
+  "N defects reported", y *View defects* abre Defects filtrado por la unidad.
+- Driver Workflows: *+ New* abre el formulario nuevo, *Delete* pide
+  confirmación y, si es el activo, nombra al que lo reemplaza. Sin
+  `settings.manage` queda de solo lectura.
+- La firma y la lectura se envían sin veredicto. El texto de un defecto
+  nuevo tiene la forma "<categoría> - <etiqueta>: <nota>".
+- Las galerías de defectos y de OT omiten las lápidas de *Redact*, salvo con
+  `?include_redacted=1`.
+
+### Migración
+- Alembic `b5e1c7d3f9a2`, `c6f2d8e4a0b3` y `d7a3e9f5b1c4`, encima de
+  `a4f8c2e6b9d1`: la tabla `dvir`, sus columnas en `walkaround`, `defect` y
+  las fotos, y el permiso `dvir.inspect`. Rellenan un DVIR por cada
+  walkaround enviado y enlazan sus defectos; el log lista los empates y los
+  DVIR con defectos sin enlazar.
+- En los talleres con roles propios, `dvir.inspect` se agrega a los roles que
+  tienen `maint.edit` o `fleet.edit`.
+- Si se aplica con `alembic upgrade --sql` (Postgres), después hay que correr
+  `cd backend && python -m app.core.dvir_backfill`, que se puede repetir.
+- `FLEET_SERVER_TZ` dice en qué zona escribió el servidor las horas viejas de
+  las corridas; si no es la del contenedor, hay que fijarla al migrar.
+
 ## [2.26.0] - 2026-12-15
 
 Fase 1 de la fusión DVIR + walkaround: los defectos que el chofer reporta en
