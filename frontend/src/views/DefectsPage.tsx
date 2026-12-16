@@ -595,10 +595,12 @@ export default function DefectsPage() {
   }
   const hasFilter = company || status || unit || terminal || source
 
-  // "Show them" del aviso: la tabla solo con los de la app y, si son pocas
-  // unidades, abiertas (ahí está "Close all for this unit").
+  // "Show them" del aviso: la tabla solo con los de la app (sin los demás
+  // filtros, que podían dejarla vacía) y, si son pocas unidades, abiertas
+  // (ahí está "Close all for this unit").
   const showAppDefects = useCallback(() => {
     setSource('app')
+    setUnit(''); setStatus(''); setTerminal(''); setCompany('')
     const keys = [...new Set((openQuery.data ?? [])
       .filter((d) => isAppDefect(d) && countable(d)).map((d) => normUnit(d.unit) || '—'))]
     if (keys.length <= 5) setExpanded((prev) => new Set([...prev, ...keys]))

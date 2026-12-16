@@ -1,7 +1,7 @@
 // Aviso de la fase 1 (V5): los defectos de la app que nadie cerró ahora se
 // ven en Defects. Se ve hasta que alguien lo cierra en este navegador (se
-// guarda en localStorage). "Show them" deja la tabla solo con los de la app,
-// donde está "Close all for this unit".
+// guarda en localStorage). "Show them" deja la tabla solo con los de la app
+// (sin los demás filtros), donde está "Close all for this unit".
 import { useState } from 'react'
 import { Btn, Icon } from '../../components/cockpit'
 import '../../styles/defects-app.css'
@@ -34,15 +34,15 @@ export function AppDefectsNotice({ count, canEdit, onShow, onDismissed }: {
         <Icon name="defects" size={18} />
         <p>
           {count === 1
-            ? '1 defect reported in the Rigsmith app now shows here.'
-            : `${count.toLocaleString('en-US')} defects reported in the Rigsmith app now show here.`}
+            ? '1 defect reported in a walkaround in the Rigsmith app now shows here.'
+            : `${count.toLocaleString('en-US')} defects reported in walkarounds in the Rigsmith app now show here.`}
           {canEdit && (count === 1
             ? ' Close it if it’s already repaired.'
             : ' Close the ones already repaired.')}
         </p>
       </div>
       <div className="dfa-notice-actions">
-        <Btn size="sm" onClick={onShow}>Show them</Btn>
+        <Btn size="sm" onClick={onShow}>{count === 1 ? 'Show it' : 'Show them'}</Btn>
         <Btn size="sm" kind="quiet" icon={<Icon name="x" size={16} />} onClick={dismiss}>
           Dismiss
         </Btn>
