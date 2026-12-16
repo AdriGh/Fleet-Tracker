@@ -992,9 +992,9 @@ def test_group_of_is_the_whole_group():
     """/dvir/defects?group_of=<id> (el detalle del DVIR cierra y reabre con
     eso): los reportes del grupo con la clave del backend. Abierto: los de
     todas las grafías de la unidad, también si está archivada (open-defects
-    no la trae). Cerrado: el cierre entero, aunque abarque las dos
-    grafías, y solo ese cierre. Sin el tope de 400 filas y sin cruzar de
-    taller."""
+    no la trae). Cerrado: los de su clave en su cierre, aunque abarque las
+    dos grafías; ni otro cierre ni otro grupo del mismo cierre ("Close all
+    for this unit"). Sin el tope de 400 filas y sin cruzar de taller."""
     def group(of: int) -> list[int]:
         return [r["id"] for r in _get(f"/api/dvir/defects?group_of={of}")]
 
@@ -1026,7 +1026,8 @@ def test_group_of_is_the_whole_group():
 
     # Cerrado: el cierre entero desde cualquiera de sus reportes. Un reporte
     # nuevo de lo mismo no entra en él: ni abierto ni con su propio cierre
-    # (la regla de defect-stats: un grupo por cierre, por su resolved_at).
+    # (la regla de defect-stats: un grupo por clave y por cierre, por su
+    # resolved_at).
     assert _close(ids).status_code == 200
     for one in ids:
         assert sorted(group(one), reverse=True) == ids, one
@@ -1063,6 +1064,29 @@ def test_group_of_is_the_whole_group():
     assert r.status_code == 200 and r.json()["reopened"] == new, r.text
     assert sorted(group(ids[0]), reverse=True) == sorted(ids + new,
                                                          reverse=True)
+
+    # "Close all for this unit": un solo pedido cierra los dos grupos de la
+    # 265 con el mismo resolved_at. Cada uno sigue siendo su grupo (la clave,
+    # además del cierre), igual que sus filas Resolved en defect-stats.
+    lights = sorted(ids + new, reverse=True)
+    glad = next(g["ids"] for g in _get("/api/dvir/open-defects")["defects"]
+                if g["source"] == "walkaround"
+                and g["unit"].upper() == "TRACTOR 265"
+                and g["detail"].startswith("Air Lines"))
+    assert len(glad) == 1, glad
+    assert _close(lights + glad).status_code == 200
+    for one in lights:
+        assert sorted(group(one), reverse=True) == lights, one
+    assert group(glad[0]) == glad
+    resolved = sorted(
+        g["ids"] for g in _get("/api/dvir/defect-stats?days=7")["defects"]
+        if g["source"] == "walkaround" and g["status"] == "Resolved"
+        and g["unit"].upper() == "TRACTOR 265")
+    assert resolved == sorted([lights, glad]), resolved
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": lights + glad, "note": "Closed by mistake"})
+    assert r.status_code == 200 and sorted(r.json()["reopened"]) == sorted(
+        lights + glad), r.text
 
     # Una unidad archivada: open-defects no la trae, group_of sí, y entero.
     # El grupo se elige por su texto: la 418 ya tiene otro de luces, de un
