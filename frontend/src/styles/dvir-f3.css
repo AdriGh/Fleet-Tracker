@@ -115,15 +115,17 @@
 .dvx-blocks .dvx-b-co { width: 22%; }
 .dvx-blocks .dvx-b-day { width: 20%; }
 .dvx-blocks .dvx-b-n { width: 12%; }
-.dvx-blocks .dvx-b-act1 { width: 56px; }
-.dvx-blocks .dvx-b-act2 { width: 56px; }
+.dvx-blocks .dvx-b-act1 { width: 80px; }
+.dvx-blocks .dvx-b-act2 { width: 128px; }
 .dvx-blocks td { padding-top: 6px; padding-bottom: 6px; height: 57px; }
 .dvx-row.is-sel { background: var(--surface-2); }
 .dvx-row.is-sel > td:first-child { box-shadow: inset 3px 0 0 var(--ink); }
 .dvx-warn { color: var(--warn-ink); font-weight: 600; }
 .dvx-bad { color: var(--red-ink); font-weight: 600; }
-.dvx-b-actions { display: flex; justify-content: flex-end; gap: var(--s-1); }
-.dvx-b-actions .ck-iconbtn { width: 44px; height: 44px; }
+/* La celda sigue siendo de tabla (nada de flex en el td): íconos en línea. */
+.ck-table td.dvx-b-actions { text-align: right; white-space: nowrap; overflow: visible; }
+.dvx-b-actions .ck-iconbtn { width: 44px; height: 44px; vertical-align: middle; }
+.dvx-b-actions .ck-iconbtn + .ck-iconbtn { margin-left: var(--s-1); }
 
 /* ---- Form (el editor del formulario) ------------------------------------------------------- */
 .dvx-form { display: grid; gap: var(--s-4); }
