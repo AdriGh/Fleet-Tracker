@@ -719,6 +719,12 @@ export default function App() {
           const run = leaving?.run
           setLeaving(null)
           run?.()
+          // Si lo que abrió el aviso ya no está (el botón New DVIR de la
+          // cabecera), el foco va al contenido, como con Stay.
+          window.requestAnimationFrame(() => {
+            const a = document.activeElement
+            if (!a || a === document.body) document.getElementById('main')?.focus({ preventScroll: true })
+          })
         }}
         onCancel={() => {
           setLeaving(null)
