@@ -348,8 +348,15 @@ export function DvirDrawer({ id, onClose }: {
             onOpenAutoFocus={(e) => { e.preventDefault(); titleRef.current?.focus() }}
             onCloseAutoFocus={(e) => {
               e.preventDefault()
+              // Si quien lo abrió ya no está (New DVIR terminó, o se abrió el
+              // perfil de la unidad), el foco va al título de la pantalla.
               const el = openerRef.current
               if (el && el.isConnected) el.focus()
+              else {
+                const main = document.getElementById('main')
+                const head = main?.querySelector<HTMLElement>('h1[tabindex]')
+                ;(head ?? main)?.focus({ preventScroll: true })
+              }
             }}
             onEscapeKeyDown={(e) => { if (blocking) e.preventDefault() }}
             onPointerDownOutside={(e) => { if (blocking) e.preventDefault() }}

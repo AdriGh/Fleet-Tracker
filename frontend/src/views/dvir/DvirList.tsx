@@ -72,6 +72,9 @@ export function DvirList({ eldLine, onShowDaily, onNew, initialUnit }: {
   const data = listQ.data
   const rows = useMemo(() => data?.dvirs ?? [], [data])
   const total = data?.total ?? 0
+  // Con otro filtro o página, la lista anterior queda a la vista hasta que
+  // llega la nueva: atenuada y marcada como ocupada, y sin su total.
+  const stale = listQ.isPlaceholderData
   const filtered = range !== DEFAULT_RANGE || !!unit || !!driver || !!result
 
   const unitOptions = useMemo(() => {
@@ -163,7 +166,7 @@ export function DvirList({ eldLine, onShowDaily, onNew, initialUnit }: {
           <Btn kind="quiet" onClick={clear}>Clear filters</Btn>
         )}
         <span className="fx-count dvx-total" aria-live="polite">
-          {data ? <><b>{total.toLocaleString('en-US')}</b> {total === 1 ? 'DVIR' : 'DVIRs'}</> : null}
+          {data && !stale ? <><b>{total.toLocaleString('en-US')}</b> {total === 1 ? 'DVIR' : 'DVIRs'}</> : null}
         </span>
       </div>
 
@@ -173,7 +176,9 @@ export function DvirList({ eldLine, onShowDaily, onNew, initialUnit }: {
         </p>
       )}
 
-      <section className="ck-panel dvx-panel" aria-label="DVIRs">
+      <section className={`ck-panel dvx-panel${stale ? ' is-stale' : ''}`} aria-label="DVIRs"
+        aria-busy={stale || undefined}>
+        {stale && <div className="loadbar" aria-hidden="true" />}
         <PanelState status={status} what="DVIRs" rows={6} error={listQ.error}
           onRetry={() => { void listQ.refetch() }} empty={empty}>
           <div className="ck-table-wrap">
@@ -201,7 +206,10 @@ export function DvirList({ eldLine, onShowDaily, onNew, initialUnit }: {
                 {rows.map((r) => {
                   const when = fmtSigned(r.signed_at)
                   return (
-                    <tr key={r.id} className="dvx-row" onClick={() => openDvir(r.id)}>
+                    <tr key={r.id} className="dvx-row" onClick={(e) => {
+                      e.currentTarget.querySelector<HTMLButtonElement>('.dvx-rowbtn')?.focus()
+                      openDvir(r.id)
+                    }}>
                       <td>
                         <button type="button" className="ck-rowbtn dvx-rowbtn"
                           aria-label={`Open DVIR #${r.id}, ${kindLabel(r.unit_kind)} ${r.unit}, ${when}`}

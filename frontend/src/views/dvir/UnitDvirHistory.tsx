@@ -63,7 +63,10 @@ export function UnitDvirHistory({ unit, q }: {
                 {rows.map((r) => {
                   const when = fmtSigned(r.signed_at)
                   return (
-                    <tr key={r.id} className="dvx-row" onClick={() => openDvir(r.id)}>
+                    <tr key={r.id} className="dvx-row" onClick={(e) => {
+                      e.currentTarget.querySelector<HTMLButtonElement>('.dvx-rowbtn')?.focus()
+                      openDvir(r.id)
+                    }}>
                       <td>
                         <button type="button" className="ck-rowbtn dvx-rowbtn"
                           aria-label={`Open DVIR #${r.id}, ${when}`}

@@ -45,6 +45,10 @@
 
 /* ---- Piezas comunes de las pestañas ------------------------------------------------------- */
 .dvx-panel { min-width: 0; }
+/* Otro filtro o página en camino: la lista anterior, atenuada, con la barra. */
+.dvx-panel.is-stale { position: relative; }
+.dvx-panel.is-stale > .loadbar { position: absolute; top: 0; margin: 0; border-radius: 0; }
+.dvx-panel.is-stale .ck-table-wrap { opacity: 0.55; transition: opacity 0.15s ease; }
 .dvx-head-sub { font-size: var(--t-14); line-height: 1.35; color: var(--ink-3); }
 .dvx-head-end { display: flex; align-items: center; gap: var(--s-2); margin-left: auto; }
 .dvx-toolbar {
