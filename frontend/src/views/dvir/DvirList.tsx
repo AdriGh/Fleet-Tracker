@@ -29,12 +29,12 @@ const DEFAULT_RANGE: Range = '7'
 
 const byName = (a: string, b: string) => a.localeCompare(b, 'en-US', { numeric: true })
 
-function ResultCell({ r }: { r: DvirRow }) {
+export function ResultCell({ r }: { r: DvirRow }) {
   const safe = r.result === 'safe' || r.defects_count === 0
   return <Pill tone={safe ? 'ok' : 'neutral'} size="sm">{resultLabel(r)}</Pill>
 }
 
-function DefectsCell({ r }: { r: DvirRow }) {
+export function DefectsCell({ r }: { r: DvirRow }) {
   const state = defectsState(r)
   if (!state) return <span className="ck-faint" aria-label="No defects">—</span>
   return r.open_defects > 0
@@ -42,17 +42,19 @@ function DefectsCell({ r }: { r: DvirRow }) {
     : <Pill tone="outline" size="sm">{state}</Pill>
 }
 
-export function DvirList({ eldLine, onShowDaily, onNew }: {
+export function DvirList({ eldLine, onShowDaily, onNew, initialUnit }: {
   /** La org importa reportes diarios: se dice dónde están los del ELD. */
   eldLine: boolean
+  /** Llega desde el perfil de la unidad: la lista nace filtrada, sin límite de fecha. */
+  initialUnit?: string
   onShowDaily: () => void
   /** "New DVIR" del estado vacío (solo con dvir.inspect). */
   onNew?: () => void
 }) {
   const { openDvir } = useNav()
   const { can } = usePerms()
-  const [range, setRange] = useState<Range>(DEFAULT_RANGE)
-  const [unit, setUnit] = useState('')
+  const [range, setRange] = useState<Range>(initialUnit ? 'all' : DEFAULT_RANGE)
+  const [unit, setUnit] = useState(initialUnit ?? '')
   const [driver, setDriver] = useState('')
   const [result, setResult] = useState<'' | DvirResult>('')
   const [page, setPage] = useState(0)

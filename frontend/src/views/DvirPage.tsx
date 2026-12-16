@@ -33,13 +33,20 @@ export default function DvirPage() {
 
   const [tab, setTab] = useState<DvirTab>(() => (intent?.kind === 'dvir-tab' ? intent.tab : 'dvirs'))
   const [newDvir, setNewDvir] = useState(() => intent?.kind === 'dvir-new')
+  // La unidad del intent (perfil → "All DVIRs for this unit"): la lista
+  // se remonta con el filtro puesto.
+  const [listUnit, setListUnit] = useState(() => (intent?.kind === 'dvir-tab' ? intent.unit ?? '' : ''))
+  const [listKey, setListKey] = useState(0)
   // Un intent que llega con la página ya abierta (el buscador, una guía) se
   // aplica durante el render, sin un frame de más.
   const [seen, setSeen] = useState<NavIntent | null>(intent)
   if (intent !== seen) {
     setSeen(intent)
     if (intent?.kind === 'dvir-new') setNewDvir(true)
-    if (intent?.kind === 'dvir-tab') { setTab(intent.tab); setNewDvir(false) }
+    if (intent?.kind === 'dvir-tab') {
+      setTab(intent.tab); setNewDvir(false)
+      setListUnit(intent.unit ?? ''); setListKey((k) => k + 1)
+    }
   }
   useEffect(() => {
     if (isDvirIntent(intent)) consumeIntent()
@@ -85,7 +92,8 @@ export default function DvirPage() {
       <div role="tabpanel" id={panelId(idBase)} aria-labelledby={tabId(idBase, tab)}
         className="dvx-tabpanel" data-tab={tab} aria-label={tabLabel ? undefined : 'DVIR'}>
         {tab === 'dvirs' && (
-          <DvirList eldLine={eldLine} onShowDaily={() => setTab('daily')} onNew={startNew} />
+          <DvirList key={listKey} initialUnit={listUnit || undefined} eldLine={eldLine}
+            onShowDaily={() => setTab('daily')} onNew={startNew} />
         )}
         {tab === 'compliance' && (
           <Compliance onShowDaily={() => setTab('daily')} onShowDvirs={() => setTab('dvirs')} />

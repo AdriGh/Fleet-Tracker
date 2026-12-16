@@ -19,7 +19,8 @@ export type NavIntent =
   | { kind: 'wo-open'; id: number }          // paleta → Work Orders: abre el WoDrawer de esa WO
   | { kind: 'defects-unit'; unit: string }   // New DVIR → Defects, filtrado por esa unidad
   | { kind: 'dvir-new' }                     // DVIR: arranca New DVIR (alias de 'walkaround')
-  | { kind: 'dvir-tab'; tab: DvirTab }       // DVIR en esa pestaña ('form' = alias de 'workflows')
+  | { kind: 'dvir-tab'; tab: DvirTab; unit?: string } // DVIR en esa pestaña ('form' = alias de 'workflows');
+                                             // con `unit`, DVIRs filtrada por esa unidad (perfil)
 
 export interface NavApi {
   navigate: (section: string, intent?: NavIntent) => void

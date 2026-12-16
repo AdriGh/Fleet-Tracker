@@ -522,6 +522,26 @@
 .dvp-tomb { margin: 3pt 0 0; font-size: 9pt; font-style: italic; color: dimgray; }
 .dvp-foot { margin-top: 16pt; padding-top: 4pt; border-top: 0.5pt solid silver; font-size: 9pt; color: dimgray; text-align: center; }
 
+/* ---- Perfil de la unidad: DVIR history y Last DVIR (4.5) ---------------------------- */
+.up-dvirs { margin-bottom: 16px; }
+.up-dvirs-head { flex-wrap: wrap; row-gap: var(--s-1); }
+.up-dvirs-all { display: inline-flex; align-items: center; min-height: 44px; font-size: var(--t-14); }
+.up-dvirs-msg {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3);
+  margin: 0; padding: var(--s-4) 22px; font-size: var(--t-14); line-height: 1.45; color: var(--ink-2);
+}
+.up-dvirs-table th:nth-child(1) { width: 34%; }
+.up-dvirs-table th:nth-child(2) { width: 30%; }
+.up-dvirs-table th:nth-child(3) { width: 18%; }
+.up-dvirs-table th:nth-child(4) { width: 18%; }
+/* El enlace del dato rápido: 44 px de alto sin agrandar la fila. */
+.up-dvir-link {
+  display: inline-block; margin: -12px 0; padding: 12px 0;
+  font: inherit; font-weight: 600; color: var(--ink);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.up-dvir-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-chip); }
+
 /* ---- Modales de DVIR (Import from ELD, visor de fotos): 44 px también aquí ------------ */
 .dvx-modal .fx-btn,
 .dvx-modal .fx-input,
