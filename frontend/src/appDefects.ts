@@ -172,13 +172,14 @@ export function eventWhen(iso: string): string {
  * Todo lo que muestra defectos abiertos o cerrados, para refrescarlo después
  * de un walkaround o de cerrar y reabrir: Defects (tabla, KPIs, evidencia,
  * historia), el perfil (lista y llantas), el cajón, Fleet y la tarjeta del
- * Dashboard.
+ * Dashboard. Desde la fase 3 también los DVIR (la lista, su detalle y el
+ * historial del perfil): cerrar o reabrir cambia su estado.
  */
 export function invalidateDefectQueries(qc: QueryClient): Promise<unknown> {
   const keys = [
     ['open-defects'], ['defect-stats'], ['db-defects'], ['unit-open-defects'],
     ['unit-tires'], ['fleet'], ['defect-intake'], ['evidence-counts'],
-    ['defect-events'],
+    ['defect-events'], ['dvirs'], ['dvir'],
   ]
   return Promise.all(keys.map((queryKey) => qc.invalidateQueries({ queryKey })))
 }
