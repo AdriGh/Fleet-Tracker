@@ -17,7 +17,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from ..db import (
-    MaintRecord, OdometerReading, ReportBlock, SessionLocal, TmsDriver,
+    Dvir, MaintRecord, OdometerReading, ReportBlock, SessionLocal, TmsDriver,
     Workflow, WorkOrder,
 )
 from . import manual_units, samsara
@@ -32,7 +32,10 @@ def setup_status() -> dict:
     el botón "Go" del frontend (ids de NAV_SECTIONS)."""
     demo = samsara._demo()
     with SessionLocal() as session:
-        has_dvir = _exists(session, ReportBlock)
+        # Fase 3 de la fusión DVIR + walkaround: cuenta el primer DVIR de
+        # la app (tabla dvir) o el primer día importado del ELD o de
+        # archivos (report_block).
+        has_dvir = _exists(session, Dvir) or _exists(session, ReportBlock)
         has_wo = _exists(session, WorkOrder)
         has_pm = _exists(session, MaintRecord)
         has_odo = _exists(session, OdometerReading)
@@ -47,7 +50,7 @@ def setup_status() -> dict:
          "done": has_fleet, "section": "flota"},
         {"key": "eld", "label": "Connect your ELD (demo works too)",
          "done": demo or bool(samsara._orgs()), "section": "settings"},
-        {"key": "dvir", "label": "Import your first DVIR day",
+        {"key": "dvir", "label": "Do your first DVIR (app or ELD)",
          "done": has_dvir, "section": "dvir"},
         {"key": "wo", "label": "Create your first work order",
          "done": has_wo, "section": "workorders"},
