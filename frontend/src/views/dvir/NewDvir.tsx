@@ -14,6 +14,14 @@
 // dvir.inspect, por un chofer elegido del roster ("Entered by" = quien lo
 // carga). Cancelar es de verdad (no hace un DVIR), el envío se puede repetir
 // sin duplicar y los 400, 403 y 409 se muestran con el texto del backend.
+//
+// Fase 3 (4.2): es "New DVIR" y corre a pantalla completa dentro de DVIR
+// (antes era la página Walkaround). Mismos pasos; textos nuevos ("Start
+// inspection", "N defects will be reported to the shop", "DVIR submitted ·
+// #N" con View DVIR, View defects y New DVIR) y los primitivos de la fusión
+// con objetivos de 44 px. La lista "Recent walkarounds" se fue: los DVIR
+// están en la pestaña DVIRs; acá quedan las inspecciones en curso, que se
+// pueden cancelar.
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -21,19 +29,18 @@ import {
   listDvirRoster, listFleet, recentWalkarounds, startWalkaround, submitWalkaround,
   uploadWalkstepPhoto,
   type DvirRosterDriver, type TireRating, type UnitLayout, type WalkaroundRecent,
-  type WalkaroundRun, type WalkaroundStatus, type WalkStep,
-} from '../api'
-import { notifyErr, notifyOk } from '../toast'
-import { invalidateDefectQueries, normUnit } from '../appDefects'
-import { usePerms } from '../perms'
-import type { NavIntent } from '../cockpit/nav'
-import { serverClock, serverDay } from '../cockpit/time'
-import Skeleton from '../components/Skeleton'
-import UnitDiagram from '../components/UnitDiagram'
-import { Button } from '../components/ds'
-import { Btn, ConfirmDialog, Icon, Pill, type PillTone } from '../components/cockpit'
-import { minTread, positionName, type TireMap } from '../unitGeometry'
-import '../styles/dvir-f2.css'
+  type WalkaroundRun, type WalkStep,
+} from '../../api'
+import { notifyErr, notifyOk } from '../../toast'
+import { invalidateDefectQueries, normUnit } from '../../appDefects'
+import { usePerms } from '../../perms'
+import { useNav } from '../../cockpit/nav'
+import { serverClock, serverDay } from '../../cockpit/time'
+import UnitDiagram from '../../components/UnitDiagram'
+import { Btn, ConfirmDialog, Icon, PanelState, Pill } from '../../components/cockpit'
+import { minTread, positionName, type TireMap } from '../../unitGeometry'
+import '../../styles/dvir-f2.css'
+import '../../styles/dvir-f3.css'
 
 type StepState = {
   verdict: '' | 'ok' | 'defect'
@@ -62,16 +69,6 @@ const TYPE_HINT: Record<WalkStep['type'], string> = {
 }
 
 // ---- Fase 2: estado de una corrida, hora del server y errores -------------
-
-const STATUS: Record<WalkaroundStatus, { label: string; tone: PillTone; help?: string }> = {
-  in_progress: { label: 'In progress', tone: 'info' },
-  submitted: { label: 'Submitted', tone: 'neutral' },
-  cancelled: { label: 'Cancelled', tone: 'outline', help: 'It made no DVIR.' },
-  abandoned: {
-    label: 'Abandoned', tone: 'warn',
-    help: 'Not sent within 24 hours: it made no DVIR.',
-  },
-}
 
 const SHORT_DAY = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', timeZone: 'UTC',
@@ -129,18 +126,18 @@ function problemHint(p: RunProblem, action: 'start' | 'submit' | 'cancel' | 'pho
       : 'Check the connection and try again.'
   }
   if (p.status === 400) return action === 'submit' ? 'Fix that step, then submit again.' : ''
-  if (isStrayDvir(p)) return "Don't send it again. Ask an admin to check this walkaround."
+  if (isStrayDvir(p)) return "Don't send it again. Ask an admin to check this inspection."
   // 403 del permiso ("Your role (…) can't do this"); el de la corrida de otra
   // persona ya dice quién puede.
   if (p.status === 403) {
     return /your role/i.test(p.message)
       ? 'Ask an admin for the “Do DVIRs for a driver” permission.' : ''
   }
-  if (p.status === 404) return 'Start a new walkaround to make a DVIR.'
+  if (p.status === 404) return 'Start a new DVIR.'
   // 409: ya enviada, cancelada o abandonada.
   return action === 'cancel' && /already submitted/i.test(p.message)
     ? 'It already made its DVIR: there is nothing to cancel.'
-    : 'Start a new walkaround to make a DVIR.'
+    : 'Start a new DVIR.'
 }
 
 /** El aviso de un error, con lo que se puede hacer (role="alert": lo lee el lector). */
@@ -200,16 +197,24 @@ function TireStep({ layout, drafts, cursor, onCursor, onPatch, onRestGood }: {
         <span>{layout.label}</span>
         <b>{rated}/{walk.length} rated</b>
       </div>
-      <UnitDiagram layout={layout} tires={map} selected={cur} onSelect={onCursor} />
-      <div className="wk-tire-chips" role="tablist" aria-label="Tire positions">
-        {walk.map((p) => (
-          <button key={p} type="button" role="tab" aria-selected={p === cur}
-            className={`wk-tire-chip ${p === cur ? 'sel' : ''}`}
-            onClick={() => onCursor(p)}>
-            {p}
-            <i className={`dot ${drafts[p]?.rating ? `t-${drafts[p].rating}` : ''}`} />
-          </button>
-        ))}
+      {/* El diagrama se toca con el dedo o el mouse; el teclado y el lector
+          usan los botones de posición de abajo (44 px), el control
+          equivalente: las llantas del dibujo miden 22 px. */}
+      <UnitDiagram layout={layout} tires={map} selected={cur} onSelect={onCursor}
+        keyboard={false} />
+      <div className="wk-tire-chips" role="group" aria-label="Tire positions">
+        {walk.map((p) => {
+          const rating = drafts[p]?.rating
+          return (
+            <button key={p} type="button" aria-pressed={p === cur}
+              aria-label={`${p}: ${rating ? RATINGS.find((r) => r.id === rating)?.label : 'not rated'}`}
+              className={`wk-tire-chip ${p === cur ? 'sel' : ''}`}
+              onClick={() => onCursor(p)}>
+              {p}
+              <i className={`dot ${rating ? `t-${rating}` : ''}`} aria-hidden="true" />
+            </button>
+          )
+        })}
       </div>
       <div className="wk-tire-card">
         <div className="wk-tire-title">
@@ -232,9 +237,9 @@ function TireStep({ layout, drafts, cursor, onCursor, onPatch, onRestGood }: {
           Tread depth (32nds) · optional
           {d.tread != null ? ` — ${d.tread}/32"` : ''}
         </span>
-        <div className="wk-tread">
+        <div className="wk-tread" role="group" aria-label={`Tread depth of ${cur}`}>
           {TREAD_PRESETS.map((n) => (
-            <button key={n} type="button"
+            <button key={n} type="button" aria-pressed={d.tread === n}
               className={`wk-tread-chip ${d.tread === n ? 'sel' : ''}`}
               onClick={() => setTread(d.tread === n ? null : n)}>
               {n}/32"
@@ -255,22 +260,20 @@ function TireStep({ layout, drafts, cursor, onCursor, onPatch, onRestGood }: {
         )}
         {(d.rating === 'fair' || d.rating === 'bad') && (
           <input className="wk-note" value={d.note}
+            aria-label={`What did you see on ${cur}? (optional)`}
             placeholder="What did you see? (optional)"
             onChange={(e) => onPatch(cur, { note: e.target.value })} />
         )}
       </div>
       <div className="wk-tire-nav">
-        <Button variant="ghost" disabled={idx <= 0}
-          aria-label="Previous tire"
-          onClick={() => onCursor(walk[idx - 1])}>‹ Prev</Button>
-        <button type="button" className="btn-link" onClick={onRestGood}
-          disabled={rated === walk.length}
+        <Btn disabled={idx <= 0} aria-label="Previous tire"
+          onClick={() => onCursor(walk[idx - 1])}>‹ Prev</Btn>
+        <Btn kind="quiet" onClick={onRestGood} disabled={rated === walk.length}
           title="Rates every tire you haven't touched as Good">
           Mark the rest good
-        </button>
-        <Button variant="ghost" disabled={idx >= walk.length - 1}
-          aria-label="Next tire"
-          onClick={() => onCursor(walk[idx + 1])}>Next ›</Button>
+        </Btn>
+        <Btn disabled={idx >= walk.length - 1} aria-label="Next tire"
+          onClick={() => onCursor(walk[idx + 1])}>Next ›</Btn>
       </div>
     </div>
   )
@@ -449,10 +452,14 @@ function SignPad({ strokes, onStrokes, describedBy }: {
   )
 }
 
-export default function WalkaroundPage({ onNavigate }: {
-  onNavigate: (section: string, intent?: NavIntent) => void
+export default function NewDvir({ onExit, onShowForm }: {
+  /** Vuelve a la página DVIR (pestaña DVIRs). */
+  onExit: () => void
+  /** Abre la pestaña Form (el editor del formulario). */
+  onShowForm: () => void
 }) {
   const qc = useQueryClient()
+  const { navigate, openDvir } = useNav()
   // Fase: 'start' | índice de paso | 'review' | 'done'
   const [phase, setPhase] = useState<'start' | number | 'review' | 'done'>('start')
   const [run, setRun] = useState<WalkaroundRun | null>(null)
@@ -490,7 +497,7 @@ export default function WalkaroundPage({ onNavigate }: {
   }, [phase])
 
   // dvir.inspect (D8): arrancar, subir fotos, enviar y cancelar. Sin él (el
-  // viewer) la pantalla solo muestra el formulario activo y las recientes.
+  // viewer) la pantalla solo muestra el formulario activo y las abiertas.
   const { can } = usePerms()
   const canInspect = can('dvir.inspect')
   // Quién carga el DVIR ("Entered by"): la misma consulta (y caché) que App.
@@ -508,11 +515,11 @@ export default function WalkaroundPage({ onNavigate }: {
     queryKey: ['dvir-roster'], queryFn: listDvirRoster,
     enabled: canInspect && phase === 'start', staleTime: 0,
   })
-  // Con las cerradas: cada corrida con su estado (también las canceladas y
-  // las abandonadas a las 24 h, que no hicieron DVIR).
+  // Las últimas corridas, para la sección "In progress" (las abiertas; las
+  // canceladas y abandonadas no hicieron DVIR y no vienen).
   const recentQ = useQuery({
-    queryKey: ['walkarounds-recent', 'all'],
-    queryFn: () => recentWalkarounds(true),
+    queryKey: ['walkarounds-recent', 'open'],
+    queryFn: () => recentWalkarounds(false),
     enabled: phase === 'start',
   })
 
@@ -735,14 +742,16 @@ export default function WalkaroundPage({ onNavigate }: {
         notifyOk('Already submitted',
           out.dvir_id != null ? `Same DVIR #${out.dvir_id}: nothing was saved twice.` : undefined)
       } else {
-        notifyOk(out.dvir_id != null ? `DVIR #${out.dvir_id} submitted` : 'Walkaround submitted',
+        notifyOk(out.dvir_id != null ? `DVIR #${out.dvir_id} submitted` : 'DVIR submitted',
           out.defects_created > 0
             ? `${plural(out.defects_created, 'defect')} reported` : 'No defects')
       }
       qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
       qc.invalidateQueries({ queryKey: ['unit-odometer', run.unit] })
-      // Los defectos de este walkaround ya se ven en Defects, el perfil, el
-      // cajón, Fleet y el Dashboard: todo eso se refresca.
+      // El DVIR nuevo entra en la lista DVIRs y sus defectos en Defects, el
+      // perfil, el cajón, Fleet y el Dashboard (4.2: open-defects,
+      // defect-stats, db-defects, unit-open-defects, unit-tires, fleet y
+      // dvirs): todo eso se refresca.
       void invalidateDefectQueries(qc)
     } catch (e) {
       setRunProblem({ p: problemOf(e, run), action: 'submit' })
@@ -764,7 +773,7 @@ export default function WalkaroundPage({ onNavigate }: {
     const onScreen = t.current && run?.id === t.id && phase !== 'start' && phase !== 'done'
     try {
       await cancelWalkaround(t.id)
-      notifyOk('Walkaround cancelled', `Unit ${t.unit} · it made no DVIR.`)
+      notifyOk('Inspection cancelled', `Unit ${t.unit} · it made no DVIR.`)
       if (onScreen) {
         backToStart()
       } else {
@@ -776,7 +785,7 @@ export default function WalkaroundPage({ onNavigate }: {
       if (onScreen) {
         setRunProblem({ p: problemOf(e, run), action: 'cancel' })
       } else {
-        notifyErr("Couldn't cancel the walkaround", e)
+        notifyErr("Couldn't cancel the inspection", e)
         qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
       }
     } finally {
@@ -795,7 +804,7 @@ export default function WalkaroundPage({ onNavigate }: {
   const cancelDialog = (
     <ConfirmDialog
       open={cancelTarget != null}
-      title="Cancel this walkaround?"
+      title="Cancel this inspection?"
       body={cancelTarget && (
         <>
           <p className="dvr-what">
@@ -804,11 +813,11 @@ export default function WalkaroundPage({ onNavigate }: {
           <p className="dvr-what">
             It won&rsquo;t make a DVIR, no defects go to the shop and it
             can&rsquo;t be reopened. To inspect this unit again, start a new
-            walkaround.
+            DVIR.
           </p>
         </>
       )}
-      confirmLabel="Cancel walkaround"
+      confirmLabel="Cancel inspection"
       cancelLabel="Keep it"
       tone="danger"
       onConfirm={doCancel}
@@ -836,169 +845,176 @@ export default function WalkaroundPage({ onNavigate }: {
   )
   const runClosed = isFinal(runProblem?.p ?? null)
 
+  // Quién carga el DVIR, como lo muestra la pantalla.
+  const meName = me?.name || me?.username || ''
+
   // ---------- Pantalla de inicio ----------
   if (phase === 'start') {
     const wf = wfQ.data
+    // Las corridas abiertas (de cualquiera; cancela solo quien la arrancó).
+    // Los DVIR enviados están en la pestaña DVIRs.
+    const open = (recentQ.data ?? []).filter((r) => r.status === 'in_progress')
     return (
-      <div className="page wk-page">
-        <div className="page-head">
-          <div>
-            <h1 ref={headRef} tabIndex={-1}>Walkaround</h1>
-            <p className="page-sub">
-              Guided pre-trip: one zone per screen, photo where required.
-              Defects come out with evidence attached.
-            </p>
-          </div>
+      <div className="page page-wide fx-page dvx dvx-new">
+        <div className="dvx-new-bar">
+          <Btn kind="quiet" icon={<Icon name="chevronsLeft" size={18} />} onClick={onExit}>
+            Back to DVIRs
+          </Btn>
         </div>
-        <div className="wk-card">
-          {wfQ.isPending ? <Skeleton h={120} /> : wf ? (
-            <>
-              <div className="wk-wfrow">
-                <span className="wk-wfname">{wf.name}</span>
-                <span className="wk-wfmeta">{wf.steps.length} steps</span>
-                {/* Cambiar el formulario es de admin (el backend da 403 al resto). */}
+        <div className="dvx-new-col">
+          <header className="dvx-new-head">
+            <h1 ref={headRef} tabIndex={-1} className="fx-h1">New DVIR</h1>
+            <p className="fx-sub">
+              Inspect a unit for a driver, one step per screen. Defects go to
+              the shop with their photos.
+            </p>
+          </header>
+          <div className="ck-panel dvx-new-card">
+            {wfQ.isPending ? (
+              <PanelState status="loading" what="the form" rows={3} />
+            ) : wfQ.isError ? (
+              <PanelState status="error" what="the form" error={wfQ.error}
+                onRetry={() => wfQ.refetch()} />
+            ) : wf ? (
+              <>
+                <div className="dvx-form-row">
+                  <span className="dvx-form-label">Form</span>
+                  <span className="dvx-form-name">{wf.name}</span>
+                  <span className="dvx-form-meta">{plural(wf.steps.length, 'step')}</span>
+                  {/* Cambiar el formulario es de admin (el backend da 403 al resto). */}
+                  {canEditForm && (
+                    <Btn kind="quiet" icon={<Icon name="pencil" size={16} />}
+                      onClick={onShowForm} aria-label={`Edit the form ${wf.name}`}>
+                      Edit form
+                    </Btn>
+                  )}
+                </div>
+                {canInspect ? (
+                  <div className="dvx-new-fields">
+                    <div className="fx-field">
+                      <label className="fx-field-label" htmlFor={`${uid}-unit`}>Unit</label>
+                      <select id={`${uid}-unit`} className="fx-select" value={unit}
+                        disabled={fleetQ.isPending || fleetQ.isError}
+                        onChange={(e) => {
+                          setUnit(e.target.value)
+                          setStartProblem(null)
+                        }}>
+                        <option value="">
+                          {fleetQ.isPending ? 'Loading the fleet…' : 'Pick a unit…'}
+                        </option>
+                        {units.map((u) => (
+                          <option key={u.id} value={u.unit}>
+                            {u.unit} · {[u.make, u.model].filter(Boolean).join(' ') || u.unit_type}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {fleetQ.isError && (
+                      <div className="dvr-alert" role="alert">
+                        <p className="dvr-alert-msg">Couldn&rsquo;t load the fleet.</p>
+                        <div className="dvr-alert-actions">
+                          <Btn size="sm" className="dvr-t44" icon={<Icon name="refresh" size={16} />}
+                            onClick={() => fleetQ.refetch()}>
+                            Try again
+                          </Btn>
+                        </div>
+                      </div>
+                    )}
+                    <DriverPicker
+                      id={`${uid}-driver`}
+                      unit={unit}
+                      roster={roster}
+                      onUnit={onUnit}
+                      loading={rosterQ.isPending}
+                      failed={rosterQ.isError}
+                      value={pickedDriver}
+                      onRetry={() => rosterQ.refetch()}
+                      onOpenSettings={() => navigate('settings')}
+                      onChange={(name) => {
+                        setDriverName(name)
+                        setStartProblem(null)
+                      }}
+                    />
+                    <p className="dvr-entered">
+                      <span className="dvr-entered-label">Entered by</span>
+                      <b>{meName || 'You'}</b>
+                      <span>(you)</span>
+                    </p>
+                    <Btn kind="ink" className="dvx-startbtn" disabled={!unit || !pickedDriver}
+                      loading={busy} onClick={begin} icon={<Icon name="arrowRight" size={18} />}>
+                      {busy ? 'Starting…' : 'Start inspection'}
+                    </Btn>
+                    {startProblem && (
+                      <ProblemAlert problem={startProblem} action="start" />
+                    )}
+                  </div>
+                ) : (
+                  <div className="dvr-note">
+                    <Icon name="lock" size={18} />
+                    <p>
+                      Your role can see DVIRs but can&rsquo;t do one. Doing a
+                      DVIR for a driver needs the <b>Do DVIRs for a driver</b>{' '}
+                      permission: an admin turns it on in Settings, under Roles
+                      &amp; permissions.
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="fx-empty dvx-empty">
+                <p className="fx-empty-title">No active form</p>
+                <p className="fx-empty-body">
+                  {canEditForm
+                    ? 'A DVIR follows the active form. Set one up in the Form tab.'
+                    : 'A DVIR follows the active form. Ask an admin to set one up in DVIR → Form.'}
+                </p>
                 {canEditForm && (
-                  <button className="btn-link" onClick={() => onNavigate('workflows')}>
-                    Edit →
-                  </button>
+                  <div className="dvx-empty-actions">
+                    <Btn kind="ink" onClick={onShowForm}>Set up the form</Btn>
+                  </div>
                 )}
               </div>
-              {canInspect ? (
-                <>
-                  <label className="wk-field">Unit
-                    <select value={unit} disabled={fleetQ.isPending || fleetQ.isError}
-                      onChange={(e) => {
-                        setUnit(e.target.value)
-                        setStartProblem(null)
-                      }}>
-                      <option value="">
-                        {fleetQ.isPending ? 'Loading the fleet…' : 'Pick a unit…'}
-                      </option>
-                      {units.map((u) => (
-                        <option key={u.id} value={u.unit}>
-                          {u.unit} · {[u.make, u.model].filter(Boolean).join(' ') || u.unit_type}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {fleetQ.isError && (
-                    <div className="dvr-alert" role="alert">
-                      <p className="dvr-alert-msg">Couldn&rsquo;t load the fleet.</p>
-                      <div className="dvr-alert-actions">
-                        <Btn size="sm" className="dvr-t44" icon={<Icon name="refresh" size={16} />}
-                          onClick={() => fleetQ.refetch()}>
-                          Try again
-                        </Btn>
-                      </div>
-                    </div>
-                  )}
-                  <DriverPicker
-                    id={`${uid}-driver`}
-                    unit={unit}
-                    roster={roster}
-                    onUnit={onUnit}
-                    loading={rosterQ.isPending}
-                    failed={rosterQ.isError}
-                    value={pickedDriver}
-                    onRetry={() => rosterQ.refetch()}
-                    onOpenSettings={() => onNavigate('settings')}
-                    onChange={(name) => {
-                      setDriverName(name)
-                      setStartProblem(null)
-                    }}
-                  />
-                  <p className="dvr-entered">
-                    <span className="dvr-entered-label">Entered by</span>
-                    <b>{me?.name || me?.username || 'You'}</b>
-                    <span>(you)</span>
-                  </p>
-                  <Button variant="primary" disabled={!unit || !pickedDriver || busy}
-                    onClick={begin} className="wk-startbtn">
-                    {busy ? 'Starting…' : 'Start walkaround'}
-                  </Button>
-                  {startProblem && (
-                    <ProblemAlert problem={startProblem} action="start" />
-                  )}
-                </>
-              ) : (
-                <div className="dvr-note">
-                  <Icon name="lock" size={18} />
-                  <p>
-                    Your role can see walkarounds but can&rsquo;t do one. Doing
-                    a DVIR for a driver needs the <b>Do DVIRs for a driver</b>{' '}
-                    permission: an admin turns it on in Settings, under Roles
-                    &amp; permissions.
-                  </p>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="empty mini">
-              <p>
-                No active workflow yet.{' '}
-                {canEditForm ? (
-                  <button className="btn-link" onClick={() => onNavigate('workflows')}>
-                    Build your pre-trip →
-                  </button>
-                ) : 'Ask an admin to build the pre-trip in Driver Workflows.'}
-              </p>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
 
-        {recentQ.isPending && (
-          <section className="wk-card" aria-busy="true" aria-labelledby={`${uid}-recent`}>
-            <h3 className="wk-subhead" id={`${uid}-recent`}>Recent walkarounds</h3>
-            <Skeleton h={96} />
-          </section>
-        )}
-        {recentQ.isError && !recentQ.data && (
-          <section className="wk-card" aria-labelledby={`${uid}-recent`}>
-            <h3 className="wk-subhead" id={`${uid}-recent`}>Recent walkarounds</h3>
-            <div className="dvr-alert" role="alert">
-              <p className="dvr-alert-msg">Couldn&rsquo;t load the recent walkarounds.</p>
-              <div className="dvr-alert-actions">
-                <Btn size="sm" className="dvr-t44" icon={<Icon name="refresh" size={16} />}
-                  onClick={() => recentQ.refetch()}>
-                  Try again
-                </Btn>
+          {recentQ.isError && !recentQ.data && (
+            <section className="ck-panel dvx-open" aria-labelledby={`${uid}-open`}>
+              <div className="ck-panel-head">
+                <h2 className="ck-h2" id={`${uid}-open`}>In progress</h2>
               </div>
-            </div>
-          </section>
-        )}
-        {(recentQ.data ?? []).length > 0 && (
-          <section className="wk-card" aria-labelledby={`${uid}-recent`}>
-            <h3 className="wk-subhead" id={`${uid}-recent`} ref={recentHeadRef} tabIndex={-1}>
-              Recent walkarounds
-            </h3>
-            <ul className="dvr-recent">
-              {(recentQ.data ?? []).map((r) => {
-                const s = STATUS[r.status] ?? { label: r.status, tone: 'neutral' as const }
-                return (
+              <div className="ck-panel-body">
+                <PanelState status="error" what="the inspections in progress"
+                  error={recentQ.error} onRetry={() => recentQ.refetch()} />
+              </div>
+            </section>
+          )}
+          {open.length > 0 && (
+            <section className="ck-panel dvx-open" aria-labelledby={`${uid}-open`}>
+              <div className="ck-panel-head">
+                <h2 className="ck-h2" id={`${uid}-open`} ref={recentHeadRef} tabIndex={-1}>
+                  In progress
+                </h2>
+                <p className="dvx-head-sub">
+                  Started and not submitted: no DVIR yet. After 24 hours they&rsquo;re
+                  abandoned.
+                </p>
+              </div>
+              <ul className="dvr-recent dvx-open-list">
+                {open.map((r) => (
                   <li key={r.id} className="dvr-recent-row">
                     <div className="dvr-recent-main">
                       <p className="dvr-recent-what">
                         <b>{r.unit}</b> {r.driver}
                       </p>
                       <span className="dvr-recent-meta">
-                        <span>{serverWhen(r.started_at)}</span>
-                        {r.status === 'submitted' && r.dvir_id != null && (
-                          <span>DVIR #{r.dvir_id}</span>
-                        )}
-                        {r.status === 'submitted' && (
-                          <span>
-                            {r.defects_created > 0
-                              ? plural(r.defects_created, 'defect') : 'no defects'}
-                          </span>
-                        )}
-                        {s.help && <span>{s.help}</span>}
+                        <span>Started {serverWhen(r.started_at)}</span>
                       </span>
                     </div>
                     <div className="dvr-recent-side">
-                      <Pill tone={s.tone}>{s.label}</Pill>
+                      <Pill tone="info">In progress</Pill>
                       {canCancelRecent(r) && (
                         <Btn kind="quiet" size="sm" className="dvr-t44"
-                          aria-label={`Cancel the walkaround of unit ${r.unit}`}
+                          aria-label={`Cancel the inspection of unit ${r.unit}`}
                           onClick={() => setCancelTarget({
                             id: r.id, unit: r.unit, driver: r.driver, current: false,
                           })}>
@@ -1007,11 +1023,11 @@ export default function WalkaroundPage({ onNavigate }: {
                       )}
                     </div>
                   </li>
-                )
-              })}
-            </ul>
-          </section>
-        )}
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
         {cancelDialog}
       </div>
     )
@@ -1019,7 +1035,28 @@ export default function WalkaroundPage({ onNavigate }: {
 
   if (!run) return null
 
-  // ---------- Review ----------
+  // Cabecera de la corrida: formulario, unidad, chofer y paso; "Cancel
+  // inspection" mientras se pueda.
+  const runTop = (extra?: string) => (
+    <div className="dvr-runtop">
+      <span className="wk-eyebrow">
+        {/* Corta solo entre las partes (no queda "of" arriba y "6" abajo). */}
+        {[run.workflow_name, `Unit ${run.unit}`, run.driver, extra].filter(Boolean).map((part, k) => (
+          <Fragment key={k}>
+            {k > 0 && ' · '}<span className="dvr-seg">{part}</span>
+          </Fragment>
+        ))}
+      </span>
+      {!runClosed && (
+        <Btn kind="quiet" size="sm" className="dvr-t44" disabled={busy}
+          icon={<Icon name="x" size={16} />} onClick={askCancelRun}>
+          Cancel inspection
+        </Btn>
+      )}
+    </div>
+  )
+
+  // ---------- Revisión ----------
   if (phase === 'review') {
     const walk = run.layout.walk
     // Cada llanta 'bad' nace como su propio defecto.
@@ -1027,137 +1064,135 @@ export default function WalkaroundPage({ onNavigate }: {
       ? tireCounts(walk, tiresOf(s.id)).bad
       : st(s.id).verdict === 'defect' ? 1 : 0), 0)
     return (
-      <div className="page wk-page">
-        <div className="wk-runhead">
-          <div className="dvr-runtop">
-            <span className="wk-eyebrow">{run.workflow_name} · Unit {run.unit}</span>
-            {!runClosed && (
-              <Btn kind="quiet" size="sm" className="dvr-t44" disabled={busy}
-                icon={<Icon name="x" size={16} />} onClick={askCancelRun}>
-                Cancel walkaround
-              </Btn>
-            )}
+      <div className="page page-wide fx-page dvx dvx-new">
+        <div className="dvx-new-col">
+          <div className="wk-runhead">
+            {runTop('review')}
+            <h1 ref={headRef} tabIndex={-1} className="fx-h1">Review &amp; submit</h1>
           </div>
-          <h1 ref={headRef} tabIndex={-1}>Review & submit</h1>
-        </div>
-        <div className="dvr-note dvr-runfor">
-          <Icon name="driver" size={18} />
-          <p>
-            The DVIR goes under <b>{run.driver}</b>&rsquo;s name. Entered by{' '}
-            <b>{me?.name || me?.username || 'you'}</b> (you).
-          </p>
-        </div>
-        <div className="wk-card">
-          {run.steps.map((s) => {
-            const state = st(s.id)
-            if (s.type === 'tires') {
-              const c = tireCounts(walk, tiresOf(s.id))
-              const dot = c.bad ? 'defect' : c.rated === walk.length ? 'ok' : ''
+          <div className="dvr-note dvr-runfor">
+            <Icon name="driver" size={18} />
+            <p>
+              The DVIR goes under <b>{run.driver}</b>&rsquo;s name. Entered by{' '}
+              <b>{meName || 'you'}</b> (you).
+            </p>
+          </div>
+          <ul className="ck-panel dvx-review" aria-label="Steps">
+            {run.steps.map((s) => {
+              const state = st(s.id)
+              if (s.type === 'tires') {
+                const c = tireCounts(walk, tiresOf(s.id))
+                const dot = c.bad ? 'defect' : c.rated === walk.length ? 'ok' : ''
+                return (
+                  <li key={s.id} className="wk-review-row">
+                    <span className={`wk-review-dot ${dot}`} aria-hidden="true" />
+                    <span className="wk-review-label">
+                      {s.label}
+                      {c.bad > 0 && <em> — {plural(c.bad, 'bad tire')}</em>}
+                    </span>
+                    <span className="wk-review-meta">
+                      {c.rated}/{walk.length} rated{c.fair ? ` · ${c.fair} fair` : ''}
+                    </span>
+                  </li>
+                )
+              }
+              // La firma y la lectura van en OK solo si están (antes, siempre).
+              const done = s.type === 'sign' ? state.photos > 0
+                : s.type === 'read' ? !!state.value : false
+              const dot = state.verdict || (done ? 'ok' : '')
+              const meta = s.type === 'read'
+                ? (state.value ? `${Number(state.value).toLocaleString('en-US')} mi` : 'Not entered')
+                : s.type === 'sign' ? (state.photos > 0 ? 'Signed' : 'Not signed')
+                  : [state.verdict === 'ok' ? 'OK' : state.verdict === 'defect' ? 'Defect' : '',
+                    state.photos > 0 ? plural(state.photos, 'photo') : '']
+                    .filter(Boolean).join(' · ')
               return (
-                <div key={s.id} className="wk-review-row">
-                  <span className={`wk-review-dot ${dot}`} />
+                <li key={s.id} className="wk-review-row">
+                  <span className={`wk-review-dot ${dot}`} aria-hidden="true" />
                   <span className="wk-review-label">
                     {s.label}
-                    {c.bad > 0 && <em> — {c.bad} bad tire{c.bad > 1 ? 's' : ''}</em>}
+                    {state.note && <em> — {state.note}</em>}
                   </span>
-                  <span className="wk-review-meta">
-                    {c.rated}/{walk.length}{c.fair ? ` · ${c.fair} fair` : ''}
-                  </span>
-                </div>
+                  <span className="wk-review-meta">{meta}</span>
+                </li>
               )
-            }
-            // La firma y la lectura van en OK solo si están (antes, siempre).
-            const done = s.type === 'sign' ? state.photos > 0
-              : s.type === 'read' ? !!state.value : false
-            const dot = state.verdict || (done ? 'ok' : '')
-            const meta = s.type === 'read'
-              ? (state.value ? `${Number(state.value).toLocaleString('en-US')} mi` : 'Not entered')
-              : s.type === 'sign' ? (state.photos > 0 ? 'Signed' : 'Not signed')
-                : state.photos > 0 ? plural(state.photos, 'photo') : ''
-            return (
-              <div key={s.id} className="wk-review-row">
-                <span className={`wk-review-dot ${dot}`} />
-                <span className="wk-review-label">
-                  {s.label}
-                  {state.note && <em> — {state.note}</em>}
-                </span>
-                <span className="wk-review-meta">{meta}</span>
-              </div>
-            )
-          })}
-        </div>
-        {defectCount > 0 && (
-          <p className="wk-review-note">
-            {defectCount} defect{defectCount > 1 ? 's' : ''} will be
-            reported with photos and enter the Defects backlog.
-          </p>
-        )}
-        {runAlert}
-        <div className="wk-foot">
-          <Button variant="ghost" onClick={() => {
-            if (!runClosed) setRunProblem(null)
-            setPhase(run.steps.length - 1)
-          }}>
-            Back
-          </Button>
-          <Button variant="primary" disabled={busy || runClosed} onClick={doSubmit}>
-            {busy ? 'Submitting…' : 'Sign off & submit'}
-          </Button>
+            })}
+          </ul>
+          {defectCount > 0 ? (
+            <p className="fx-note fx-note--warn dvx-review-note">
+              {plural(defectCount, 'defect')} will be reported to the shop.
+            </p>
+          ) : (
+            <p className="fx-note dvx-review-note">No defects: the DVIR is marked safe.</p>
+          )}
+          {runAlert}
+          <div className="wk-foot">
+            <Btn onClick={() => {
+              if (!runClosed) setRunProblem(null)
+              setPhase(run.steps.length - 1)
+            }}>
+              Back
+            </Btn>
+            <Btn kind="ink" disabled={runClosed} loading={busy} onClick={doSubmit}>
+              {busy ? 'Submitting…' : 'Sign off & submit'}
+            </Btn>
+          </div>
         </div>
         {cancelDialog}
       </div>
     )
   }
 
-  // ---------- Done ----------
+  // ---------- Final ----------
   if (phase === 'done') {
     const r = result!
     return (
-      <div className="page wk-page">
-        <div className="wk-done">
-          <span className="wk-done-badge" aria-hidden="true">✓</span>
-          <h1 ref={headRef} tabIndex={-1}>Pre-trip complete</h1>
-          {r.dvir_id != null && (
-            <p className="dvr-done-id">
-              <Icon name="dvir" size={18} />
-              DVIR #{r.dvir_id}
+      <div className="page page-wide fx-page dvx dvx-new">
+        <div className="dvx-new-col">
+          <div className="wk-done">
+            <span className={`dvx-done-badge ${r.defects_created > 0 ? 'has-defects' : ''}`}
+              aria-hidden="true">
+              <Icon name="dvir" size={20} />
+            </span>
+            <h1 ref={headRef} tabIndex={-1} className="fx-h1">
+              DVIR submitted{r.dvir_id != null && <span className="dvx-done-no"> · #{r.dvir_id}</span>}
+            </h1>
+            <p className="wk-done-sub">
+              Unit {r.unit} · {r.driver}
+              {r.defects_created > 0
+                ? <> · <b>{plural(r.defects_created, 'defect')} reported to the shop</b></>
+                : ' · no defects'}
+              {r.odometer_logged ? ' · odometer logged' : ''}
             </p>
-          )}
-          <p className="wk-done-sub">
-            Unit {r.unit} · {r.driver}
-            {r.defects_created > 0
-              ? <> · <b>{r.defects_created} defect{r.defects_created > 1 ? 's' : ''} reported</b></>
-              : ' · no defects'}
-            {r.odometer_logged ? ' · odometer logged' : ''}
-          </p>
-          <p className="dvr-entered">
-            <span className="dvr-entered-label">Entered by</span>
-            <b>{me?.name || me?.username || 'You'}</b>
-          </p>
-          {r.already_submitted && (
-            <div className="dvr-note dvr-done-note" role="status">
-              <Icon name="dvir" size={18} />
-              <p>
-                This walkaround was already sent. It&rsquo;s the same DVIR
-                {r.dvir_id != null ? ` #${r.dvir_id}` : ''}: nothing was saved
-                twice.
-              </p>
-            </div>
-          )}
-          <div className="wk-done-actions">
-            {r.defects_created > 0 && (
-              <Button variant="ghost"
-                onClick={() => onNavigate('defectos', { kind: 'defects-unit', unit: r.unit })}>
-                View defects
-              </Button>
+            <p className="dvr-entered">
+              <span className="dvr-entered-label">Entered by</span>
+              <b>{meName || 'You'}</b>
+            </p>
+            {r.already_submitted && (
+              <div className="dvr-note dvr-done-note" role="status">
+                <Icon name="dvir" size={18} />
+                <p>
+                  This inspection was already sent. It&rsquo;s the same DVIR
+                  {r.dvir_id != null ? ` #${r.dvir_id}` : ''}: nothing was saved
+                  twice.
+                </p>
+              </div>
             )}
-            <Button variant="primary" onClick={() => {
-              setUnit('')
-              setDriverName('')
-              backToStart()
-            }}>
-              New walkaround
-            </Button>
+            <div className="wk-done-actions">
+              {r.dvir_id != null && (
+                <Btn kind="ink" onClick={() => openDvir(r.dvir_id!)}>View DVIR</Btn>
+              )}
+              <Btn onClick={() => navigate('defectos', { kind: 'defects-unit', unit: r.unit })}>
+                View defects
+              </Btn>
+              <Btn icon={<Icon name="plus" size={18} />} onClick={() => {
+                setUnit('')
+                setDriverName('')
+                backToStart()
+              }}>
+                New DVIR
+              </Btn>
+            </div>
           </div>
         </div>
       </div>
@@ -1168,142 +1203,126 @@ export default function WalkaroundPage({ onNavigate }: {
   const idx = phase as number
   const step = run.steps[idx]
   const state = st(step.id)
+  const photoLabel = state.photos > 0
+    ? `${plural(state.photos, 'photo')} added. Add another`
+    : step.type === 'photo' ? 'Take photo (required)'
+      : step.type === 'tires' ? 'Photo of a damaged tire (optional)' : 'Add photo (optional)'
   return (
-    <div className="page wk-page">
-      <div className="wk-prog" aria-hidden="true">
-        {run.steps.map((_, k) => (
-          <i key={k} className={k < idx ? 'done' : k === idx ? 'cur' : ''} />
-        ))}
-      </div>
-      <div className="wk-runhead">
-        <div className="dvr-runtop">
-          <span className="wk-eyebrow">
-            {/* Corta solo entre las partes (no queda "of" arriba y "6" abajo). */}
-            {[run.workflow_name, `Unit ${run.unit}`, run.driver,
-              `step ${idx + 1} of ${run.steps.length}`].map((part, k) => (
-              <Fragment key={k}>
-                {k > 0 && ' · '}<span className="dvr-seg">{part}</span>
-              </Fragment>
-            ))}
-          </span>
-          {!runClosed && (
-            <Btn kind="quiet" size="sm" className="dvr-t44" disabled={busy}
-              icon={<Icon name="x" size={16} />} onClick={askCancelRun}>
-              Cancel walkaround
-            </Btn>
-          )}
+    <div className="page page-wide fx-page dvx dvx-new">
+      <div className="dvx-new-col">
+        <div className="wk-prog" aria-hidden="true">
+          {run.steps.map((_, k) => (
+            <i key={k} className={k < idx ? 'done' : k === idx ? 'cur' : ''} />
+          ))}
         </div>
-        <h1 ref={headRef} tabIndex={-1}>{step.label}</h1>
-        <p className="wk-hint">{TYPE_HINT[step.type]}</p>
-      </div>
-      {runAlert}
-
-      {(step.type === 'photo' || step.type === 'check') && (
-        <>
-          <input ref={fileRef} type="file" accept="image/*" capture="environment"
-            hidden onChange={(e) => addPhoto(step, e.target.files?.[0])} />
-          {/* aria-disabled (no disabled): durante la subida el foco se queda acá. */}
-          <button
-            className={`wk-photozone ${state.photos > 0 ? 'has' : ''} ${step.type === 'check' ? 'slim' : ''}`}
-            aria-disabled={busy || runClosed}
-            onClick={() => { if (!busy && !runClosed) fileRef.current?.click() }}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
-              width="26" height="26">
-              <path d="M4 8h3l2-2h6l2 2h3v11H4z" />
-              <circle cx="12" cy="13" r="3.2" />
-            </svg>
-            <span>
-              {state.photos > 0
-                ? `${state.photos} photo${state.photos > 1 ? 's' : ''} ✓ — add another`
-                : step.type === 'photo' ? 'Take photo (required)' : 'Add photo (optional)'}
-            </span>
-          </button>
-          <div className="wk-verdict" role="group" aria-label="Condition">
-            <button className={`ok ${state.verdict === 'ok' ? 'sel' : ''}`}
-              aria-pressed={state.verdict === 'ok'}
-              onClick={() => patch(step.id, { verdict: 'ok' })}>✓ OK</button>
-            <button className={`bad ${state.verdict === 'defect' ? 'sel' : ''}`}
-              aria-pressed={state.verdict === 'defect'}
-              onClick={() => patch(step.id, { verdict: 'defect' })}>✗ Defect</button>
-          </div>
-          {state.verdict === 'defect' && (
-            <textarea className="wk-note" rows={2} autoFocus
-              placeholder="What's wrong? (required)"
-              value={state.note}
-              onChange={(e) => patch(step.id, { note: e.target.value })} />
-          )}
-        </>
-      )}
-
-      {step.type === 'tires' && (
-        <>
-          <TireStep layout={run.layout} drafts={tiresOf(step.id)}
-            cursor={tireCursor[step.id] ?? run.layout.walk[0]}
-            onCursor={(p) => setTireCursor((c) => ({ ...c, [step.id]: p }))}
-            onPatch={(pos, p) => patchTire(step.id, pos, p)}
-            onRestGood={() => restGood(step.id)} />
-          <input ref={fileRef} type="file" accept="image/*" capture="environment"
-            hidden onChange={(e) => addPhoto(step, e.target.files?.[0])} />
-          <button
-            className={`wk-photozone slim ${state.photos > 0 ? 'has' : ''}`}
-            aria-disabled={busy || runClosed}
-            onClick={() => { if (!busy && !runClosed) fileRef.current?.click() }}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
-              width="22" height="22">
-              <path d="M4 8h3l2-2h6l2 2h3v11H4z" />
-              <circle cx="12" cy="13" r="3.2" />
-            </svg>
-            <span>
-              {state.photos > 0
-                ? `${state.photos} photo${state.photos > 1 ? 's' : ''} ✓ — add another`
-                : 'Photo of a damaged tire (optional)'}
-            </span>
-          </button>
-        </>
-      )}
-
-      {step.type === 'read' && (
-        <input className="wk-reading" type="number" inputMode="numeric"
-          placeholder="Odometer (mi)" value={state.value} autoFocus
-          onChange={(e) => patch(step.id, { value: e.target.value })} />
-      )}
-
-      {step.type === 'sign' && (
-        <div className="wk-signwrap">
-          <SignPad strokes={sigStrokes[step.id] ?? []} describedBy={`${uid}-sign`}
-            onStrokes={(x) => setSigStrokes((all) => ({ ...all, [step.id]: x }))} />
-          <div className="dvr-signfoot">
-            <p className="dvr-field-help" id={`${uid}-sign`} role="status">
-              {isSigned(sigStrokes[step.id]) ? 'Signed.'
-                : state.photos > 0 ? 'Your signature is saved.'
-                  : 'Not signed yet. Draw your signature in the box.'}
-            </p>
-            <Btn kind="quiet" size="sm" className="dvr-t44"
-              icon={<Icon name="refresh" size={16} />}
-              aria-label="Clear signature"
-              disabled={!isSigned(sigStrokes[step.id]) || busy}
-              onClick={() => setSigStrokes((all) => ({ ...all, [step.id]: [] }))}>
-              Clear
-            </Btn>
-          </div>
+        <div className="wk-runhead">
+          {runTop(`step ${idx + 1} of ${run.steps.length}`)}
+          <h1 ref={headRef} tabIndex={-1} className="fx-h1">{step.label}</h1>
+          <p className="wk-hint">{TYPE_HINT[step.type]}</p>
         </div>
-      )}
+        {runAlert}
 
-      <div className="wk-foot">
-        {/* En el primer paso, Cancel cancela de verdad (antes solo volvía al
-            inicio y la corrida quedaba abierta). */}
-        {idx > 0
-          ? <Button variant="ghost" onClick={() => setPhase(idx - 1)}>Back</Button>
-          : runClosed
-            ? <Button variant="ghost" onClick={backToStart}>Back to start</Button>
-            : <Button variant="ghost" disabled={busy} onClick={askCancelRun}>Cancel</Button>}
-        <Button variant="primary" disabled={!canAdvance(step) || busy || runClosed}
-          onClick={() => next(step, idx)}>
-          {busy ? 'Saving…'
-            : idx + 1 >= run.steps.length ? 'Review' : 'Next'}
-        </Button>
+        {(step.type === 'photo' || step.type === 'check') && (
+          <>
+            <input ref={fileRef} type="file" accept="image/*" capture="environment"
+              hidden onChange={(e) => addPhoto(step, e.target.files?.[0])} />
+            {/* aria-disabled (no disabled): durante la subida el foco se queda acá. */}
+            <button type="button"
+              className={`wk-photozone ${state.photos > 0 ? 'has' : ''} ${step.type === 'check' ? 'slim' : ''}`}
+              aria-disabled={busy || runClosed}
+              onClick={() => { if (!busy && !runClosed) fileRef.current?.click() }}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"
+                strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+                width="26" height="26">
+                <path d="M4 8h3l2-2h6l2 2h3v11H4z" />
+                <circle cx="12" cy="13" r="3.2" />
+              </svg>
+              <span>{photoLabel}</span>
+            </button>
+            <div className="wk-verdict" role="group" aria-label="Condition">
+              <button type="button" className={`ok ${state.verdict === 'ok' ? 'sel' : ''}`}
+                aria-pressed={state.verdict === 'ok'}
+                onClick={() => patch(step.id, { verdict: 'ok' })}>✓ OK</button>
+              <button type="button" className={`bad ${state.verdict === 'defect' ? 'sel' : ''}`}
+                aria-pressed={state.verdict === 'defect'}
+                onClick={() => patch(step.id, { verdict: 'defect' })}>✗ Defect</button>
+            </div>
+            {state.verdict === 'defect' && (
+              <textarea className="wk-note" rows={2} autoFocus
+                aria-label="What's wrong? (required)"
+                placeholder="What's wrong? (required)"
+                value={state.note}
+                onChange={(e) => patch(step.id, { note: e.target.value })} />
+            )}
+          </>
+        )}
+
+        {step.type === 'tires' && (
+          <>
+            <TireStep layout={run.layout} drafts={tiresOf(step.id)}
+              cursor={tireCursor[step.id] ?? run.layout.walk[0]}
+              onCursor={(p) => setTireCursor((c) => ({ ...c, [step.id]: p }))}
+              onPatch={(pos, p) => patchTire(step.id, pos, p)}
+              onRestGood={() => restGood(step.id)} />
+            <input ref={fileRef} type="file" accept="image/*" capture="environment"
+              hidden onChange={(e) => addPhoto(step, e.target.files?.[0])} />
+            <button type="button"
+              className={`wk-photozone slim ${state.photos > 0 ? 'has' : ''}`}
+              aria-disabled={busy || runClosed}
+              onClick={() => { if (!busy && !runClosed) fileRef.current?.click() }}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"
+                strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+                width="22" height="22">
+                <path d="M4 8h3l2-2h6l2 2h3v11H4z" />
+                <circle cx="12" cy="13" r="3.2" />
+              </svg>
+              <span>{photoLabel}</span>
+            </button>
+          </>
+        )}
+
+        {step.type === 'read' && (
+          <input className="wk-reading" type="number" inputMode="numeric"
+            aria-label={`${step.label}, in miles`}
+            placeholder="Odometer (mi)" value={state.value} autoFocus
+            onChange={(e) => patch(step.id, { value: e.target.value })} />
+        )}
+
+        {step.type === 'sign' && (
+          <div className="wk-signwrap">
+            <SignPad strokes={sigStrokes[step.id] ?? []} describedBy={`${uid}-sign`}
+              onStrokes={(x) => setSigStrokes((all) => ({ ...all, [step.id]: x }))} />
+            <div className="dvr-signfoot">
+              <p className="dvr-field-help" id={`${uid}-sign`} role="status">
+                {isSigned(sigStrokes[step.id]) ? 'Signed.'
+                  : state.photos > 0 ? 'Your signature is saved.'
+                    : 'Not signed yet. Draw your signature in the box.'}
+              </p>
+              <Btn kind="quiet" size="sm" className="dvr-t44"
+                icon={<Icon name="refresh" size={16} />}
+                aria-label="Clear signature"
+                disabled={!isSigned(sigStrokes[step.id]) || busy}
+                onClick={() => setSigStrokes((all) => ({ ...all, [step.id]: [] }))}>
+                Clear
+              </Btn>
+            </div>
+          </div>
+        )}
+
+        <div className="wk-foot">
+          {/* En el primer paso, Cancel cancela de verdad (antes solo volvía al
+              inicio y la corrida quedaba abierta). */}
+          {idx > 0
+            ? <Btn onClick={() => setPhase(idx - 1)}>Back</Btn>
+            : runClosed
+              ? <Btn onClick={backToStart}>Back to start</Btn>
+              : <Btn disabled={busy} onClick={askCancelRun}>Cancel</Btn>}
+          <Btn kind="ink" disabled={!canAdvance(step) || runClosed} loading={busy}
+            onClick={() => next(step, idx)}>
+            {busy ? 'Saving…'
+              : idx + 1 >= run.steps.length ? 'Review' : 'Next'}
+          </Btn>
+        </div>
       </div>
       {cancelDialog}
     </div>
