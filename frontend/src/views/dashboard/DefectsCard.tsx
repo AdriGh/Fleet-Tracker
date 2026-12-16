@@ -60,6 +60,8 @@ export function DefectsCard({ intake, onOpenWo }: DefectsCardProps) {
   const n = rows.length
   const shown = rows.slice(0, MAX_ROWS)
   const hiddenNarrow = Math.max(0, shown.length - NARROW_ROWS)
+  // La columna ×N solo existe si alguna fila visible la usa (así las edades se alinean).
+  const hasReps = shown.some((r) => r.reports > 1)
 
   const focusAfterCreate = (nextKey: string | null) => {
     // Espera a que la lista se vuelva a pintar sin las filas de la unidad.
@@ -95,8 +97,11 @@ export function DefectsCard({ intake, onOpenWo }: DefectsCardProps) {
         return
       }
       const wo = await createWorkOrder(defectWoBody(row.defect))
-      const msg = `WO #${woNo(wo)} opened for ${row.unit}.`
-        + (others ? ` The unit’s ${plural(others, 'other defect')} left this list too.` : '')
+      // Las otras filas de la unidad también salen: se dice, para que nadie
+      // crea que se perdieron.
+      const msg = `WO #${woNo(wo)} opened for ${row.unit}.` + (others === 1
+        ? ` ${row.unit}’s other defect also left this list.`
+        : others > 1 ? ` ${row.unit}’s ${fmtInt(others)} other defects also left this list.` : '')
       toast.success(msg, { action: { label: 'Open', onClick: () => onOpenWo(wo.id) } })
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['workorders'] }),
@@ -144,7 +149,7 @@ export function DefectsCard({ intake, onOpenWo }: DefectsCardProps) {
         <div className="fx-metric-row dsh-hz-row">
           <p className="fx-metric-value">0<span className="sr-only"> defects without a work order</span></p>
         </div>
-        <p className="fx-metric-context">No open defects without a work order.</p>
+        <p className="fx-metric-context">Every reported defect has a work order.</p>
         {/* Sin el ELD, "todos tienen OT" puede no ser cierto: se avisa. */}
         {intake.partial && (
           <div className="dsh-hz-notes">
@@ -205,7 +210,7 @@ export function DefectsCard({ intake, onOpenWo }: DefectsCardProps) {
         </div>
         <ol
           id={LIST_ID}
-          className={'dsh-hz-tks' + (all ? ' is-all' : '')}
+          className={'dsh-hz-tks' + (all ? ' is-all' : '') + (hasReps ? ' has-reps' : '')}
           aria-label="Defects without a work order, oldest first"
         >
           {shown.map((r) => {
@@ -221,6 +226,16 @@ export function DefectsCard({ intake, onOpenWo }: DefectsCardProps) {
                   <span aria-hidden="true">{r.days == null ? '—' : fmtAgeDays(r.days)}</span>
                   <span className="sr-only">{spokenAge(r.days)}</span>
                 </span>
+                {hasReps && (
+                  <span className="dsh-hz-tk-reps">
+                    {r.reports > 1 && (
+                      <>
+                        <span aria-hidden="true" title={`Reported ${r.reports} times`}>×{fmtInt(r.reports)}</span>
+                        <span className="sr-only">, reported {fmtInt(r.reports)} times</span>
+                      </>
+                    )}
+                  </span>
+                )}
                 {canCreate && (
                   <button
                     type="button"
