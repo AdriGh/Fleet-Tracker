@@ -3,7 +3,9 @@
 // versión web — mapa de llantas, checks con foto, odómetro y firma. Al
 // enviar, el server crea los defectos reales (una llanta Bad = un defecto).
 // v2.23: el chofer inspecciona solo SUS unidades (/api/me/walkarounds); su
-// nombre y su empresa los pone el server desde el roster.
+// nombre y su empresa los pone el server desde el roster. El personal del
+// taller elige el chofer del roster (propuesta 5.5, D8: el server guarda
+// "Entered by"); con un server anterior o sin roster, lo escribe como antes.
 //
 // Fusión (spec §5): cada fase es un Screen con su ActionBar fija (los
 // botones siempre a mano) y la interfaz dice qué se manda y cuándo: las
@@ -20,17 +22,19 @@ import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
 import { View, type HostInstance } from 'react-native'
 
+import { DriverPicker, assignedTo } from '@/components/inspect/DriverPicker'
 import { PhotoWell } from '@/components/inspect/PhotoWell'
 import { SignaturePad, captureSignature } from '@/components/SignaturePad'
 import {
   EMPTY_TIRE, TireInspector, ratedCount, type TireDraft, type TireDrafts,
 } from '@/components/TireInspector'
 import {
-  Button, Cell, EmptyState, Field, FinalScreen, Icon, ListRow, Metric, Notice, ProgressSteps,
-  Screen, ScreenHeader, Segmented, Txt, type IconName,
+  Button, Cell, EmptyState, Field, FinalScreen, Icon, ListRow, LoadingState, Metric, Notice,
+  ProgressSteps, Screen, ScreenHeader, Segmented, Txt, type IconName,
 } from '@/components/ui'
 import {
-  ApiError, hintsOf, type StepResult, type UnitHints, type WalkStep, type WalkaroundRun,
+  ApiError, hintsOf, type RosterDriver, type StepResult, type UnitHints, type WalkStep,
+  type WalkaroundRun,
 } from '@/lib/api'
 import { confirm } from '@/lib/confirm'
 import type { TireRating } from '@/lib/geometry'
@@ -160,6 +164,18 @@ export default function Inspect() {
     return f && { company: f.company,
       label: [f.make, f.model].filter(Boolean).join(' '), hints: hintsOf(f) }
   }, [isDriver, me.data, fleet.data, unit])
+  // Personal: el roster del taller (null con un server anterior). Si no
+  // carga o está vacío, el chofer se escribe a mano, como antes.
+  const roster = useAsync(isDriver ? null : () => api.dvirRoster(), [api, isDriver])
+  const rosterDrivers = roster.data?.drivers?.length ? roster.data.drivers : null
+  const rosterLoading = !isDriver && !roster.data && !roster.error
+  // El elegido, para esta unidad. Sin elegir: el único asignado a la unidad.
+  const [chosen, setChosen] = useState<{ unit: string; d: RosterDriver } | null>(null)
+  const pick = chosen && chosen.unit === unit ? chosen.d
+    : (() => {
+      const mine = (rosterDrivers ?? []).filter((d) => assignedTo(d, unit ?? ''))
+      return mine.length === 1 ? mine[0] : null
+    })()
 
   const [phase, setPhase] = useState<'start' | number | 'review' | 'done'>('start')
   const [run, setRun] = useState<WalkaroundRun | null>(null)
@@ -322,11 +338,15 @@ export default function Inspect() {
     setProblem({ text })
   }
 
+  // Por quién se inspecciona: el chofer elegido del roster (su nombre, tal
+  // como vino) o el escrito a mano.
+  const who = isDriver ? '' : rosterDrivers ? pick?.name ?? '' : driver.trim()
+
   const begin = () => guard(async () => {
     if (!unit) return
     setNotice(null)
-    const r = await api.startWalkaround(unit, driver.trim(), info?.company ?? '',
-      info?.hints ?? {})
+    const r = await api.startWalkaround(unit, who, info?.company ?? '',
+      info?.hints ?? {}, rosterDrivers ? who : '')
     reset()
     setRun(r)
     setPhase(0)
@@ -445,7 +465,7 @@ export default function Inspect() {
     return (
       <Screen key="start" footer={
         <Button title="Start walkaround" onPress={begin} loading={busy}
-          disabled={!isDriver && !driver.trim()} />
+          disabled={!isDriver && (rosterLoading || !who)} />
       }>
         <ScreenHeader eyebrow="Inspection" title="Pre-trip walkaround" />
         {notice && (
@@ -465,10 +485,15 @@ export default function Inspect() {
             ))}
           </View>
         </Cell>
-        {!isDriver && (
+        {!isDriver && (rosterLoading ? (
+          <LoadingState label="Loading the roster…" shape="inline" />
+        ) : rosterDrivers ? (
+          <DriverPicker key={unit} drivers={rosterDrivers} unit={unit} value={pick}
+            onChange={(d) => setChosen({ unit, d })} />
+        ) : (
           <Field label="Driver" value={driver} onChangeText={setDriver}
             autoCapitalize="words" textContentType="name" />
-        )}
+        ))}
         {errorNotice}
       </Screen>
     )

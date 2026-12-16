@@ -409,14 +409,16 @@ export function createApi(baseUrl: string,
       req<WalkaroundRun>(`${walk}/walkarounds/${runId}/cancel`, json({})),
     /** D8: los choferes del roster del taller, para que el personal elija
      * por quién inspecciona. `drivers` es null con un servidor anterior,
-     * que no tiene la ruta (404): ahí el chofer se escribe a mano. */
+     * que no tiene la ruta: 404 o 405, 422 si la toma /dvirs/{id}, o el
+     * index.html de la web (no es JSON). Ahí el chofer se escribe a mano.
+     * Sin red, el error sigue de largo. */
     dvirRoster: async (): Promise<{ drivers: RosterDriver[] | null }> => {
       try {
-        return { drivers: (await req<{ drivers?: RosterDriver[] }>('/api/dvirs/roster'))
-          .drivers ?? [] }
+        const out = await req<{ drivers?: unknown }>('/api/dvirs/roster')
+        return { drivers: Array.isArray(out?.drivers) ? out.drivers as RosterDriver[] : null }
       } catch (e) {
-        if (e instanceof ApiError && e.status === 404) return { drivers: null }
-        throw e
+        if (e instanceof ApiError && ![404, 405, 422].includes(e.status)) throw e
+        return { drivers: null }
       }
     },
     uploadStepPhoto: (stepId: number, f: UploadFile) => {
