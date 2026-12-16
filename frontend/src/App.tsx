@@ -310,9 +310,17 @@ export default function App() {
     }
   }, [statusQuery.data])
 
-  // Un 401 de cualquier llamada -> volver al login.
+  // Un 401 de cualquier llamada -> volver al login. Lo que quedó abierto (un
+  // aviso de salida, un cajón, el buscador, el menú del teléfono) se cierra:
+  // si no, volvía con la sesión siguiente, el botón del aviso de Sign out la
+  // cerraba y, con el menú, la entrada quedaba sin scroll.
   useEffect(() => {
     const onUnauthorized = () => {
+      setLeaving(null)
+      setDvirId(null)
+      setDriverName(null)
+      setDrawerOpen(false)
+      setPalette((p) => (p.open ? { ...p, open: false } : p))
       setSessionUser(null)
       qc.removeQueries()
       statusQuery.refetch()
