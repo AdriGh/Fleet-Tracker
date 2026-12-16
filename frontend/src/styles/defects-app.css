@@ -141,6 +141,9 @@
 .dfa-notice-text .fx-ico { flex: none; margin-top: 1px; }
 .dfa-notice-text p { margin: 0; }
 .dfa-notice-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+/* *Show them* baja hasta "Summary by unit": en el teléfono, el título queda
+   debajo de la topbar fija, no tapado por ella. */
+#dfa-summary-title { scroll-margin-top: calc(var(--sticky-top) + var(--s-4)); }
 
 /* ---- Filtro por origen y botón de desplegar de la tabla de Defects ------------------- */
 .dfa-expand {
