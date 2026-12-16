@@ -5,7 +5,7 @@
 //
 // Fase 3 de la fusión DVIR + walkaround: Walkaround y Driver Workflows son
 // parte de DVIR. navigate('walkaround') y navigate('workflows') siguen
-// andando (guías, onboarding, la `section` del backend): App los traduce a
+// funcionando (guías, onboarding, la `section` del backend): App los traduce a
 // DVIR con 'dvir-new' y con 'dvir-tab' en Form.
 import { createContext, useContext } from 'react'
 import type { WoStatus } from '../api'

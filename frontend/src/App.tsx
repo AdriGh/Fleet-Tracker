@@ -61,7 +61,7 @@ const NAV_SECTIONS: NavSection[] = [
     title: 'Operations',
     // Fase 3 de la fusión DVIR + walkaround: Walkaround (New DVIR) y Driver
     // Workflows (la pestaña Form) viven dentro de DVIR; sus ids siguen
-    // andando como alias (navAlias en cockpit/nav.ts).
+    // funcionando como alias (navAlias en cockpit/nav.ts).
     items: [
       { id: 'dvir', label: 'DVIR' },
       { id: 'defectos', label: 'Defects' },
