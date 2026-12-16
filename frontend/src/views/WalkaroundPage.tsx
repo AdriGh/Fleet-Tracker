@@ -14,7 +14,7 @@
 // dvir.inspect, por un chofer elegido del roster ("Entered by" = quien lo
 // carga). Cancelar es de verdad (no hace un DVIR), el envío se puede repetir
 // sin duplicar y los 400, 403 y 409 se muestran con el texto del backend.
-import { useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   authStatus, cancelWalkaround, errorStatus, getActiveWorkflow, listDvirRoster,
@@ -303,9 +303,12 @@ function DriverPicker({
   ))
   return (
     <>
-      <label className="wk-field" htmlFor={id}>Driver
+      {/* aria-labelledby: el nombre es "Driver" solo (con el <label> que
+          envuelve, el lector sumaba la opción elegida al nombre). */}
+      <label className="wk-field" htmlFor={id}>
+        <span id={`${id}-label`}>Driver</span>
         <select id={id} value={value} disabled={loading || failed || empty}
-          aria-describedby={`${id}-help`}
+          aria-labelledby={`${id}-label`} aria-describedby={`${id}-help`}
           onChange={(e) => onChange(e.target.value)}>
           <option value="">
             {loading ? 'Loading the roster…' : 'Pick a driver from the roster…'}
@@ -459,6 +462,11 @@ export default function WalkaroundPage({ onNavigate }: {
     return (rosterQ.data ?? []).filter((d) =>
       normUnit(d.truck) === key || normUnit(d.trailer) === key)
   }, [rosterQ.data, unit])
+  // Un chofer que ya no está en el roster (se volvió a pedir) se suelta.
+  useEffect(() => {
+    if (driverName && rosterQ.data
+      && !rosterQ.data.some((d) => d.name === driverName)) setDriverName('')
+  }, [rosterQ.data, driverName])
 
   const st = (id: number): StepState =>
     states[id] ?? { verdict: '', value: '', note: '', photos: 0 }
@@ -498,6 +506,9 @@ export default function WalkaroundPage({ onNavigate }: {
       setPhase(0)
     } catch (e) {
       setStartProblem(problemOf(e, null))
+      // Un 400 del chofer ("Pick a driver from the shop's roster."): el
+      // roster cambió desde que se cargó; se vuelve a pedir.
+      if (errorStatus(e) === 400) void rosterQ.refetch()
     } finally {
       setBusy(false)
     }
@@ -1000,7 +1011,13 @@ export default function WalkaroundPage({ onNavigate }: {
       <div className="wk-runhead">
         <div className="dvr-runtop">
           <span className="wk-eyebrow">
-            {run.workflow_name} · Unit {run.unit} · {run.driver} · step {idx + 1} of {run.steps.length}
+            {/* Corta solo entre las partes (no queda "of" arriba y "6" abajo). */}
+            {[run.workflow_name, `Unit ${run.unit}`, run.driver,
+              `step ${idx + 1} of ${run.steps.length}`].map((part, k) => (
+              <Fragment key={k}>
+                {k > 0 && ' · '}<span className="dvr-seg">{part}</span>
+              </Fragment>
+            ))}
           </span>
           {!runClosed && (
             <Btn kind="quiet" size="sm" className="dvr-t44"

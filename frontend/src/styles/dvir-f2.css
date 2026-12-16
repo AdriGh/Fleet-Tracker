@@ -50,8 +50,10 @@
 
 /* ---- Corrida: barra de arriba con "Cancel walkaround" -------------------------------------- */
 .dvr-runtop { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
-.dvr-runtop .wk-eyebrow { min-width: 0; overflow-wrap: anywhere; }
+/* La línea de arriba lleva ahora el chofer y el paso: 12 px como mínimo (antes 10). */
+.dvr-runtop .wk-eyebrow { min-width: 0; overflow-wrap: anywhere; font-size: var(--t-12); }
 .dvr-runtop .fx-btn { flex: none; }
+.dvr-seg { white-space: nowrap; }
 .dvr-runfor { margin: 0 0 var(--s-3); }
 
 /* ---- Hecho: el número de DVIR ---------------------------------------------------------------- */
