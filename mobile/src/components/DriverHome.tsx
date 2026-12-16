@@ -24,6 +24,7 @@ import {
   ScreenHeader, SectionHeader, StatusCard, Txt, type IconName, type Status,
 } from '@/components/ui'
 import type { DriverMe, DriverUnitView, DueStatus } from '@/lib/api'
+import { defectText } from '@/lib/defectText'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp, useReducedMotion, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
@@ -88,7 +89,8 @@ function reportedProblems(view: DriverUnitView): { count: number; rows: Reported
     return {
       count: view.open_groups ?? view.defect_groups.length,
       rows: view.defect_groups.map((g) => ({
-        key: g.id, detail: g.detail, when: reportedWhen(g.reports, g.opened_at ?? g.date, g.date),
+        key: g.id, detail: defectText(g.detail),
+        when: reportedWhen(g.reports, g.opened_at ?? g.date, g.date),
       })),
     }
   }
