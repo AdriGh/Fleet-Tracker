@@ -8,9 +8,9 @@ import {
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
 import { usePerms } from '../perms'
-import { Badge, Button } from '../components/ds'
-import { Btn, ConfirmDialog } from '../components/cockpit'
+import { Btn, ConfirmDialog, Icon, PanelState, Pill, Switch } from '../components/cockpit'
 import '../styles/dvir-f2.css'
+import '../styles/dvir-f3.css'
 
 // Editor de workflows del driver (v2.15, elemento 03 del board — el moat).
 // Dos columnas como el prototipo S3: izquierda el editor (paleta de tipos,
@@ -24,6 +24,14 @@ import '../styles/dvir-f2.css'
 // llantas siempre son "Tires" y la firma y la lectura no llevan), y el
 // formulario necesita al menos una firma obligatoria: sin ella no hay DVIR
 // (el backend no lo guarda).
+//
+// Fase 3: es la pestaña Form de la página DVIR (antes, la página Driver
+// Workflows, que sale del menú). Sin cabecera propia, con los primitivos de
+// la fusión y objetivos de 44 px: cada paso es una fila con su botón para
+// elegirlo y, al lado, mover y quitar (antes eran flechas de 19x14 y una ✕
+// de 26 px dentro de un div con role=button). Los chips PHOTO y REQ pasan a
+// Pills con contraste AA. Guardar, crear, borrar y activar siguen siendo de
+// admin. Descartar cambios se confirma con ConfirmDialog.
 
 /** El texto del backend para la regla de la firma (workflows._clean_steps). */
 const SIGN_RULE = "The form needs a required signature step: without it there's no DVIR."
@@ -148,22 +156,6 @@ const serialize = (name: string, steps: StepLike[]) =>
 const hasRequiredSign = (steps: StepLike[]) =>
   steps.some((s) => s.type === 'sign' && s.required)
 
-function Toggle({ on, label, onToggle, disabled }: {
-  on: boolean; label: string; onToggle: () => void; disabled?: boolean
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      className={`wf-toggle ${on ? 'on' : ''}`}
-      disabled={disabled}
-      onClick={onToggle}
-    />
-  )
-}
-
 export default function WorkflowsPage() {
   const qc = useQueryClient()
   // Guardar, crear, borrar y activar son de admin (el backend da 403 al
@@ -175,6 +167,8 @@ export default function WorkflowsPage() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [selKey, setSelKey] = useState<number | null>(null)
   const [askDelete, setAskDelete] = useState(false)
+  // Cambiar de formulario o crear otro con cambios sin guardar: se confirma.
+  const [discard, setDiscard] = useState<{ run: () => void } | null>(null)
   // Qué versión del server está cargada en el borrador: al cambiar (otro
   // workflow, o refetch tras guardar) se recarga; un refetch de fondo con el
   // mismo updated_at NO pisa lo que el manager está editando.
@@ -233,12 +227,12 @@ export default function WorkflowsPage() {
   const saveM = useMutation({
     mutationFn: () => updateWorkflow(
       wid as number, draft!.name.trim(), toInputs(draft!.steps)),
-    onSuccess: () => { notifyOk('Workflow saved'); invalidate() },
-    onError: (e) => notifyErr('Could not save the workflow', e),
+    onSuccess: () => { notifyOk('Form saved'); invalidate() },
+    onError: (e) => notifyErr('Could not save the form', e),
   })
   // Uno nuevo nace con la firma obligatoria: sin ella el backend no lo guarda.
   const createM = useMutation({
-    mutationFn: () => createWorkflow('New workflow', [
+    mutationFn: () => createWorkflow('New form', [
       { type: 'check', label: 'Checklist item', required: false, category: '' },
       { type: 'sign', label: 'Driver signature', required: true, category: '' },
     ]),
@@ -254,9 +248,9 @@ export default function WorkflowsPage() {
       qc.setQueryData(['workflow', created.id], created)
       setWid(created.id)
       invalidate()
-      notifyOk('Workflow created', 'Name it and add your steps.')
+      notifyOk('Form created', 'Name it and add your steps.')
     },
-    onError: (e) => notifyErr('Could not create the workflow', e),
+    onError: (e) => notifyErr('Could not create the form', e),
   })
   const deleteM = useMutation({
     mutationFn: (id: number) => deleteWorkflow(id),
@@ -267,17 +261,17 @@ export default function WorkflowsPage() {
       qc.removeQueries({ queryKey: ['workflow', id], exact: true })
       setWid(null)
       invalidate()
-      notifyOk('Workflow deleted')
+      notifyOk('Form deleted')
     },
-    onError: (e) => notifyErr('Could not delete the workflow', e),
+    onError: (e) => notifyErr('Could not delete the form', e),
   })
   const activateM = useMutation({
     mutationFn: () => activateWorkflow(wid as number),
     onSuccess: () => {
       invalidate()
-      notifyOk('Workflow activated', 'This is what your drivers will run.')
+      notifyOk('Form activated', 'New DVIRs follow this form.')
     },
-    onError: (e) => notifyErr('Could not activate the workflow', e),
+    onError: (e) => notifyErr('Could not activate the form', e),
   })
 
   const summary = summaries?.find((w) => w.id === wid)
@@ -327,10 +321,10 @@ export default function WorkflowsPage() {
   const onSave = () => {
     if (!draft) return
     if (!draft.name.trim()) {
-      notifyErr('The workflow needs a name.'); return
+      notifyErr('The form needs a name.'); return
     }
     if (draft.steps.length === 0) {
-      notifyErr('A workflow needs at least one step.'); return
+      notifyErr('A form needs at least one step.'); return
     }
     if (draft.steps.some((s) => !s.label.trim())) {
       notifyErr('Every step needs a label.'); return
@@ -341,102 +335,110 @@ export default function WorkflowsPage() {
     saveM.mutate()
   }
 
-  // Cambiar de workflow (o crear otro) descarta el borrador: se avisa.
-  const confirmDiscard = () =>
-    !dirty || window.confirm('Discard unsaved changes to this workflow?')
+  // Cambiar de formulario (o crear otro) descarta el borrador: se confirma.
+  const guard = (run: () => void) => {
+    if (dirty) setDiscard({ run })
+    else run()
+  }
+
+  const stepName = (s: DraftStep) => s.label || STEP_TYPES[s.type].name
 
   return (
-    <div className="page page-wide">
+    <div className="dvx-form">
       {(listQ.isFetching || wfQ.isFetching) && (
         <div className="loadbar" aria-hidden="true" />
       )}
-      <div className="page-head">
-        <div>
-          <h1>Driver Workflows</h1>
-          <p className="page-sub">
-            Build the pre-trip inspection your drivers run on their phone —
-            every fleet checks different things.
-          </p>
-        </div>
-      </div>
+      <p className="fx-note dvx-toolbar-note dvx-form-intro">
+        The steps of every DVIR: the drivers in the Rigsmith app and New DVIR
+        on the web follow the active form.
+      </p>
 
-      <div className="wf-layout">
+      {listQ.isError ? (
+        <div className="ck-panel">
+          <PanelState status="error" what="the forms" error={listQ.error}
+            onRetry={() => void listQ.refetch()} />
+        </div>
+      ) : (
+      <div className="dvx-wf-layout">
         {/* ----- Columna izquierda: el editor ----- */}
-        <section className="card wf-editor">
-          <div className="wf-editor-head">
+        <section className="ck-panel dvx-wf-editor" aria-label="Form editor">
+          <div className="dvx-wf-head">
             {summaries && summaries.length > 1 && (
-              <select
-                className="wf-select"
-                aria-label="Workflow"
-                value={wid ?? ''}
-                onChange={(e) => {
-                  if (confirmDiscard()) setWid(Number(e.target.value))
-                }}
-              >
-                {summaries.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name} ({w.n_steps})
-                  </option>
-                ))}
-              </select>
+              <div className="fx-field dvx-wf-pick">
+                <label className="fx-field-label" htmlFor={`${fid}-pick`}>Form</label>
+                <select id={`${fid}-pick`} className="fx-select"
+                  value={wid ?? ''}
+                  onChange={(e) => {
+                    const next = Number(e.target.value)
+                    guard(() => setWid(next))
+                  }}>
+                  {summaries.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}{w.active ? ' (active)' : ''} · {w.n_steps} steps
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
-            <input
-              className="wf-name"
-              aria-label="Workflow name"
-              placeholder="Workflow name"
-              maxLength={80}
-              value={draft?.name ?? ''}
-              disabled={!draft}
-              readOnly={ro}
-              onChange={(e) =>
-                setDraft((d) => d && ({ ...d, name: e.target.value }))}
-            />
-            {summary?.active ? (
-              <Badge tone="success">Active</Badge>
-            ) : canEdit && (
-              <Button size="sm" variant="ghost" disabled={wid == null}
-                loading={activateM.isPending}
-                onClick={() => activateM.mutate()}>
-                Set active
-              </Button>
-            )}
+            <div className="fx-field dvx-wf-namefield">
+              <label className="fx-field-label" htmlFor={`${fid}-name`}>Name</label>
+              <div className="dvx-wf-namerow">
+                <input id={`${fid}-name`} className="fx-input dvx-wf-name"
+                  placeholder="Form name"
+                  maxLength={80}
+                  value={draft?.name ?? ''}
+                  disabled={!draft}
+                  readOnly={ro}
+                  onChange={(e) =>
+                    setDraft((d) => d && ({ ...d, name: e.target.value }))}
+                />
+                {summary?.active ? (
+                  <Pill tone="ok">Active</Pill>
+                ) : summary && (
+                  <Pill tone="outline">Not active</Pill>
+                )}
+              </div>
+            </div>
             {canEdit && (
-              <span className="wf-head-actions">
-                <Button size="sm" variant="ghost"
-                  loading={createM.isPending}
-                  onClick={() => { if (confirmDiscard()) createM.mutate() }}>
-                  + New
-                </Button>
-                <Button size="sm" variant="ghost"
+              <div className="dvx-wf-actions">
+                {summary && !summary.active && (
+                  <Btn disabled={wid == null} loading={activateM.isPending}
+                    onClick={() => activateM.mutate()}>
+                    Set active
+                  </Btn>
+                )}
+                <Btn icon={<Icon name="plus" size={16} />} loading={createM.isPending}
+                  onClick={() => guard(() => createM.mutate())}>
+                  New form
+                </Btn>
+                <Btn kind="quiet"
                   disabled={(summaries?.length ?? 0) < 2 || wid == null}
                   title={(summaries?.length ?? 0) < 2
-                    ? 'Your fleet needs at least one workflow'
-                    : 'Delete this workflow'}
+                    ? 'Your fleet needs at least one form'
+                    : 'Delete this form'}
                   loading={deleteM.isPending}
                   onClick={() => setAskDelete(true)}>
                   Delete
-                </Button>
-                <Button size="sm" variant="primary"
-                  disabled={!dirty} loading={saveM.isPending} onClick={onSave}>
+                </Btn>
+                <Btn kind="ink" disabled={!dirty} loading={saveM.isPending} onClick={onSave}>
                   Save
-                </Button>
-              </span>
+                </Btn>
+              </div>
             )}
           </div>
 
           {ro ? (
             <p className="fx-note dvr-wf-ro">
-              Only an admin can change the pre-trip forms. You can see what
-              each step asks for.
+              Only an admin can change the form. You can see what each step
+              asks for.
             </p>
           ) : (
-            <div className="wf-palette" role="group" aria-label="Add a step">
+            <div className="dvx-wf-palette" role="group" aria-label="Add a step">
               {(Object.keys(STEP_TYPES) as WorkflowStepType[]).map((t) => (
-                <button key={t} type="button" className="wf-pal-btn"
-                  disabled={!draft} onClick={() => addStep(t)}>
-                  <span className="wf-pal-ico">{STEP_TYPES[t].ico}</span>
-                  + {STEP_TYPES[t].name}
-                </button>
+                <Btn key={t} disabled={!draft} onClick={() => addStep(t)}
+                  icon={<span className="dvx-wf-ico" aria-hidden="true">{STEP_TYPES[t].ico}</span>}>
+                  {STEP_TYPES[t].name}
+                </Btn>
               ))}
             </div>
           )}
@@ -448,14 +450,14 @@ export default function WorkflowsPage() {
               <div className="fx-note fx-note--warn dvr-wf-sign">
                 <p className="dvr-wf-sign-text">
                   This form has no required Signature step, so it can&rsquo;t
-                  be saved: without a signature a walkaround doesn&rsquo;t make
-                  a DVIR.{' '}
+                  be saved: without a signature an inspection doesn&rsquo;t
+                  make a DVIR.{' '}
                   {draft.steps.some((s) => s.type === 'sign')
                     ? 'Turn on “Required” in a Signature step.'
-                    : 'Add one from the palette above.'}
+                    : 'Add one from the steps above.'}
                 </p>
                 {!draft.steps.some((s) => s.type === 'sign') && (
-                  <Btn size="sm" className="dvr-t44" onClick={() => addStep('sign')}>
+                  <Btn className="dvr-t44" onClick={() => addStep('sign')}>
                     Add a signature step
                   </Btn>
                 )}
@@ -463,133 +465,124 @@ export default function WorkflowsPage() {
             )}
           </div>
 
-          <div className="wf-steps">
-            {!draft && <p className="wf-empty">Loading…</p>}
-            {draft && draft.steps.length === 0 && (
-              <p className="wf-empty">
-                No steps yet — add the first one from the palette above.
-              </p>
-            )}
-            {draft?.steps.map((s, i) => (
-              <div
-                key={s.key}
-                className={`wf-step ${s.key === selKey ? 'sel' : ''}`}
-                role="button"
-                tabIndex={0}
-                onClick={() => setSelKey(s.key)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault(); setSelKey(s.key)
-                  }
-                }}
-              >
-                <span className="wf-step-ico">{STEP_TYPES[s.type].ico}</span>
-                <span className="wf-step-lbl">
-                  <b>{s.label || STEP_TYPES[s.type].name}</b>
-                  <span>
-                    {STEP_TYPES[s.type].name}
-                    {effectiveCategory(s) ? ` · ${effectiveCategory(s)}` : ''}
-                  </span>
-                </span>
-                <span className="wf-flags">
-                  {s.type === 'photo' && <span className="wf-flag on">PHOTO</span>}
-                  {s.required && <span className="wf-flag on">REQ</span>}
-                </span>
-                {canEdit && (
-                  <>
-                    <span className="wf-mv">
-                      <button type="button" aria-label="Move step up"
-                        disabled={i === 0}
-                        onClick={(e) => { e.stopPropagation(); moveStep(s.key, -1) }}>
-                        ▲
-                      </button>
-                      <button type="button" aria-label="Move step down"
-                        disabled={i === draft.steps.length - 1}
-                        onClick={(e) => { e.stopPropagation(); moveStep(s.key, 1) }}>
-                        ▼
-                      </button>
-                    </span>
-                    <button type="button" className="wf-del" aria-label="Remove step"
-                      onClick={(e) => { e.stopPropagation(); removeStep(s.key) }}>
-                      <svg viewBox="0 0 24 24" {...STROKE}>
-                        <path d="M6 6l12 12M18 6 6 18" />
-                      </svg>
+          {!draft ? (
+            wfQ.isError ? (
+              <PanelState status="error" what="the form" error={wfQ.error}
+                onRetry={() => void wfQ.refetch()} />
+            ) : (
+              <PanelState status="loading" what="the form" rows={5} />
+            )
+          ) : draft.steps.length === 0 ? (
+            <p className="dvx-wf-empty">
+              No steps yet. Add the first one from the steps above.
+            </p>
+          ) : (
+            <ol className="dvx-wf-steps" aria-label="Steps">
+              {draft.steps.map((s, i) => {
+                const cat = effectiveCategory(s)
+                const sel = s.key === selKey
+                return (
+                  <li key={s.key} className={`dvx-wf-step${sel ? ' is-sel' : ''}`}>
+                    <button type="button" className="dvx-wf-pickstep"
+                      aria-pressed={sel}
+                      aria-label={`Step ${i + 1}: ${stepName(s)}, ${STEP_TYPES[s.type].name}${cat ? `, ${cat}` : ''}${s.required ? ', required' : ''}. ${sel ? 'Selected' : 'Select to edit'}`}
+                      onClick={() => setSelKey(sel ? null : s.key)}>
+                      <span className="dvx-wf-num" aria-hidden="true">{i + 1}</span>
+                      <span className="dvx-wf-step-ico" aria-hidden="true">{STEP_TYPES[s.type].ico}</span>
+                      <span className="dvx-wf-step-lbl" aria-hidden="true">
+                        <b>{stepName(s)}</b>
+                        <span>{STEP_TYPES[s.type].name}{cat ? ` · ${cat}` : ''}</span>
+                      </span>
+                      <span className="dvx-wf-flags" aria-hidden="true">
+                        {s.type === 'photo' && <Pill tone="outline" size="sm">Photo</Pill>}
+                        {s.required && <Pill tone="neutral" size="sm">Required</Pill>}
+                      </span>
                     </button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
+                    {canEdit && (
+                      <span className="dvx-wf-tools">
+                        <button type="button" className="ck-iconbtn dvx-iconbtn"
+                          aria-label={`Move ${stepName(s)} up`} title="Move up"
+                          disabled={i === 0}
+                          onClick={() => moveStep(s.key, -1)}>
+                          <Icon name="arrowUp" size={16} />
+                        </button>
+                        <button type="button" className="ck-iconbtn dvx-iconbtn"
+                          aria-label={`Move ${stepName(s)} down`} title="Move down"
+                          disabled={i === draft.steps.length - 1}
+                          onClick={() => moveStep(s.key, 1)}>
+                          <Icon name="arrowDown" size={16} />
+                        </button>
+                        <button type="button" className="ck-iconbtn dvx-iconbtn dvx-del"
+                          aria-label={`Remove ${stepName(s)}`} title="Remove step"
+                          onClick={() => removeStep(s.key)}>
+                          <Icon name="x" size={16} />
+                        </button>
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+            </ol>
+          )}
 
           {selStep && (
-            <div className="wf-config">
-              <span className="wf-config-title">
-                Step settings · {selStep.label || STEP_TYPES[selStep.type].name}
-              </span>
-              <label className="wf-config-row">
-                <span>Label</span>
-                <input
-                  className="wf-config-input"
-                  aria-label="Step label"
+            <div className="dvx-wf-config" role="group" aria-labelledby={`${fid}-cfg`}>
+              <h3 className="dvx-wf-config-title" id={`${fid}-cfg`}>
+                Step settings · {stepName(selStep)}
+              </h3>
+              <div className="fx-field">
+                <label className="fx-field-label" htmlFor={`${fid}-label`}>Label</label>
+                <input id={`${fid}-label`} className="fx-input"
                   maxLength={120}
                   value={selStep.label}
                   readOnly={ro}
                   onChange={(e) =>
                     patchStep(selStep.key, { label: e.target.value })}
                 />
-              </label>
-              <div className="wf-config-row">
-                <span>Required (blocks submit)</span>
-                <Toggle
-                  on={selStep.required}
-                  label="Required (blocks submit)"
-                  disabled={ro}
-                  onToggle={() =>
-                    patchStep(selStep.key, { required: !selStep.required })}
-                />
               </div>
+              <Switch
+                checked={selStep.required}
+                label="Required"
+                description="The driver can’t submit the DVIR without it."
+                disabled={ro}
+                onChange={(v) => patchStep(selStep.key, { required: v })}
+              />
               {/* Foto solo aplica a pasos de inspección visual: alterna
                   check <-> photo. Reading y Signature no llevan foto. */}
               {(selStep.type === 'check' || selStep.type === 'photo') && (
-                <div className="wf-config-row">
-                  <span>Requires photo</span>
-                  <Toggle
-                    on={selStep.type === 'photo'}
-                    label="Requires photo"
-                    disabled={ro}
-                    onToggle={() => patchStep(selStep.key, {
-                      type: selStep.type === 'photo' ? 'check' : 'photo',
-                    })}
-                  />
-                </div>
+                <Switch
+                  checked={selStep.type === 'photo'}
+                  label="Requires photo"
+                  description="The driver takes a photo of this zone."
+                  disabled={ro}
+                  onChange={(v) => patchStep(selStep.key, { type: v ? 'photo' : 'check' })}
+                />
               )}
               {/* Fase 2: dónde cae el defecto de este paso en el diagrama. */}
               {(selStep.type === 'check' || selStep.type === 'photo') && (
-                <div className="dvr-wf-cat">
-                  <div className="dvr-wf-cat-row">
-                    <label className="fx-field-label" htmlFor={`${fid}-cat`}>
-                      Defect category
-                    </label>
-                    <select id={`${fid}-cat`} className="fx-select dvr-t44"
-                      value={selStep.category}
-                      disabled={ro}
-                      aria-describedby={`${fid}-cat-help`}
-                      onChange={(e) =>
-                        patchStep(selStep.key, { category: e.target.value })}>
-                      <option value="">
-                        {defaultCategory(selStep.label)
-                          ? `Default (${defaultCategory(selStep.label)})` : 'No category'}
-                      </option>
-                      {categories.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                      {/* Una que ya no está en la lista se ve tal cual; al
-                          guardar, el backend dice que hay que elegir otra. */}
-                      {selStep.category && !categories.includes(selStep.category) && (
-                        <option value={selStep.category}>{selStep.category}</option>
-                      )}
-                    </select>
-                  </div>
+                <div className="fx-field">
+                  <label className="fx-field-label" htmlFor={`${fid}-cat`}>
+                    Defect category
+                  </label>
+                  <select id={`${fid}-cat`} className="fx-select"
+                    value={selStep.category}
+                    disabled={ro}
+                    aria-describedby={`${fid}-cat-help`}
+                    onChange={(e) =>
+                      patchStep(selStep.key, { category: e.target.value })}>
+                    <option value="">
+                      {defaultCategory(selStep.label)
+                        ? `Default (${defaultCategory(selStep.label)})` : 'No category'}
+                    </option>
+                    {categories.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                    {/* Una que ya no está en la lista se ve tal cual; al
+                        guardar, el backend dice que hay que elegir otra. */}
+                    {selStep.category && !categories.includes(selStep.category) && (
+                      <option value={selStep.category}>{selStep.category}</option>
+                    )}
+                  </select>
                   <span className="fx-field-help" id={`${fid}-cat-help`}>
                     {catQ.isError
                       ? 'Couldn’t load the list of categories. Reload to try again.'
@@ -600,10 +593,9 @@ export default function WorkflowsPage() {
                 </div>
               )}
               {selStep.type === 'tires' && (
-                <div className="dvr-wf-cat-row">
-                  <span>Defect category</span>
-                  <span className="dvr-wf-fixed">Tires, by tire position</span>
-                </div>
+                <p className="fx-field-help dvr-wf-cat-note">
+                  Defect category: Tires, by tire position.
+                </p>
               )}
               {selStep.type === 'sign' && (
                 <p className="fx-field-help dvr-wf-cat-note">
@@ -616,9 +608,9 @@ export default function WorkflowsPage() {
         </section>
 
         {/* ----- Columna derecha (sticky): lo que ve el driver ----- */}
-        <aside className="wf-preview-wrap" aria-label="Driver phone preview">
+        <aside className="wf-preview-wrap dvx-wf-preview" aria-label="Driver phone preview">
           <p className="wf-preview-label">
-            Live preview — what your driver sees
+            Live preview: what your driver sees
           </p>
           <div className="wf-phone">
             <span className="wf-phone-notch" aria-hidden="true" />
@@ -634,7 +626,7 @@ export default function WorkflowsPage() {
                   <div className="wf-drv-step" key={s.key}>
                     <span className="wf-drv-num">{i + 1}</span>
                     <span className="wf-drv-t">
-                      {s.label || STEP_TYPES[s.type].name}
+                      {stepName(s)}
                     </span>
                     {s.type === 'photo' && (
                       <span className="wf-drv-cam">{CameraIcon}</span>
@@ -644,30 +636,31 @@ export default function WorkflowsPage() {
                 ))}
               </div>
               <div className="wf-drv-foot">
-                {/* Decorativo: el walkaround real llega en v2.16. */}
+                {/* Decorativo: el botón de la app. */}
                 <span className="wf-start-btn" aria-hidden="true">
-                  Start walkaround
+                  Start DVIR
                 </span>
               </div>
             </div>
           </div>
         </aside>
       </div>
+      )}
       <ConfirmDialog
         open={askDelete && summary != null}
         title={`Delete “${summary?.name ?? ''}”?`}
         body={summary?.active ? (
           <p className="dvr-what">
-            It&rsquo;s the active form: walkarounds started from now on use
-            {fallback ? <> <b>{fallback.name}</b></> : ' another workflow'}{' '}
+            It&rsquo;s the active form: DVIRs started from now on use
+            {fallback ? <> <b>{fallback.name}</b></> : ' another form'}{' '}
             instead. This can&rsquo;t be undone.
           </p>
         ) : (
           <p className="dvr-what">
-            Drivers don&rsquo;t use it now. This can&rsquo;t be undone.
+            DVIRs don&rsquo;t use it now. This can&rsquo;t be undone.
           </p>
         )}
-        confirmLabel="Delete workflow"
+        confirmLabel="Delete form"
         cancelLabel="Keep it"
         tone="danger"
         busy={deleteM.isPending}
@@ -676,6 +669,20 @@ export default function WorkflowsPage() {
           setAskDelete(false)
         }}
         onCancel={() => setAskDelete(false)}
+      />
+      <ConfirmDialog
+        open={discard != null}
+        title="Discard your changes?"
+        body={<p className="dvr-what">The changes to this form aren&rsquo;t saved yet.</p>}
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        tone="danger"
+        onConfirm={() => {
+          const run = discard?.run
+          setDiscard(null)
+          run?.()
+        }}
+        onCancel={() => setDiscard(null)}
       />
     </div>
   )
