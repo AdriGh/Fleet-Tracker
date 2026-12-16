@@ -1,12 +1,13 @@
 // El registro DVIR (fase 3 de la fusión DVIR + walkaround): la lista y el
 // detalle que leen la página DVIR, el perfil de la unidad y Defects. Las
 // rutas son de lectura (GET /api/dvirs y /api/dvirs/{id}): cualquier rol
-// del taller las ve.
+// del taller las ve. Piden con el fetch de api.ts, así que un 401 (sesión
+// vencida) vuelve a la entrada, como en el resto de la app.
 //
 // Horas: `signed_at`, `started_at` y `created_at` vienen en UTC con zona y
 // se muestran en la hora local de quien mira; `fleet_day` es el día de la
 // flota (fecha sin hora), el que usan los filtros since/until.
-import { apiError, type DefectResolution, type EvidencePhoto, type WorkflowStepType } from './api'
+import { apiError, apiFetch, type DefectResolution, type EvidencePhoto, type WorkflowStepType } from './api'
 import type { TireRating, UnitLayout } from './unitTypes'
 
 /** Lo que se firmó (no cambia). */
@@ -74,7 +75,7 @@ export async function listDvirs(f: DvirFilters = {}): Promise<DvirListPage> {
   if (f.limit != null) q.set('limit', String(f.limit))
   if (f.offset) q.set('offset', String(f.offset))
   const qs = q.toString()
-  const res = await fetch(`/api/dvirs${qs ? `?${qs}` : ''}`)
+  const res = await apiFetch(`/api/dvirs${qs ? `?${qs}` : ''}`)
   if (!res.ok) throw await apiError(res)
   return (await res.json()) as DvirListPage
 }
@@ -126,7 +127,7 @@ export interface DvirDetail extends DvirRow {
 }
 
 export async function getDvir(id: number): Promise<DvirDetail> {
-  const res = await fetch(`/api/dvirs/${id}`)
+  const res = await apiFetch(`/api/dvirs/${id}`)
   if (!res.ok) throw await apiError(res)
   return (await res.json()) as DvirDetail
 }

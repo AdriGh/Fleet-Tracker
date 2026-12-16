@@ -38,6 +38,9 @@ async function fetch(input: RequestInfo | URL,
   }
   return res
 }
+// Los clientes de la API que viven en otros archivos (dvirApi.ts) piden con
+// este mismo fetch: un 401 también los lleva de vuelta a la entrada.
+export { fetch as apiFetch }
 
 async function readError(res: Response): Promise<string> {
   try {
