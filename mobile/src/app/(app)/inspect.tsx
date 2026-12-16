@@ -29,6 +29,7 @@ import { router } from 'expo-router'
 import { useMemo, useRef, useState } from 'react'
 import { View, type HostInstance } from 'react-native'
 
+import { openDvir } from '@/components/dvir/DvirParts'
 import { DriverPicker, assignedTo } from '@/components/inspect/DriverPicker'
 import { PhotoWell } from '@/components/inspect/PhotoWell'
 import { SignaturePad, captureSignature } from '@/components/SignaturePad'
@@ -49,6 +50,7 @@ import { takePhoto } from '@/lib/photos'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
+import { clockTime, dayWord, parseInstant } from '@/lib/when'
 
 // `uris` son las fotos de este teléfono, solo para las miniaturas: no se
 // mandan (cada foto ya subió al sacarla).
@@ -203,6 +205,10 @@ export default function Inspect() {
   // Nota del final: el envío ya estaba hecho (un reenvío, o se supo al
   // cancelar o al subir una foto).
   const [doneNote, setDoneNote] = useState('')
+  // Hora del final mientras llega el DVIR: la del teléfono al recibir la
+  // respuesta de un envío nuevo (el server firma en ese momento). En un
+  // reenvío no se sabe: sale del DVIR.
+  const [doneAt, setDoneAt] = useState<Date | null>(null)
   // Solo con un server anterior: el chofer escrito a mano (vacío, no el
   // nombre de quien inspecciona).
   const [driver, setDriver] = useState('')
@@ -273,9 +279,16 @@ export default function Inspect() {
   function finish(r: WalkaroundRun, note = '') {
     setResult(r)
     setDoneNote(note)
+    setDoneAt(r.already_submitted ? null : new Date())
     setUnsure(false)
     setPhase('done')
   }
+
+  // El DVIR que dejó el envío: su hora y su lectura para el final. Si no
+  // llega (sin red, un servidor anterior sin dvir_id), el final sale igual
+  // con lo que se sabe acá.
+  const doneId = phase === 'done' ? result?.dvir_id ?? null : null
+  const sent = useAsync(doneId ? () => api.dvir(doneId) : null, [api, doneId])
 
   /** Las fotos de cada paso como las cuenta el server: una subida sin
    * respuesta pudo haber llegado, y una foto quitada en la web no cuenta.
@@ -637,18 +650,37 @@ export default function Inspect() {
   if (phase === 'done') {
     const r = result
     const n = r?.defects_created ?? 0
+    const id = r?.dvir_id ?? null
+    const dv = sent.data && sent.data.id === id ? sent.data : null
+    // "DVIR submitted" (propuesta 5.2): número, unidad, hora, defectos y
+    // odómetro. La hora y la lectura son las del DVIR; mientras no llega,
+    // la hora del teléfono (envío nuevo) y la lectura que se escribió acá.
+    // Es la lectura que quedó en el DVIR, no si entró al registro de
+    // millas (en un reenvío, odometer_logged viene en false).
+    const at = parseInstant(dv?.signed_at) ?? doneAt
+    const day = at ? dayWord(at) : ''
+    const read = run.steps.find((x) => x.type === 'read')
+    const typed = read ? Number(st(read.id).value) : 0
+    const odo = dv ? dv.odometer : typed > 0 ? typed : null
     // "Back to my unit" vuelve a la pestaña, y My unit se recarga sola al
     // volver (useRefreshOnReturn): ya trae lo que se acaba de reportar.
-    // En un reenvío el server no sabe si la primera vez anotó el odómetro
-    // (odometer_logged viene en false): ahí no se muestra.
+    // "View my DVIR" abre el detalle encima; "Back" vuelve a este final.
     return (
-      <FinalScreen status={n > 0 ? 'urgent' : 'ok'} title="Pre-trip complete"
+      <FinalScreen status={n > 0 ? 'urgent' : 'ok'} title="DVIR submitted"
         note={doneNote || undefined}
         facts={[
+          ...(id ? [{ label: 'DVIR', value: `#${id}` }] : []),
           { label: 'Unit', value: r?.unit ?? run.unit },
-          { label: 'Defects', value: n ? `${plural(n, 'defect')} reported` : 'No defects' },
-          ...(r?.odometer_logged ? [{ label: 'Odometer', value: 'Logged' }] : []),
+          ...(at ? [{
+            label: 'Signed', value: day === 'Today' ? clockTime(at) : `${day} ${clockTime(at)}`,
+          }] : []),
+          { label: 'Defects', value: n ? `${n} sent to the shop` : 'None' },
+          ...(odo ? [{ label: 'Odometer', value: `${odo.toLocaleString('en-US')} mi` }] : []),
         ]}
+        secondary={id ? {
+          label: isDriver ? 'View my DVIR' : 'View DVIR',
+          onPress: () => openDvir(id),
+        } : undefined}
         primary={{
           label: 'Back to my unit',
           onPress: () => { reset(); router.push('/') },
