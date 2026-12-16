@@ -6,14 +6,19 @@
 //
 // Estilo fusión (spec §4.4 y §4.5): el personal elige la unidad en una lista
 // con buscador; con la unidad elegida ve el número en grande, el bento
-// Next PM · Open defects, la celda de llantas y "Start inspection" fijo en la
+// Next PM · Open defects, la celda de llantas y "Start DVIR" fijo en la
 // ActionBar. Rojo solo en el PM vencido y en las llantas malas; los defectos
 // abiertos van en tinta (ya están en el taller: la cifra alcanza).
+//
+// Fase 4 del DVIR (propuesta 5.3): "Last DVIR" de la unidad, de cualquier
+// chofer (/api/dvirs, que lee cualquier usuario del taller), con quién lo
+// firmó; abre su detalle. Con un servidor anterior no se muestra.
 import { router } from 'expo-router'
 import { useCallback, useMemo, useState } from 'react'
 import { View } from 'react-native'
 
 import { DriverHome } from '@/components/DriverHome'
+import { LastDvirCell } from '@/components/dvir/DvirParts'
 import { Bento, type BentoItem } from '@/components/myunit/Bento'
 import { TiresCell } from '@/components/myunit/TiresCell'
 import {
@@ -98,19 +103,29 @@ function StaffHome() {
     unit ? () => api.unitTires(unit, hintsOf(info)) : null, [api, unit, info?.kind])
   const pm = useAsync(() => api.pm(), [api])
   const pmUnit = (pm.data?.units ?? []).find((u) => u.unit === unit)
+  // El último DVIR de la unidad. `asked`: la unidad pedida (al cambiar de
+  // unidad, el de la anterior no se muestra).
+  const dq = useAsync(
+    unit ? () => api.unitDvirs(unit, 1).then((list) => ({ list, asked: unit })) : null,
+    [api, unit])
+  const dvirs = { ...dq, data: dq.data && dq.data.asked === unit ? dq.data : null }
 
   // Al volver a My unit (de la inspección, de otra pestaña o con la app de
-  // vuelta al frente): los defectos abiertos, las llantas y el PM.
+  // vuelta al frente): los defectos abiertos, las llantas, el PM y el último
+  // DVIR.
   const reloadFleet = fleet.reload
   const reloadTires = tires.reload
   const reloadPm = pm.reload
+  const reloadDvirs = dq.reload
   const refresh = useCallback(() => {
     reloadFleet()
     reloadTires()
     reloadPm()
-  }, [reloadFleet, reloadTires, reloadPm])
+    reloadDvirs()
+  }, [reloadFleet, reloadTires, reloadPm, reloadDvirs])
   useRefreshOnReturn(refresh)
-  const pull = usePullToRefresh(refresh, fleet.loading || tires.loading || pm.loading)
+  const pull = usePullToRefresh(refresh,
+    fleet.loading || tires.loading || pm.loading || dq.loading)
 
   if (!unit) {
     return (
@@ -166,7 +181,7 @@ function StaffHome() {
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing} footer={
-      <Button title="Start inspection" iconRight="arrowRight"
+      <Button title="Start DVIR" iconRight="arrowRight"
         onPress={() => router.push('/inspect')} />
     }>
       <View style={st.top}>
@@ -176,6 +191,8 @@ function StaffHome() {
               onPress={() => void setUnit(null)} />
           } />
       </View>
+
+      <LastDvirCell state={dvirs} unit={unit} empty="No DVIR for this unit yet." showDriver />
 
       <Bento items={defectsItem ? [pmItem, defectsItem] : [pmItem]} />
       {loadError ? (

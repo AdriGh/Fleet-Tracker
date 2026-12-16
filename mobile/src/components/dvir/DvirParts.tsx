@@ -93,7 +93,7 @@ export function LastDvirCell({ state, unit, empty, showDriver, onAll }: {
   if (!data) {
     body = error ? (
       <View style={st.line}>
-        <Txt v="meta">Couldn’t load your last DVIR.</Txt>
+        <Txt v="meta">Couldn’t load the last DVIR.</Txt>
       </View>
     ) : (
       <View style={st.line} aria-busy>
