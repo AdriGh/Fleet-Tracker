@@ -8,7 +8,7 @@ import { Btn } from '../../components/cockpit'
 import { useNav } from '../../cockpit/nav'
 
 /** El DVIR del reporte más nuevo del grupo y cuántos DVIR distintos lo reportaron. */
-export function dvirsOf(d: Defect, byId: Map<number, Defect>): { last: number | null; count: number } {
+function dvirsOf(d: Defect, byId: Map<number, Defect>): { last: number | null; count: number } {
   let best: Defect | null = null
   const all = new Set<number>()
   for (const r of reportsOf(d, byId)) {

@@ -3,16 +3,7 @@
 // rápido); Tab entra al panel. Seleccionada = tinta con la raya de abajo.
 import { useRef, type KeyboardEvent } from 'react'
 import type { DvirTab } from '../../cockpit/nav'
-
-export const DVIR_TABS: { id: DvirTab; label: string }[] = [
-  { id: 'dvirs', label: 'DVIRs' },
-  { id: 'compliance', label: 'Compliance' },
-  { id: 'daily', label: 'Daily reports' },
-  { id: 'form', label: 'Form' },
-]
-
-export const tabId = (base: string, t: DvirTab) => `${base}-tab-${t}`
-export const panelId = (base: string) => `${base}-panel`
+import { DVIR_TABS, panelId, tabId } from './tabs'
 
 export function DvirTabs({ value, onChange, idBase }: {
   value: DvirTab

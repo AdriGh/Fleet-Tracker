@@ -289,7 +289,7 @@ export function DvirDrawer({ id, onClose }: {
     if (!dv || preparing != null) return
     setPreparing(d.id)
     const key = groupKeyOf(dv.unit, d.detail)
-    let members: Defect[] = []
+    let members: Defect[]
     try {
       const rows = await qc.fetchQuery({
         queryKey: ['db-defects', mode === 'close' ? 'app-open' : 'app-resolved'],
