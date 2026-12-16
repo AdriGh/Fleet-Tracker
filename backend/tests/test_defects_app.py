@@ -48,8 +48,8 @@ from fastapi.testclient import TestClient            # noqa: E402
 
 from app import config, db                           # noqa: E402
 from app.core import (                               # noqa: E402
-    app_defects, auth, demo_eld, evidence, manual_units, samsara, tenant,
-    walkarounds, workflows,
+    app_defects, auth, demo_eld, evidence, fleet_time, manual_units, samsara,
+    tenant, walkarounds, workflows,
 )
 from app.main import app                             # noqa: E402
 
@@ -66,7 +66,10 @@ JPG = b"\xff\xd8\xff\xe0" + b"x" * 128     # bytes con pinta de JPEG alcanzan
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
 COMPANY = "BRAZOS DIESEL WORKS"
 DEMO_CO = demo_eld._COMPANY    # la empresa inventada del ELD de demo
-TODAY = date.today().isoformat()
+# El día de la flota (la zona por defecto: el taller no la configura). Los
+# defectos y el Last DVIR de la app usan ese día, no la fecha del server:
+# con date.today() el test fallaba de noche, cuando las dos no coinciden.
+TODAY = fleet_time.fleet_day(fleet_time.utc_now(), fleet_time.zone()).isoformat()
 
 _users: dict[tuple, dict] = {}
 
@@ -650,7 +653,7 @@ def test_app_defect_everywhere():
 def _backdate(unit: str, days: int) -> None:
     """Corre `days` días atrás los defectos de la app ya guardados de la
     unidad (para ver la fecha del primer reporte)."""
-    day = date.today() - timedelta(days=days)
+    day = date.fromisoformat(TODAY) - timedelta(days=days)
     with db.SessionLocal() as s:
         for d in s.scalars(db.select(db.Defect).where(
                 db.Defect.unit == unit, db.Defect.source == "walkaround")):
@@ -662,7 +665,7 @@ def test_rereports_are_one_group():
     """Dos reportes del mismo texto, o de la misma llanta, son un grupo ×2
     con la fecha del primero; Fleet cuenta grupos, no filas."""
     _backdate("Tractor 212", 3)
-    first_day = (date.today() - timedelta(days=3)).isoformat()
+    first_day = (date.fromisoformat(TODAY) - timedelta(days=3)).isoformat()
     _walk("Tractor 212", lights="left marker light OUT.",
           coupling="Glad hand seal leaking",
           tires={"LF": {"rating": "bad", "tread": 2}})
@@ -845,7 +848,7 @@ def test_reopen_from_stats_restores_the_whole_close():
     lo devuelve entero (×N y primer reporte)."""
     _walk("Tractor 240", lights="Left marker light out")
     _backdate("Tractor 240", 20)
-    old_day = (date.today() - timedelta(days=20)).isoformat()
+    old_day = (date.fromisoformat(TODAY) - timedelta(days=20)).isoformat()
     _walk("Tractor 240", lights="Left marker light out")
     group = _app_rows(_get("/api/dvir/open-defects")["defects"],
                       "Tractor 240")[0]

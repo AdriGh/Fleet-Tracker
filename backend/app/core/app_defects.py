@@ -31,10 +31,12 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, select, update
 
 from ..db import (
-    Defect, DefectEvent, Organization, SessionLocal, User, Walkaround,
-    utc_iso,
+    Defect, DefectEvent, Dvir, Organization, SessionLocal, User, utc_iso,
 )
-from . import app_config, dvirs, engine, manual_units, samsara, workflows
+from . import (
+    app_config, dvirs, engine, fleet_time, manual_units, org_config, samsara,
+    tenant, workflows,
+)
 
 SOURCE = "walkaround"
 RESOLUTIONS = ("repaired", "not_needed", "duplicate")
@@ -232,9 +234,11 @@ def archived_unit_names() -> set[str]:
 def _first_report(row: dict, source: str) -> str | None:
     """El primer reporte de una fila del ELD o del CSV (fase 5): el ELD lo
     trae en `opened_at` (la creación más vieja del grupo; en la ventana de
-    estadísticas, la de la fila); el archivo de abiertos, solo la fecha del
-    bloque. 1970-01-01 es la fecha que el CSV pone cuando no trae ninguna."""
-    day = row.get("opened_at") if source == "eld" else row.get("block_date")
+    estadísticas, la de la fila); el archivo de abiertos también (el día más
+    viejo de sus re-reportes) y, si no, la fecha del bloque. 1970-01-01 es la
+    fecha que el CSV pone cuando no trae ninguna."""
+    day = row.get("opened_at") if source == "eld" else (
+        row.get("opened_at") or row.get("block_date"))
     day = str(day or "")[:10]
     return day if day and day != "1970-01-01" else None
 
@@ -263,19 +267,31 @@ def open_counts_by_unit() -> dict[str, int]:
 
 
 def last_walkaround_by_unit() -> dict[str, date]:
-    """{unidad normalizada -> día del último walkaround enviado}."""
+    """{unidad normalizada -> día de la flota del último DVIR de la app}.
+
+    Sale del registro DVIR (`fleet_day`, el día en la zona de la flota), no
+    de la hora del server: un DVIR firmado de noche no cae en otro día que
+    el del ELD. Un DVIR retirado no cuenta. El filtro por org va explícito
+    (es una consulta de columnas, como en dvirs.list_dvirs)."""
+    conds = [Dvir.withdrawn.is_not(True)]
+    org = tenant.get_current_org()
+    if org is not None:
+        conds.append(Dvir.org_id == org)
     with SessionLocal() as session:
         rows = session.execute(
-            select(Walkaround.unit, func.max(Walkaround.submitted_at))
-            .where(Walkaround.status == "submitted",
-                   Walkaround.submitted_at.is_not(None))
-            .group_by(Walkaround.unit)).all()
+            select(Dvir.unit, func.max(Dvir.fleet_day))
+            .where(*conds).group_by(Dvir.unit)).all()
     out: dict[str, date] = {}
-    for unit, at in rows:
+    for unit, day in rows:
         key = engine.norm(unit)
-        if at is not None and (key not in out or at.date() > out[key]):
-            out[key] = at.date()
+        if day is not None and (key not in out or day > out[key]):
+            out[key] = day
     return out
+
+
+def fleet_today() -> date:
+    """Hoy en la zona de la flota (la del día de cada DVIR)."""
+    return fleet_time.fleet_day(fleet_time.utc_now(), org_config.fleet_tz())
 
 
 def add_to_fleet(units: list[dict], auto_days: int | None) -> None:
@@ -295,7 +311,7 @@ def add_to_fleet(units: list[dict], auto_days: int | None) -> None:
     demo = samsara.implicit_demo()
     counts = open_counts_by_unit()
     last = last_walkaround_by_unit()
-    today = date.today()
+    today = fleet_today()
     for u in todo:
         key = engine.norm(u.get("unit"))
         eld_open = int(u.get("open_defects") or 0)

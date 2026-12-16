@@ -1012,6 +1012,16 @@ def test_fleet_tz():
     local = dv.signed_at.replace(tzinfo=timezone.utc) + timedelta(hours=14)
     assert dv.fleet_day == local.date()
     assert _defects_of(dv.id)[0].block_date == dv.fleet_day
+    # Last DVIR de Fleet sale del mismo día de la flota, no de la fecha del
+    # server: con UTC+14 suele ser otro día, y con la fecha del server el
+    # DVIR de hoy figuraba como de ayer (o no contaba en el auto-archivo).
+    assert app_defects.fleet_today() == local.date()
+    last = app_defects.last_walkaround_by_unit()[engine.norm(TRACTOR)]
+    assert last == dv.fleet_day
+    units = [{"unit": TRACTOR, "source": "manual", "open_defects": 0,
+              "last_dvir": None}]
+    app_defects.add_to_fleet(units, auto_days=1)
+    assert units[0]["last_dvir"] == dv.fleet_day.isoformat()
     # El motor del reporte del ELD también lee la zona del taller.
     assert engine.parse_signed_at("2026-05-15T08:27:00Z") == \
         datetime(2026, 5, 15, 22, 27)
