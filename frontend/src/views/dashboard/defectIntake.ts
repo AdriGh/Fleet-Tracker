@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { listDefects, listOpenDefects, type Defect, type WorkOrder } from '../../api'
 import { groupIds, isAppDefect, isDemoDefect } from '../../appDefects'
+import { useAppDefectRows } from '../../components/defects/useAppDefectRows'
 import { ageDays } from '../../cockpit/time'
 import { bodyOf, items } from '../../defectGroups'
 import type { Load } from './dashData'
@@ -207,6 +208,8 @@ export function useDefectIntake(list: {
   refetch: () => void
 }, now: Date): DefectIntake {
   const q = useQuery({ queryKey: ['defect-intake'], queryFn: fetchOpenDefects })
+  // Lo nuevo de la app (un chofer reportó, alguien cerró) recarga la tarjeta sola.
+  useAppDefectRows()
   const ready = !!q.data && !!list.wos
   const failed = (!q.data && q.isError) || (!list.wos && list.isError)
   const state: Load = ready ? 'ready' : failed ? 'error' : 'loading'
