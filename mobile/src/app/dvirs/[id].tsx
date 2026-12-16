@@ -14,7 +14,7 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { View } from 'react-native'
 
 import {
-  defectChip, photosText, resultChip, unitLabel,
+  defectChip, photosText, resultChip, signedPhoto, unitLabel,
 } from '@/components/dvir/DvirParts'
 import {
   Button, Cell, EmptyState, ErrorState, Icon, KeyValue, ListRow, LoadingState, Screen,
@@ -43,10 +43,11 @@ const useStyles = makeStyles(() => ({
   grow: { flex: 1 },
 }))
 
-/** Lo que dice la fila de un paso. `extra` son las fotos que pasaron a sus
- * defectos al enviar. */
+/** Lo que dice la fila de un paso. `extra` son sus defectos: las fotos que
+ * les pasó el envío son del paso (las sumadas después de firmar, no). */
 function stepLine(step: DvirStep, walk: number, extra: DvirDefect[]): { lead: Lead; meta: string } {
-  const photos = photosText([...step.photos, ...extra.flatMap((d) => d.photos)])
+  const photos = photosText([...step.photos,
+    ...extra.flatMap((d) => d.photos.filter(signedPhoto))])
   if (step.type === 'tires') {
     const rated = step.tires ?? []
     if (!rated.length) return { lead: LEAD_NONE, meta: LEAD_NONE.word }
@@ -80,10 +81,11 @@ function Detail({ dv }: { dv: DvirDetail }) {
     : open ? `${open} open, waiting for the shop` : 'All closed by the shop'
   const walk = dv.layout?.walk.length ?? 0
   // Fotos de los pasos (sin la firma) y de los defectos: no se repiten, las
-  // de un paso con defecto se movieron al defecto.
+  // de un paso con defecto se movieron al defecto. Las que el taller sumó
+  // después de firmar no son del DVIR.
   const allPhotos = [
     ...dv.steps.filter((s) => s.type !== 'sign').flatMap((s) => s.photos),
-    ...dv.defects.flatMap((d) => d.photos),
+    ...dv.defects.flatMap((d) => d.photos.filter(signedPhoto)),
   ]
   const photoCount = photosText(allPhotos)
   const facts = [
@@ -135,7 +137,7 @@ function Detail({ dv }: { dv: DvirDetail }) {
             const dChip = defectChip(d)
             const closed = parseInstant(d.resolved_at)
             const meta = [d.status === 'open' ? '' : closed ? `Closed ${dayWord(closed)}` : '',
-              photosText(d.photos)].filter(Boolean).join(' · ')
+              photosText(d.photos.filter(signedPhoto))].filter(Boolean).join(' · ')
             const detail = defectText(d.detail)
             return (
               <ListRow key={d.id} plain title={detail} titleLines={3} meta={meta || undefined}

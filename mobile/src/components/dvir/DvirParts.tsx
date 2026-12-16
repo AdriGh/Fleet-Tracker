@@ -52,6 +52,11 @@ export function defectChip(d: Pick<DvirDefect, 'status' | 'resolution'>): Chip {
 }
 
 /** "2 photos", "1 photo · 1 removed" (quitada con Redact) o ''. */
+/** Una foto de un defecto que es parte del DVIR firmado: las que el taller
+ * suma después de firmar no llevan candado (`locked: false`) y no se cuentan
+ * como del DVIR. Un server sin el campo las cuenta, como hasta ahora. */
+export const signedPhoto = (p: DvirPhoto) => p.locked !== false
+
 export function photosText(photos: DvirPhoto[] | undefined): string {
   const all = photos ?? []
   const removed = all.filter((p) => p.redacted).length

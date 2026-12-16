@@ -140,6 +140,9 @@ export interface TireResult {
 export interface DvirPhoto {
   id: number
   redacted?: boolean
+  /** Parte del DVIR firmado (la pasó el envío). En un defecto, `false` es una
+   * foto que el taller sumó después de firmar: no es del registro firmado. */
+  locked?: boolean
 }
 
 /** Un DVIR: el walkaround firmado. `result` es lo que se firmó y no cambia;
