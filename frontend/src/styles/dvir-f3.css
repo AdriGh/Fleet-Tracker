@@ -76,6 +76,8 @@
 .dvx-rowbtn {
   display: inline-flex; align-items: center; gap: var(--s-2);
   min-height: 44px; border-radius: var(--r-chip);
+  /* A 1024, "Yesterday, 11:48 PM" no deja lugar al número: baja a otra línea. */
+  flex-wrap: wrap; row-gap: 2px; max-width: 100%;
 }
 .dvx-when { font-weight: 600; color: var(--ink); }
 .dvx-no { font: 500 var(--t-12)/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-3); }
