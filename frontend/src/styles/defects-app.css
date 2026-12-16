@@ -44,6 +44,9 @@
 .dfa-what { margin: 0; font-size: var(--t-14); line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
 .dfa-what b { font-weight: 600; }
 .dfa-what span { color: var(--ink-2); }
+/* Lo que dijeron los reportes anteriores del grupo y quién hizo el último. */
+.dfa-also { margin: 0; font-size: var(--t-12); line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.dfa-by { font-size: var(--t-12); line-height: 1.4; color: var(--ink-2); overflow-wrap: anywhere; }
 .dfa-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2); }
 .dfa-group > .dfa-hist-wrap { grid-column: 1 / -1; }
 @media (max-width: 640px) {
@@ -52,7 +55,15 @@
 }
 
 /* ---- Historia de un grupo -------------------------------------------------------------- */
-.dfa-hist-wrap { padding-top: var(--s-3); border-top: 1px solid var(--line-2); }
+.dfa-hist-wrap {
+  display: grid; gap: var(--s-4);
+  padding-top: var(--s-3); border-top: 1px solid var(--line-2);
+}
+.dfa-hist-part { display: grid; gap: var(--s-2); min-width: 0; }
+.dfa-hist-sub {
+  margin: 0; font: 500 var(--t-12)/1.2 var(--font-mono); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--ink-2);
+}
 .dfa-hist { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-3); }
 .dfa-hist-item { display: grid; gap: var(--s-1); min-width: 0; }
 .dfa-hist-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-2); }
@@ -155,11 +166,19 @@
 .dfa-closed-unit b { font-size: var(--t-14); font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .dfa-closed-unit span { font-size: var(--t-12); color: var(--ink-2); }
 .dfa-closed-row > .dfa-hist-wrap { grid-column: 2 / -1; }
+.dfa-closed-parts { display: grid; gap: var(--s-4); }
+.dfa-closed-sub {
+  margin: 0 0 var(--s-1); font: 500 var(--t-12)/1.2 var(--font-mono); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--ink-2);
+}
 @media (max-width: 760px) {
   .dfa-closed-row { grid-template-columns: minmax(0, 1fr); }
   .dfa-closed-row > .dfa-hist-wrap { grid-column: 1; }
   .dfa-closed-row .dfa-actions { justify-content: flex-start; }
 }
+
+/* Panel de la unidad: qué es "Demo", a la vista (no solo en el title). */
+.dfa-demo-note { margin: var(--s-2) 0 0; font-size: var(--t-12); line-height: 1.4; color: var(--ink-2); }
 
 /* ---- Cajón de la unidad -------------------------------------------------------------- */
 .dfa-drawer-meta { margin: 0 0 var(--s-1); }

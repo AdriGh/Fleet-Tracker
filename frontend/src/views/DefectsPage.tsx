@@ -5,12 +5,15 @@ import {
   listOpenDefects,
   type Defect, type FleetUnit,
 } from '../api'
-import { countable, isAppDefect, isDemoDefect, normUnit } from '../appDefects'
+import {
+  countable, displayDetail, defectText, isAppDefect, isDemoDefect, normUnit,
+} from '../appDefects'
 import { usePerms } from '../perms'
 import { Pill } from '../components/cockpit'
 import { DefectChangeDialog } from '../components/defects/DefectChangeDialog'
 import { SourceChip } from '../components/defects/AppDefectMeta'
 import type { DefectChange } from '../components/defects/defectChange'
+import { useAppDefectRows } from '../components/defects/useAppDefectRows'
 import { AppGroupList } from './defects/AppGroupList'
 import { AppDefectsNotice } from './defects/AppDefectsNotice'
 import { ClosedAppDefects } from './defects/ClosedAppDefects'
@@ -177,13 +180,15 @@ function downloadCSV(m: Cell[][], name = 'defects.csv') {
 // la app, con "Close…" y "Close all for this unit"; después, los del ELD o el
 // CSV. Abajo, a lo ancho, la evidencia fotográfica (v2.14) de la unidad.
 function UnitPanel(
-  { row, dbRecords, evCounts, onDownload, canEdit, onChange }: {
+  { row, dbRecords, evCounts, byId, onDownload, canEdit, onChange }: {
     row: UnitRow
     /** Registros de la tabla `defect` de esta unidad (los de la app y los de
      *  los DVIR importados): los únicos con id real, del que cuelga la
      *  evidencia fotográfica. */
     dbRecords: Defect[]
     evCounts: Record<number, number>
+    /** Los reportes crudos de la app por id ("Also reported" y la historia). */
+    byId: Map<number, Defect>
     onDownload: () => void
     canEdit: boolean
     onChange: (c: DefectChange) => void
@@ -239,7 +244,7 @@ function UnitPanel(
             Download PDF
           </button>
         </div>
-        <AppGroupList unit={row.unit} groups={row.app} canEdit={canEdit}
+        <AppGroupList unit={row.unit} groups={row.app} byId={byId} canEdit={canEdit}
           onChange={onChange} />
         {groups.length === 0 && demoGroups.length === 0 ? (
           row.app.length === 0 && (
@@ -280,6 +285,11 @@ function UnitPanel(
                 </li>
               ))}
             </ul>
+            {demoGroups.length > 0 && (
+              <p className="dfa-demo-note">
+                Demo: sample data from the demo ELD. It isn’t counted in the totals.
+              </p>
+            )}
           </>
         )}
       </div>
@@ -317,7 +327,8 @@ function UnitPanel(
                   </span>
                   <span className="ev-defect-date mono">{d.block_date}</span>
                   <span className="ev-defect-detail" title={d.detail}>
-                    {d.detail || d.dvir_type || 'DVIR defect'}
+                    {(d.source === 'walkaround' ? defectText(displayDetail(d.detail)) : d.detail)
+                      || d.dvir_type || 'DVIR defect'}
                   </span>
                 </div>
                 <EvidenceGallery parent="defect" parentId={d.id!} />
@@ -402,6 +413,10 @@ export default function DefectsPage() {
   })
   const evCounts = useMemo(
     () => evCountsQuery.data ?? {}, [evCountsQuery.data])
+
+  // Los reportes sueltos de la app: "Also reported", la historia de cada
+  // grupo y, cada minuto, si un chofer reportó algo nuevo (recarga la tabla).
+  const { byId: reportsById } = useAppDefectRows()
 
   // Drawer de detalle de unidad. La ficha completa (VIN, PM, etc.) sale del
   // inventario de flota; se carga al abrir el primer drawer (caché compartida).
@@ -870,8 +885,13 @@ export default function DefectsPage() {
                                   <span className="dfa-unit-chips">
                                     {r.app.length > 0 && (
                                       <Pill tone="outline" size="sm"
-                                        title={`${r.app.length} reported in the Rigsmith app`}>
-                                        App {r.app.length}
+                                        title={`${r.app.length} reported in walkarounds in the Rigsmith app`}>
+                                        <span aria-hidden="true">App {r.app.length}</span>
+                                        <span className="sr-only">
+                                          {r.app.length === 1
+                                            ? '1 defect from the Rigsmith app'
+                                            : `${r.app.length} defects from the Rigsmith app`}
+                                        </span>
                                       </Pill>
                                     )}
                                     {r.demoOnly && r.records[0] && <SourceChip defect={r.records[0]} />}
@@ -935,7 +955,7 @@ export default function DefectsPage() {
                           <tr className="unit-detail-row" id={panelId}>
                             <td colSpan={5}>
                               <UnitPanel row={r} dbRecords={unitDbDefs}
-                                evCounts={evCounts}
+                                evCounts={evCounts} byId={reportsById}
                                 onDownload={() => setReportRows([r])}
                                 canEdit={canEdit}
                                 onChange={(c) => setChange({ c, unitKey })} />

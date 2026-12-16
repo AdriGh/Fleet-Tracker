@@ -1,8 +1,11 @@
-// Historia de un grupo de defectos de la app: los cierres y reaperturas de
-// sus reportes, con quién, cuándo y la nota. Se pide al abrirla.
+// Historia de un grupo de defectos de la app: primero sus reportes (quién,
+// cuándo y qué dijo, en qué walkaround) y después los cierres y reaperturas,
+// con quién, cuándo y la nota. Los cambios se piden al abrirla.
 import { useQuery } from '@tanstack/react-query'
-import { defectEvents, type DefectEvent } from '../../api'
-import { eventWhen, resolutionLabel } from '../../appDefects'
+import { defectEvents, type Defect, type DefectEvent } from '../../api'
+import {
+  defectText, displayDetail, eventWhen, longDate, resolutionLabel, walkType,
+} from '../../appDefects'
 import { Btn } from '../cockpit'
 import '../../styles/defects-app.css'
 
@@ -11,6 +14,7 @@ import '../../styles/defects-app.css'
 // de a 6 a la vez.
 const MAX_IDS = 50
 const PARALLEL = 6
+const SHOWN_REPORTS = 8
 
 type Entry = DefectEvent & { reports: number }
 
@@ -31,7 +35,39 @@ async function groupEvents(ids: number[]): Promise<Entry[]> {
   return [...byKey.values()].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id)
 }
 
-export function DefectHistory({ ids, id }: { ids: number[]; id?: string }) {
+/** Los reportes del grupo, del más nuevo al más viejo (los crudos de /dvir/defects que haya). */
+function Reports({ reports, total }: { reports: Defect[]; total: number }) {
+  const shown = reports.slice(0, SHOWN_REPORTS)
+  const rest = total - shown.length
+  return (
+    <div className="dfa-hist-part" role="group" aria-label="Reports, newest first">
+      <p className="dfa-hist-sub" aria-hidden="true">Reports</p>
+      <ol className="dfa-hist">
+        {shown.map((r) => (
+          <li key={r.id ?? r.block_date} className="dfa-hist-item">
+            <div className="dfa-hist-head">
+              <span className="dfa-hist-kind">Reported</span>
+              {r.driver && <span className="dfa-hist-by">by {r.driver}</span>}
+              <span className="dfa-when">{longDate(r.block_date)}</span>
+              {r.dvir_type && <span className="dfa-when">· {walkType(r.dvir_type)}</span>}
+            </div>
+            <p className="dfa-hist-note">{defectText(displayDetail(r.detail)) || '—'}</p>
+          </li>
+        ))}
+      </ol>
+      {rest > 0 && (
+        <p className="dfa-hist-msg">{rest === 1 ? '1 older report.' : `${rest} older reports.`}</p>
+      )}
+    </div>
+  )
+}
+
+export function DefectHistory({ ids, id, reports = [] }: {
+  ids: number[]
+  id?: string
+  /** Los reportes del grupo que trajo /dvir/defects (puede faltar alguno). */
+  reports?: Defect[]
+}) {
   const q = useQuery({
     queryKey: ['defect-events', ids.join(',')],
     queryFn: () => groupEvents(ids),
@@ -54,7 +90,7 @@ export function DefectHistory({ ids, id }: { ids: number[]; id?: string }) {
     body = <p className="dfa-hist-msg">Not closed or reopened yet.</p>
   } else {
     body = (
-      <ol className="dfa-hist" aria-label="History, newest first">
+      <ol className="dfa-hist" aria-label="Closed and reopened, newest first">
         {q.data.map((e) => (
           <li key={e.id} className="dfa-hist-item">
             <div className="dfa-hist-head">
@@ -73,10 +109,14 @@ export function DefectHistory({ ids, id }: { ids: number[]; id?: string }) {
   }
   return (
     <div className="dfa-hist-wrap" id={id}>
-      {body}
-      {ids.length > MAX_IDS && (
-        <p className="dfa-hist-msg">Showing the history of the {MAX_IDS} newest reports.</p>
-      )}
+      {reports.length > 0 && <Reports reports={reports} total={ids.length} />}
+      <div className="dfa-hist-part" role="group" aria-label="Closed and reopened">
+        {reports.length > 0 && <p className="dfa-hist-sub" aria-hidden="true">Closed and reopened</p>}
+        {body}
+        {ids.length > MAX_IDS && (
+          <p className="dfa-hist-msg">Showing the history of the {MAX_IDS} newest reports.</p>
+        )}
+      </div>
     </div>
   )
 }
