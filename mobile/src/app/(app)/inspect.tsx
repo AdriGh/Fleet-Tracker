@@ -5,7 +5,8 @@
 // v2.23: el chofer inspecciona solo SUS unidades (/api/me/walkarounds); su
 // nombre y su empresa los pone el server desde el roster. El personal del
 // taller elige el chofer del roster (propuesta 5.5, D8: el server guarda
-// "Entered by"); con un server anterior o sin roster, lo escribe como antes.
+// "Entered by"); solo con un server anterior (sin /dvirs/roster) lo escribe
+// como antes. Si el roster no carga o está vacío, no se arranca.
 //
 // Fusión (spec §5): cada fase es un Screen con su ActionBar fija (los
 // botones siempre a mano) y la interfaz dice qué se manda y cuándo: las
@@ -29,8 +30,8 @@ import {
   EMPTY_TIRE, TireInspector, ratedCount, type TireDraft, type TireDrafts,
 } from '@/components/TireInspector'
 import {
-  Button, Cell, EmptyState, Field, FinalScreen, Icon, ListRow, LoadingState, Metric, Notice,
-  ProgressSteps, Screen, ScreenHeader, Segmented, Txt, type IconName,
+  Button, Cell, EmptyState, ErrorState, Field, FinalScreen, Icon, ListRow, LoadingState, Metric,
+  Notice, ProgressSteps, Screen, ScreenHeader, Segmented, Txt, type IconName,
 } from '@/components/ui'
 import {
   ApiError, hintsOf, type RosterDriver, type StepResult, type UnitHints, type WalkStep,
@@ -164,10 +165,12 @@ export default function Inspect() {
     return f && { company: f.company,
       label: [f.make, f.model].filter(Boolean).join(' '), hints: hintsOf(f) }
   }, [isDriver, me.data, fleet.data, unit])
-  // Personal: el roster del taller (null con un server anterior). Si no
-  // carga o está vacío, el chofer se escribe a mano, como antes.
+  // Personal: el roster del taller. `drivers` null = un server anterior sin
+  // /dvirs/roster: solo ahí el chofer se escribe a mano, como antes. Si no
+  // carga (error) o está vacío, no se arranca: lo dice la pantalla.
   const roster = useAsync(isDriver ? null : () => api.dvirRoster(), [api, isDriver])
-  const rosterDrivers = roster.data?.drivers?.length ? roster.data.drivers : null
+  const legacy = !isDriver && roster.data != null && roster.data.drivers === null
+  const rosterDrivers = roster.data?.drivers ?? null
   const rosterLoading = !isDriver && !roster.data && !roster.error
   // El elegido, para esta unidad. Sin elegir: el único asignado a la unidad.
   const [chosen, setChosen] = useState<{ unit: string; d: RosterDriver } | null>(null)
@@ -183,7 +186,9 @@ export default function Inspect() {
   // Nota del final: el envío ya estaba hecho (un reenvío, o se supo al
   // cancelar o al subir una foto).
   const [doneNote, setDoneNote] = useState('')
-  const [driver, setDriver] = useState(session?.user.name ?? '')
+  // Solo con un server anterior: el chofer escrito a mano (vacío, no el
+  // nombre de quien inspecciona).
+  const [driver, setDriver] = useState('')
   const [states, setStates] = useState<Record<number, StepState>>({})
   const [drafts, setDrafts] = useState<Record<number, TireDrafts>>({})
   const [cursor, setCursor] = useState<Record<number, string>>({})
@@ -342,13 +347,24 @@ export default function Inspect() {
 
   // Por quién se inspecciona: el chofer elegido del roster (su nombre, tal
   // como vino) o el escrito a mano.
-  const who = isDriver ? '' : rosterDrivers ? pick?.name ?? '' : driver.trim()
+  const who = isDriver ? '' : legacy ? driver.trim() : pick?.name ?? ''
 
   const begin = () => guard(async () => {
     if (!unit) return
     setNotice(null)
-    const r = await api.startWalkaround(unit, who, info?.company ?? '',
-      info?.hints ?? {}, rosterDrivers ? who : '')
+    let r: WalkaroundRun
+    try {
+      r = await api.startWalkaround(unit, who, info?.company ?? '',
+        info?.hints ?? {}, legacy ? '' : who)
+    } catch (e) {
+      // "Pick a driver from the shop's roster.": el roster cambió desde que
+      // se cargó; se vuelve a pedir y hay que elegir de nuevo.
+      if (!isDriver && !legacy && e instanceof ApiError && e.status === 400) {
+        setChosen(null)
+        roster.reload()
+      }
+      throw e
+    }
     reset()
     setRun(r)
     setPhase(0)
@@ -489,12 +505,20 @@ export default function Inspect() {
         </Cell>
         {!isDriver && (rosterLoading ? (
           <LoadingState label="Loading the roster…" shape="inline" />
-        ) : rosterDrivers ? (
-          <DriverPicker key={unit} drivers={rosterDrivers} unit={unit} value={pick}
-            onChange={(d) => setChosen({ unit, d })} />
-        ) : (
+        ) : legacy ? (
           <Field label="Driver" value={driver} onChangeText={setDriver}
             autoCapitalize="words" textContentType="name" />
+        ) : rosterDrivers && rosterDrivers.length > 0 ? (
+          <DriverPicker key={unit} drivers={rosterDrivers} unit={unit} value={pick}
+            onChange={(d) => setChosen({ unit, d })} />
+        ) : rosterDrivers ? (
+          <EmptyState icon="user" title="The roster has no drivers yet."
+            body="An admin adds them on the web, in Settings › Driver roster. Then pick one here."
+            actions={[{ label: 'Try again', kind: 'outline', onPress: roster.reload,
+              loading: roster.loading }]} />
+        ) : (
+          <ErrorState message={roster.error || 'Couldn’t load the driver roster.'}
+            onRetry={roster.reload} retrying={roster.loading} />
         ))}
         {errorNotice}
       </Screen>
