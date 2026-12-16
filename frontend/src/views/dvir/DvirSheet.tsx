@@ -15,7 +15,14 @@ import { fmtDay, fmtDuration, fmtWhen, kindLabel, plural, resultLabel } from './
 
 function SheetPhoto({ photo, sign }: { photo: EvidencePhoto; sign?: boolean }) {
   const q = useEvidencePhotoUrl(photo.id)
-  if (!q.data) return <span className={`dvp-photo is-missing${sign ? ' is-sign' : ''}`} />
+  // En papel, un hueco tiene que decir qué es: cargando o sin archivo.
+  if (!q.data) {
+    return (
+      <span className={`dvp-photo is-missing${sign ? ' is-sign' : ''}`}>
+        {q.isError ? 'Image not available' : 'Loading…'}
+      </span>
+    )
+  }
   return <img className={`dvp-photo${sign ? ' is-sign' : ''}`} src={q.data} alt="" />
 }
 

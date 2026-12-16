@@ -109,13 +109,17 @@ function Thumb({ photo, label, onOpen, signature }: {
   signature?: boolean
 }) {
   const q = useEvidencePhotoUrl(photo.id)
+  // Si el archivo no se puede leer, se dice en la miniatura (no un cuadro vacío).
+  const name = q.isError ? `${label} (image not available)` : label
   return (
     <button type="button" className={`dvd-thumb${signature ? ' is-sign' : ''}`}
-      aria-label={label} title={label}
+      aria-label={name} title={name}
       onClick={(e) => onOpen(e.currentTarget)}>
       {q.data
         ? <img src={q.data} alt="" />
-        : <span className={`dvd-thumb-ph${q.isError ? ' is-err' : ''}`} aria-hidden="true" />}
+        : q.isError
+          ? <span className="dvd-thumb-ph is-err" aria-hidden="true">No image</span>
+          : <span className="dvd-thumb-ph" aria-hidden="true" />}
       {photo.locked && !signature && (
         <span className="dvr-lock" aria-hidden="true"><Icon name="lock" size={16} /></span>
       )}
