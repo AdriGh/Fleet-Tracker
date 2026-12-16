@@ -198,13 +198,15 @@ export function DefectsCard({ intake, onOpenWo }: DefectsCardProps) {
             {intake.oldest != null && <> · oldest {fmtAgeDays(intake.oldest)}</>}
           </p>
           {n > MAX_ROWS && (
+            // Defects no tiene todavía el filtro "Without WO" (E3): abre los
+            // abiertos, así que el enlace no promete la misma cifra.
             <button
               type="button"
               className="fx-link-quiet dsh-hz-all"
-              aria-label={`View all ${fmtInt(n)} defects in Defects`}
-              onClick={() => nav.navigate('defectos')}
+              aria-label="See all open defects in Defects"
+              onClick={() => nav.navigate('defectos', { kind: 'defects-open' })}
             >
-              View all {fmtInt(n)}
+              See all in Defects
             </button>
           )}
         </div>

@@ -23,6 +23,7 @@ export type NavIntent =
   | { kind: 'reefer-unit'; unit: string }
   | { kind: 'wo-open'; id: number }          // paleta → Work Orders: abre el WoDrawer de esa WO
   | { kind: 'defects-unit'; unit: string }   // New DVIR → Defects, filtrado por esa unidad
+  | { kind: 'defects-open' }                 // Dashboard → Defects: los abiertos, en la ventana más larga
   | { kind: 'dvir-new' }                     // DVIR: arranca New DVIR (alias de 'walkaround')
   | { kind: 'dvir-tab'; tab: DvirTab; unit?: string } // DVIR en esa pestaña ('form' = alias de 'workflows');
                                              // con `unit`, DVIRs filtrada por esa unidad (perfil)
