@@ -9,7 +9,7 @@ export interface Guide {
   id: string
   title: string
   minutes: number       // lectura estimada, honesta
-  section: string       // id de NAV_SECTIONS: el botón "Open" navega ahí
+  section: string       // id de NAV_SECTIONS (o un alias de navAlias): el botón "Open" navega ahí
   sectionLabel: string
   steps: string[]
   tip?: string
@@ -17,15 +17,32 @@ export interface Guide {
 
 export const GUIDES: Guide[] = [
   {
-    id: 'eld-day',
-    title: 'Import your ELD day into DVIR',
-    minutes: 2,
-    section: 'dvir',
+    // Fase 3: el id se conserva; 'walkaround' es un alias que abre New DVIR.
+    id: 'walkaround',
+    title: 'Do a DVIR',
+    minutes: 3,
+    section: 'walkaround',
     sectionLabel: 'DVIR',
     steps: [
-      'Open DVIR and press "Generate from ELD".',
-      'Pick the date and the company — the preview shows DVIR count, distance and pre-trips before you commit.',
-      'Press "Import to Recent DVIRs". The day is saved per company and feeds the dashboard and reports.',
+      'Open DVIR and press "New DVIR" (best on a phone or tablet). Pick the unit and the driver, then press "Start inspection".',
+      'One step per screen: take the photo where required, mark OK or Defect. A defect asks for a note.',
+      'The odometer step feeds cost-per-mile automatically; the signature closes the inspection.',
+      'Review and press "Sign off & submit": the DVIR shows up in DVIR → DVIRs, and every defect enters the Defects backlog with its photos already attached.',
+    ],
+    tip: 'Photos are the anti "pencil-whipping": each step documents that the inspection actually happened.',
+  },
+  {
+    // Fase 3 de la fusión DVIR + walkaround: el id se conserva; el texto y
+    // la sección pasan a DVIR (Daily reports, alias 'dvir-daily').
+    id: 'eld-day',
+    title: 'Import DVIRs from your ELD',
+    minutes: 2,
+    section: 'dvir-daily',
+    sectionLabel: 'DVIR',
+    steps: [
+      'Open DVIR → Daily reports and press "Import from ELD".',
+      'Pick the date and the company, then press "Fetch": the preview shows the DVIR count, distance and pre-trips before anything is saved.',
+      'Press "Import to Daily reports". The day is saved per company and feeds the dashboard and reports.',
     ],
     tip: 'No ELD yet? Demo mode generates a full synthetic day so you can try the flow end to end.',
   },
@@ -118,31 +135,19 @@ export const GUIDES: Guide[] = [
     tip: 'A quick phone shot in the yard is enough — the point is recognizing the truck at a glance.',
   },
   {
+    // Fase 3: Driver Workflows es la pestaña Form de DVIR ('workflows' es
+    // un alias que abre esa pestaña).
     id: 'workflows',
-    title: 'Build your pre-trip workflow',
+    title: 'Set up your DVIR form',
     minutes: 3,
     section: 'workflows',
-    sectionLabel: 'Driver Workflows',
+    sectionLabel: 'DVIR → Form',
     steps: [
-      'Open Driver Workflows: your fleet starts with a ready-made Pre-trip you can edit.',
+      'Open DVIR → Form: your fleet starts with a ready-made Pre-trip you can edit.',
       'Add typed steps — checklist item, photo required, reading or signature — and reorder them with the arrows.',
       'Click a step to rename it, make it required (blocks submit) or demand a photo. The phone preview updates live.',
-      'Press "Set active" on the workflow your drivers should run — only one is active at a time.',
+      'Press "Set active" on the form your drivers should run — only one is active at a time.',
     ],
-    tip: 'The Walkaround page runs whatever workflow is active — edit here, and the next inspection picks it up.',
-  },
-  {
-    id: 'walkaround',
-    title: 'Run a guided walkaround',
-    minutes: 3,
-    section: 'walkaround',
-    sectionLabel: 'Walkaround',
-    steps: [
-      'Open Walkaround (best on the phone), pick the unit and type your name.',
-      'One zone per screen: take the photo where required, mark OK or Defect. A defect asks for a note.',
-      'The odometer step feeds cost-per-mile automatically; the signature closes the inspection.',
-      'Submit: every defect enters the Defects backlog as a real record with its photos already attached.',
-    ],
-    tip: 'Photos are the anti "pencil-whipping": each zone documents that the inspection actually happened.',
+    tip: 'New DVIR and the Rigsmith app run whatever form is active — edit here, and the next inspection picks it up.',
   },
 ]

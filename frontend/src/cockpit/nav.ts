@@ -38,9 +38,11 @@ export const NavContext = createContext<NavApi>({
 
 export const useNav = () => useContext(NavContext)
 
-/** Las secciones viejas que ahora viven dentro de DVIR (7.3). */
+/** Las secciones viejas que ahora viven dentro de DVIR (7.3), y
+ *  'dvir-daily' (la guía del ELD: DVIR en Daily reports). */
 export function navAlias(section: string, intent?: NavIntent): { section: string; intent?: NavIntent } {
   if (section === 'walkaround') return { section: 'dvir', intent: { kind: 'dvir-new' } }
   if (section === 'workflows') return { section: 'dvir', intent: { kind: 'dvir-tab', tab: 'form' } }
+  if (section === 'dvir-daily') return { section: 'dvir', intent: { kind: 'dvir-tab', tab: 'daily' } }
   return { section, intent }
 }
