@@ -21,7 +21,7 @@ import { Bento } from '@/components/myunit/Bento'
 import { TiresCell } from '@/components/myunit/TiresCell'
 import {
   Button, Cell, Chip, EmptyState, ErrorState, Icon, ListRow, LoadingState, Notice, Screen,
-  ScreenHeader, SectionHeader, StatusCard, Txt, type IconName, type Status,
+  ScreenHeader, SectionHeader, StatusCard, Txt, isOfflineError, type IconName, type Status,
 } from '@/components/ui'
 import type { DriverMe, DriverUnitView, DueStatus } from '@/lib/api'
 import { defectText } from '@/lib/defectText'
@@ -400,6 +400,8 @@ export function DriverHome() {
     )
   }
 
+  const shownView = view.data && view.data.unit === current.unit ? view.data : null
+
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing} footer={
       <Button title="Start inspection" iconRight="arrowRight"
@@ -422,11 +424,20 @@ export function DriverHome() {
         {noticeBox}
       </View>
 
-      {view.error
+      {/* Si una recarga falla con la unidad ya a la vista (la red todavía no
+          volvió, por ejemplo), lo de antes sigue: basta una nota con "Try
+          again", no la tarjeta de error encima. */}
+      {view.error && !shownView
         ? <ErrorState message={view.error} onRetry={view.reload} retrying={view.loading} />
         : null}
-      {view.data && view.data.unit === current.unit
-        ? <UnitDetail key={view.data.unit} view={view.data} />
+      {view.error && shownView && !view.loading ? (
+        <Notice tone="info" live icon={isOfflineError(view.error) ? 'wifiOff' : undefined}
+          action={{ label: 'Try again', onPress: view.reload }}>
+          Couldn’t refresh your unit. What you see may be out of date.
+        </Notice>
+      ) : null}
+      {shownView
+        ? <UnitDetail key={shownView.unit} view={shownView} />
         : !view.error && <LoadingState label="Loading your unit…" />}
 
       <AddShopButton />
