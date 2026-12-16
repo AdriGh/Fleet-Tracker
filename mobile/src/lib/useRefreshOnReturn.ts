@@ -10,6 +10,10 @@
 // montó sin estar a la vista (la app abrió en otra pestaña), la primera vez
 // que se ve sí recarga, porque lo que cargó al montarse puede ser viejo.
 // useAsync conserva los datos mientras recarga, así que nada parpadea.
+//
+// Al frente, solo si la app estuvo en segundo plano: en iOS 'inactive' →
+// 'active' pasa sin salir de la app (el Centro de control, las
+// notificaciones, Face ID, una llamada) y no hace falta pedir nada.
 import { useFocusEffect, useNavigation } from 'expo-router'
 import { useCallback, useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
@@ -32,10 +36,13 @@ export function useRefreshOnReturn(refresh: () => void): void {
   }, [refresh]))
 
   useEffect(() => {
-    let state = AppState.currentState
+    let wasAway = false
     const sub = AppState.addEventListener('change', (next) => {
-      if (next === 'active' && state !== 'active' && navigation.isFocused()) refresh()
-      state = next
+      if (next === 'background') wasAway = true
+      else if (next === 'active' && wasAway) {
+        wasAway = false
+        if (navigation.isFocused()) refresh()
+      }
     })
     return () => sub?.remove()
   }, [navigation, refresh])
