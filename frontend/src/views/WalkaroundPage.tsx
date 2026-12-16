@@ -26,6 +26,7 @@ import {
 import { notifyErr, notifyOk } from '../toast'
 import { invalidateDefectQueries, normUnit } from '../appDefects'
 import { usePerms } from '../perms'
+import type { NavIntent } from '../cockpit/nav'
 import { serverClock, serverDay } from '../cockpit/time'
 import Skeleton from '../components/Skeleton'
 import UnitDiagram from '../components/UnitDiagram'
@@ -449,7 +450,7 @@ function SignPad({ strokes, onStrokes, describedBy }: {
 }
 
 export default function WalkaroundPage({ onNavigate }: {
-  onNavigate: (section: string) => void
+  onNavigate: (section: string, intent?: NavIntent) => void
 }) {
   const qc = useQueryClient()
   // Fase: 'start' | índice de paso | 'review' | 'done'
@@ -476,8 +477,17 @@ export default function WalkaroundPage({ onNavigate }: {
     id: number; unit: string; driver: string; current: boolean
   } | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
+  const headRef = useRef<HTMLHeadingElement | null>(null)
   const recentHeadRef = useRef<HTMLHeadingElement | null>(null)
+  // El foco va al título de cada pantalla nueva (paso, revisión, final o el
+  // inicio tras cancelar): el botón que se tocó ya no existe. No al montar.
+  const shownPhase = useRef(phase)
   const uid = useId()
+  useEffect(() => {
+    if (shownPhase.current === phase) return
+    shownPhase.current = phase
+    headRef.current?.focus()
+  }, [phase])
 
   // dvir.inspect (D8): arrancar, subir fotos, enviar y cancelar. Sin él (el
   // viewer) la pantalla solo muestra el formulario activo y las recientes.
@@ -625,7 +635,7 @@ export default function WalkaroundPage({ onNavigate }: {
   }
 
   async function addPhoto(step: WalkStep, file: File | undefined) {
-    if (!file) return
+    if (!file || busy) return
     setBusy(true)
     try {
       await uploadWalkstepPhoto(step.id, file)
@@ -725,8 +735,9 @@ export default function WalkaroundPage({ onNavigate }: {
         notifyOk('Already submitted',
           out.dvir_id != null ? `Same DVIR #${out.dvir_id}: nothing was saved twice.` : undefined)
       } else {
-        notifyOk('Walkaround submitted',
-          `${plural(out.defects_created, 'defect')} reported`)
+        notifyOk(out.dvir_id != null ? `DVIR #${out.dvir_id} submitted` : 'Walkaround submitted',
+          out.defects_created > 0
+            ? `${plural(out.defects_created, 'defect')} reported` : 'No defects')
       }
       qc.invalidateQueries({ queryKey: ['walkarounds-recent'] })
       qc.invalidateQueries({ queryKey: ['unit-odometer', run.unit] })
@@ -832,7 +843,7 @@ export default function WalkaroundPage({ onNavigate }: {
       <div className="page wk-page">
         <div className="page-head">
           <div>
-            <h1>Walkaround</h1>
+            <h1 ref={headRef} tabIndex={-1}>Walkaround</h1>
             <p className="page-sub">
               Guided pre-trip: one zone per screen, photo where required.
               Defects come out with evidence attached.
@@ -1027,7 +1038,7 @@ export default function WalkaroundPage({ onNavigate }: {
               </Btn>
             )}
           </div>
-          <h1>Review & submit</h1>
+          <h1 ref={headRef} tabIndex={-1}>Review & submit</h1>
         </div>
         <div className="dvr-note dvr-runfor">
           <Icon name="driver" size={18} />
@@ -1055,18 +1066,22 @@ export default function WalkaroundPage({ onNavigate }: {
                 </div>
               )
             }
+            // La firma y la lectura van en OK solo si están (antes, siempre).
+            const done = s.type === 'sign' ? state.photos > 0
+              : s.type === 'read' ? !!state.value : false
+            const dot = state.verdict || (done ? 'ok' : '')
+            const meta = s.type === 'read'
+              ? (state.value ? `${Number(state.value).toLocaleString('en-US')} mi` : 'Not entered')
+              : s.type === 'sign' ? (state.photos > 0 ? 'Signed' : 'Not signed')
+                : state.photos > 0 ? plural(state.photos, 'photo') : ''
             return (
               <div key={s.id} className="wk-review-row">
-                <span className={`wk-review-dot ${state.verdict || (s.type === 'read' || s.type === 'sign' ? 'ok' : '')}`} />
+                <span className={`wk-review-dot ${dot}`} />
                 <span className="wk-review-label">
                   {s.label}
                   {state.note && <em> — {state.note}</em>}
                 </span>
-                <span className="wk-review-meta">
-                  {s.type === 'read' && state.value
-                    ? `${Number(state.value).toLocaleString('en-US')} mi`
-                    : state.photos > 0 ? `${state.photos} 📷` : ''}
-                </span>
+                <span className="wk-review-meta">{meta}</span>
               </div>
             )
           })}
@@ -1101,7 +1116,7 @@ export default function WalkaroundPage({ onNavigate }: {
       <div className="page wk-page">
         <div className="wk-done">
           <span className="wk-done-badge" aria-hidden="true">✓</span>
-          <h1>Pre-trip complete</h1>
+          <h1 ref={headRef} tabIndex={-1}>Pre-trip complete</h1>
           {r.dvir_id != null && (
             <p className="dvr-done-id">
               <Icon name="dvir" size={18} />
@@ -1131,7 +1146,8 @@ export default function WalkaroundPage({ onNavigate }: {
           )}
           <div className="wk-done-actions">
             {r.defects_created > 0 && (
-              <Button variant="ghost" onClick={() => onNavigate('defectos')}>
+              <Button variant="ghost"
+                onClick={() => onNavigate('defectos', { kind: 'defects-unit', unit: r.unit })}>
                 View defects
               </Button>
             )}
@@ -1177,7 +1193,7 @@ export default function WalkaroundPage({ onNavigate }: {
             </Btn>
           )}
         </div>
-        <h1>{step.label}</h1>
+        <h1 ref={headRef} tabIndex={-1}>{step.label}</h1>
         <p className="wk-hint">{TYPE_HINT[step.type]}</p>
       </div>
       {runAlert}
@@ -1186,10 +1202,11 @@ export default function WalkaroundPage({ onNavigate }: {
         <>
           <input ref={fileRef} type="file" accept="image/*" capture="environment"
             hidden onChange={(e) => addPhoto(step, e.target.files?.[0])} />
+          {/* aria-disabled (no disabled): durante la subida el foco se queda acá. */}
           <button
             className={`wk-photozone ${state.photos > 0 ? 'has' : ''} ${step.type === 'check' ? 'slim' : ''}`}
-            disabled={busy || runClosed}
-            onClick={() => fileRef.current?.click()}>
+            aria-disabled={busy || runClosed}
+            onClick={() => { if (!busy && !runClosed) fileRef.current?.click() }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
               width="26" height="26">
@@ -1202,10 +1219,12 @@ export default function WalkaroundPage({ onNavigate }: {
                 : step.type === 'photo' ? 'Take photo (required)' : 'Add photo (optional)'}
             </span>
           </button>
-          <div className="wk-verdict">
+          <div className="wk-verdict" role="group" aria-label="Condition">
             <button className={`ok ${state.verdict === 'ok' ? 'sel' : ''}`}
+              aria-pressed={state.verdict === 'ok'}
               onClick={() => patch(step.id, { verdict: 'ok' })}>✓ OK</button>
             <button className={`bad ${state.verdict === 'defect' ? 'sel' : ''}`}
+              aria-pressed={state.verdict === 'defect'}
               onClick={() => patch(step.id, { verdict: 'defect' })}>✗ Defect</button>
           </div>
           {state.verdict === 'defect' && (
@@ -1228,8 +1247,8 @@ export default function WalkaroundPage({ onNavigate }: {
             hidden onChange={(e) => addPhoto(step, e.target.files?.[0])} />
           <button
             className={`wk-photozone slim ${state.photos > 0 ? 'has' : ''}`}
-            disabled={busy || runClosed}
-            onClick={() => fileRef.current?.click()}>
+            aria-disabled={busy || runClosed}
+            onClick={() => { if (!busy && !runClosed) fileRef.current?.click() }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
               width="22" height="22">

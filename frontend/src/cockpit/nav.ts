@@ -9,6 +9,7 @@ export type NavIntent =
   | { kind: 'wo-filter'; origin?: 'reefer'; waiting?: boolean; status?: WoStatus }
   | { kind: 'reefer-unit'; unit: string }
   | { kind: 'wo-open'; id: number }          // paleta → Work Orders: abre el WoDrawer de esa WO
+  | { kind: 'defects-unit'; unit: string }   // walkaround → Defects, filtrado por esa unidad
 
 export interface NavApi {
   navigate: (section: string, intent?: NavIntent) => void
