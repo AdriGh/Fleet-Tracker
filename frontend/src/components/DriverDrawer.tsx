@@ -6,7 +6,7 @@
 // ser un agregado en Reports & Analytics, y al conductor individual se llega
 // buscándolo. Junta las dos mitades que ya existían — el perfil editable que
 // vivía en DriversPage y el historial de DVIR de DriverModal.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Drawer } from 'vaul'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -55,6 +55,13 @@ export default function DriverDrawer(
   const dirty = !!form && !!driver
     && JSON.stringify(form) !== JSON.stringify(driver)
 
+  // vaul no enfoca nada al abrir (autoFocus en false): el foco quedaba en lo
+  // que lo abrió, detrás del cajón y fuera de su trampa. Va al título, como
+  // en WoDrawer; al cerrar, vuelve a lo que lo abrió (la lupa) o, si ya no
+  // está (el buscador en móvil), al contenido.
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+
   async function save() {
     if (!form) return
     setSaving(true)
@@ -92,14 +99,25 @@ export default function DriverDrawer(
       direction="right">
       <Drawer.Portal>
         <Drawer.Overlay className="ud-overlay" />
-        <Drawer.Content className="ud-content">
+        <Drawer.Content className="ud-content"
+          onOpenAutoFocus={(e) => {
+            const a = document.activeElement
+            openerRef.current = a instanceof HTMLElement && a !== document.body ? a : null
+            e.preventDefault()
+            titleRef.current?.focus()
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            const back = openerRef.current?.isConnected ? openerRef.current : document.getElementById('main')
+            back?.focus({ preventScroll: true })
+          }}>
           <div className="ud-head">
             <div className="dd-head-id">
               <span className="nf-avatar dd-avatar">
                 {initials(name || '')}
               </span>
               <div>
-                <Drawer.Title className="ud-title">{name}</Drawer.Title>
+                <Drawer.Title ref={titleRef} tabIndex={-1} className="ud-title">{name}</Drawer.Title>
                 <p className="dd-sub">
                   {driver?.company || '—'}
                   {driver?.driver_company ? ` · ${driver.driver_company}` : ''}
