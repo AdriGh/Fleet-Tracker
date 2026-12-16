@@ -19,17 +19,25 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
 - **Página DVIR** (web), con las pestañas *DVIRs* (la de inicio), *Compliance*,
   *Daily reports* y *Form*. *DVIRs* lista los DVIR firmados
   (`GET /api/dvirs`) con filtros de fechas, unidad, chofer y resultado, de a
-  25 por página.
+  25 por página. Salir de *Form* con cambios sin guardar pregunta primero
+  ("Discard your changes?"); tras *Discard changes*, *Form* vuelve a lo
+  guardado.
 - **New DVIR**, a pantalla completa dentro de DVIR. La revisión dice cuántos
   defectos se reportan al taller, y el final dice "DVIR submitted · #N", con
   *View DVIR*, *View defects*, *New DVIR* y *Back to DVIRs*. Reenviar una
   inspección ya enviada muestra el mismo final. Salir a mitad pregunta
-  primero, y el navegador avisa al cerrar o recargar.
+  primero, también con *Sign out* y desde el buscador, y el navegador avisa
+  al cerrar o recargar. Una corrida que el servidor ya cerró (enviada,
+  cancelada o de otra persona) no pregunta. Elegir *New DVIR* en el buscador
+  estando ahí empieza uno nuevo.
 - **Detalle del DVIR**, en un cajón:
   - quién firmó y cuándo, la duración, el odómetro y *Entered by*;
   - los pasos con sus fotos y sus firmas, y las llantas sobre el diagrama;
-  - los defectos, numerados D-N, con su historia y *Close…* / *Reopen…*;
-  - las lápidas de *Redact*.
+  - los defectos, numerados D-N, con su historia y *Close…* / *Reopen…*,
+    que cierran y reabren el grupo entero, aunque la unidad esté escrita de
+    otra forma o archivada;
+  - las lápidas de *Redact*. Una firma quitada dice "Signature removed",
+    también en la hoja impresa.
 
   Las fotos que el taller suma después de firmar se ven aparte, como "Added
   after signing", y no forman parte del DVIR. *Print* saca una hoja limpia
@@ -47,6 +55,10 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
   - **ELD:** el primer reporte del grupo, en el día de la flota y nunca
     después de `block_date`;
   - **archivos:** el día más viejo de sus re-reportes.
+- **`group_of`** (opcional) en `GET /api/dvir/defects`: el id de un defecto
+  de la app trae solo los reportes de su grupo, con todas las grafías de la
+  unidad (también archivada), o los de su cierre si está cerrado. Lo usa el
+  detalle del DVIR.
 
 ### Cambiado
 - **Menú:** Operations queda *DVIR · Defects · Cold Chain*. Walkaround pasa
@@ -60,13 +72,14 @@ tarjeta de defectos sin OT muestra la edad real de cada defecto.
 - **Import from ELD:**
   - la ventana y los errores del backend pasan al inglés, sin nombres de
     proveedores ni de clientes;
-  - la vista previa se borra al cambiar la fecha o la empresa.
+  - la vista previa se borra al cambiar la fecha o la empresa, también
+    mientras *Fetch* carga.
 - **Textos:** dicen DVIR donde decían walkaround. Esto incluye Defects, la
   queja de una OT nueva, las guías y el onboarding ("Do your first DVIR (app
   or ELD)", "Review your DVIR form"). Sin formulario activo, el error dice
   "No active form. Set one up in DVIR → Form.". La corrida en curso es una
   *inspection*: "Cancel inspection", y los errores y los 404 de una corrida
-  dicen "inspection".
+  y de sus fotos dicen "inspection".
 - **App:**
   - la pestaña Inspect se llama *DVIR*; la ruta `/inspect` no cambia;
   - los pasos dicen "New DVIR", "Review & sign" y "Sign & submit DVIR";
