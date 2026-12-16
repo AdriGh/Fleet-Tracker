@@ -90,8 +90,12 @@ function statusSummary(st: Record<string, number>): string {
 }
 
 // Consolidación por unidad. La unidad se agrupa normalizada (sin espacios ni
-// mayúsculas): el ELD y la app pueden escribir distinto la misma unidad.
+// mayúsculas): el ELD y la app pueden escribir distinto la misma unidad. La
+// fila se identifica por esa clave (estado abierto, keys, foco) y se llama
+// como en Fleet; si Fleet no la tiene, como la escribe el ELD o, si no, la app.
 interface UnitRow {
+  /** normUnit del nombre: la identidad de la fila. */
+  key: string
   unit: string
   kind: string
   company: string
@@ -105,19 +109,24 @@ interface UnitRow {
   /** Todas sus filas son sintéticas del ELD de demo. */
   demoOnly: boolean
 }
-function consolidate(defs: Defect[]): UnitRow[] {
+function consolidate(defs: Defect[], fleet: Map<string, FleetUnit>): UnitRow[] {
   const m = new Map<string, {
-    unit: string; kind: string; company: string
+    unit: string; kind: string; company: string; fromApp: boolean
     drivers: Set<string>; status: Record<string, number>; items: Set<string>
     records: Defect[]
   }>()
   for (const d of defs) {
     const k = normUnit(d.unit) || '—'
+    const app = d.source === 'walkaround'
     let e = m.get(k)
     if (!e) {
-      e = { unit: d.unit || '—', kind: d.unit_kind, company: d.company,
+      e = { unit: d.unit || '—', kind: d.unit_kind, company: d.company, fromApp: app,
         drivers: new Set(), status: {}, items: new Set(), records: [] }
       m.set(k, e)
+    } else if (e.fromApp && !app && d.unit) {
+      // Sin nombre de Fleet, manda la grafía del ELD o del CSV.
+      e.unit = d.unit
+      e.fromApp = false
     }
     if (d.driver) e.drivers.add(d.driver)
     if (!e.company && d.company) e.company = d.company
@@ -125,13 +134,18 @@ function consolidate(defs: Defect[]): UnitRow[] {
     for (const it of items(d.detail)) e.items.add(it)
     e.records.push(d)
   }
-  return [...m.values()].map((e) => ({
-    unit: e.unit, kind: e.kind, company: e.company,
-    drivers: [...e.drivers], status: e.status,
-    defects: [...e.items], count: e.items.size, records: e.records,
-    app: e.records.filter(isAppDefect),
-    demoOnly: e.records.every(isDemoDefect),
-  }))
+  return [...m.entries()].map(([key, e]) => {
+    const f = fleet.get(key)
+    return {
+      key, unit: f?.unit || e.unit, kind: e.kind || f?.kind || '',
+      // Los de la app llegan sin empresa: la de Fleet.
+      company: e.company || f?.company || '',
+      drivers: [...e.drivers], status: e.status,
+      defects: [...e.items], count: e.items.size, records: e.records,
+      app: e.records.filter(isAppDefect),
+      demoOnly: e.records.every(isDemoDefect),
+    }
+  })
 }
 
 type SortKey = 'count' | 'unit' | 'company'
@@ -393,10 +407,20 @@ export default function DefectsPage() {
   // inventario de flota; se carga al abrir el primer drawer (caché compartida).
   const [drawerUnit, setDrawerUnit] = useState<FleetUnit | null>(null)
   const fleetQuery = useQuery({ queryKey: ['fleet'], queryFn: listFleet })
+  // Las unidades de Fleet por nombre normalizado: dan el nombre que se muestra
+  // (el ELD y la app pueden escribirlo distinto) y la empresa.
+  const fleetByKey = useMemo(() => {
+    const m = new Map<string, FleetUnit>()
+    for (const u of fleetQuery.data ?? []) {
+      const k = normUnit(u.unit)
+      if (k && !m.has(k)) m.set(k, u)
+    }
+    return m
+  }, [fleetQuery.data])
+  const nameOf = useCallback(
+    (u: string) => fleetByKey.get(normUnit(u))?.unit || u, [fleetByKey])
   function openUnit(r: UnitRow) {
-    const key = r.unit.trim().toUpperCase().replace(/\s+/g, '')
-    const found = (fleetQuery.data ?? []).find(
-      (u) => u.unit.trim().toUpperCase().replace(/\s+/g, '') === key)
+    const found = fleetByKey.get(r.key)
     setDrawerUnit(found ?? {
       id: r.unit, unit: r.unit, kind: r.kind,
       unit_type: r.kind === 'trailer' ? 'trailer' : 'truck',
@@ -407,7 +431,7 @@ export default function DefectsPage() {
     })
   }
 
-  const stats = statsQuery.data ?? []
+  const stats = useMemo(() => statsQuery.data ?? [], [statsQuery.data])
   const openDefs = openQuery.data ?? []
   const err = statsQuery.error ?? openQuery.error
   const error = err ? (err instanceof Error ? err.message : 'Error') : null
@@ -422,15 +446,16 @@ export default function DefectsPage() {
 
   // KPIs y gráficos: los del ELD y los de la app (agrupados); las filas
   // sintéticas del ELD de demo no cuentan.
-  const filtered = useMemo(() => {
-    const uq = unit.trim().toLowerCase()
-    return stats.filter((d) =>
-      countable(d) &&
-      matchesSource(d, source) &&
-      (!company || d.company === company) &&
-      (!status || d.status === status) &&
-      (!uq || d.unit.toLowerCase().includes(uq)))
-  }, [stats, company, status, unit, source])
+  // El filtro Unit compara sin espacios ni mayúsculas: '421' encuentra '4 21'.
+  const unitQuery = normUnit(unit)
+  const passes = useCallback((d: Defect) =>
+    countable(d) &&
+    matchesSource(d, source) &&
+    (!company || d.company === company) &&
+    (!status || d.status === status) &&
+    (!unitQuery || normUnit(d.unit).includes(unitQuery)),
+  [company, status, unitQuery, source])
+  const filtered = useMemo(() => stats.filter(passes), [stats, passes])
 
   // Cerrados de la app en el rango (filas Resolved de defect-stats): desde
   // ahí se reabren.
@@ -445,11 +470,23 @@ export default function DefectsPage() {
   const issues = useMemo(
     () => filtered.filter((d) => d.status !== 'Safe'), [filtered])
 
+  // Top units y "Most affected unit": una barra por unidad, aunque el ELD y la
+  // app la escriban distinto, con el nombre de Fleet (o el primero que llegue).
+  const topUnits = useMemo(() => {
+    const names = new Map<string, string>()
+    for (const d of issues) {
+      const k = normUnit(d.unit)
+      if (k && !names.has(k)) names.set(k, nameOf(d.unit))
+    }
+    return topCounts(issues, (d) => normUnit(d.unit))
+      .map((x) => ({ ...x, label: names.get(x.label) ?? x.label }))
+  }, [issues, nameOf])
+
   const kpis = useMemo(() => {
     const unsafe = filtered.filter((d) => d.status === 'Unsafe').length
     const resolved = filtered.filter((d) => d.status === 'Resolved').length
     const denom = unsafe + resolved
-    const top = topCounts(issues, (d) => d.unit, 1)[0]
+    const top = topUnits[0]
     return {
       total: filtered.length,
       unsafe,
@@ -457,7 +494,7 @@ export default function DefectsPage() {
       pct: denom ? Math.round((resolved / denom) * 100) : null,
       topUnit: top,
     }
-  }, [filtered, issues])
+  }, [filtered, topUnits])
 
   const byDay = useMemo(() => {
     const m = new Map<string, number>()
@@ -486,7 +523,6 @@ export default function DefectsPage() {
     { label: 'Resolved', value: filtered.filter((d) => d.status === 'Resolved').length, tone: 'info' as const },
   ], [filtered])
 
-  const topUnits = useMemo(() => topCounts(issues, (d) => d.unit), [issues])
   // La API de defectos no trae conductor → en su lugar, camión vs trailer.
   const byKind = useMemo(() => {
     const trailers = issues.filter((d) => d.unit_kind === 'trailer').length
@@ -500,18 +536,19 @@ export default function DefectsPage() {
   // Tabla "Summary by unit": backlog de defectos ABIERTOS en vivo (ELD +
   // CSV de empresas fuera del org). Independiente del rango del dashboard.
   const board = openDefs
+  // La terminal se resuelve con el nombre de Fleet: la asignación es por nombre.
   const boardTerminals = useMemo(
-    () => present(board.filter((d) => !company || d.company === company)),
-    [board, company, present])
-  const boardFiltered = useMemo(() => {
-    const uq = unit.trim().toLowerCase()
-    return board.filter((d) =>
-      matchesSource(d, source) &&
-      (!company || d.company === company) &&
-      (!terminal || terminalOf(d.unit, d.company) === terminal) &&
-      (!uq || d.unit.toLowerCase().includes(uq)))
-  }, [board, company, terminal, unit, terminalOf, source])
-  const unitRows = useMemo(() => consolidate(boardFiltered), [boardFiltered])
+    () => present(board.filter((d) => !company || d.company === company)
+      .map((d) => ({ unit: nameOf(d.unit), company: d.company }))),
+    [board, company, present, nameOf])
+  const boardFiltered = useMemo(() => board.filter((d) =>
+    matchesSource(d, source) &&
+    (!company || d.company === company) &&
+    (!terminal || terminalOf(nameOf(d.unit), d.company) === terminal) &&
+    (!unitQuery || normUnit(d.unit).includes(unitQuery))),
+  [board, company, terminal, unitQuery, terminalOf, source, nameOf])
+  const unitRows = useMemo(
+    () => consolidate(boardFiltered, fleetByKey), [boardFiltered, fleetByKey])
 
   const sortedRows = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1
@@ -562,8 +599,9 @@ export default function DefectsPage() {
   // unidades, abiertas (ahí está "Close all for this unit").
   const showAppDefects = useCallback(() => {
     setSource('app')
-    const units = [...new Set((openQuery.data ?? []).filter(isAppDefect).map((d) => d.unit))]
-    if (units.length <= 5) setExpanded((prev) => new Set([...prev, ...units]))
+    const keys = [...new Set((openQuery.data ?? [])
+      .filter((d) => isAppDefect(d) && countable(d)).map((d) => normUnit(d.unit) || '—'))]
+    if (keys.length <= 5) setExpanded((prev) => new Set([...prev, ...keys]))
     requestAnimationFrame(() => {
       const h = document.getElementById('dfa-summary-title')
       const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -785,18 +823,18 @@ export default function DefectsPage() {
                 </thead>
                 <tbody>
                   {sortedRows.map((r) => {
-                    const open = expanded.has(r.unit)
+                    const open = expanded.has(r.key)
                     const shown = r.defects.slice(0, 3)
-                    const unitKey = normUnit(r.unit)
+                    const unitKey = r.key
                     const unitDbDefs = dbByUnit.get(unitKey) ?? []
                     const evCount = unitDbDefs.reduce(
                       (s, d) => s + (evCounts[d.id!] ?? 0), 0)
                     const panelId = `dfa-panel-${unitKey || 'none'}`
                     return (
-                      <Fragment key={r.unit}>
+                      <Fragment key={r.key}>
                         <tr
                           className={`unit-row${open ? ' open' : ''}`}
-                          onClick={() => toggle(r.unit)}
+                          onClick={() => toggle(r.key)}
                         >
                           <td>
                             <span className="unit-cell">
@@ -806,7 +844,7 @@ export default function DefectsPage() {
                                 aria-expanded={open} aria-controls={open ? panelId : undefined}
                                 aria-label={`Defects of ${r.unit}`}
                                 data-dfa-unit={unitKey}
-                                onClick={(e) => { e.stopPropagation(); toggle(r.unit) }}>
+                                onClick={(e) => { e.stopPropagation(); toggle(r.key) }}>
                                 <svg className="row-chevron" viewBox="0 0 24 24"
                                   fill="none" stroke="currentColor" strokeWidth="2.4"
                                   strokeLinecap="round" strokeLinejoin="round"
@@ -964,17 +1002,17 @@ function ExportPicker({ rows, picked, setPicked, onExport }: {
   setPicked: (s: Set<string>) => void
   onExport: (rows: UnitRow[]) => void
 }) {
-  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.unit))
-  function toggle(unit: string) {
+  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.key))
+  function toggle(key: string) {
     const n = new Set(picked)
-    if (n.has(unit)) n.delete(unit)
-    else n.add(unit)
+    if (n.has(key)) n.delete(key)
+    else n.add(key)
     setPicked(n)
   }
   function toggleAll() {
-    setPicked(allOn ? new Set() : new Set(rows.map((r) => r.unit)))
+    setPicked(allOn ? new Set() : new Set(rows.map((r) => r.key)))
   }
-  const chosen = rows.filter((r) => picked.has(r.unit))
+  const chosen = rows.filter((r) => picked.has(r.key))
 
   return (
     <div className="export-picker">
@@ -987,10 +1025,10 @@ function ExportPicker({ rows, picked, setPicked, onExport }: {
       </div>
       <ul className="ep-list">
         {rows.map((r) => (
-          <li key={r.unit}>
+          <li key={r.key}>
             <label className="ep-item">
-              <input type="checkbox" checked={picked.has(r.unit)}
-                onChange={() => toggle(r.unit)} />
+              <input type="checkbox" checked={picked.has(r.key)}
+                onChange={() => toggle(r.key)} />
               <span className="ep-unit">{r.unit}</span>
               <span className="ep-kind">
                 {r.kind === 'trailer' ? 'trailer' : 'truck'}
