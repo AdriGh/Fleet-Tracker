@@ -706,9 +706,10 @@ export default function App() {
         tone="danger"
         className="dvx-modal"
         onConfirm={() => {
+          // El guard lo quita su dueño al desmontarse (New DVIR, Form): si
+          // seguía en pantalla, seguía con el aviso.
           const run = leaving?.run
           setLeaving(null)
-          leaveGuard.current = null
           run?.()
         }}
         onCancel={() => setLeaving(null)}

@@ -45,15 +45,22 @@ export default function DvirPage() {
   // se remonta con el filtro puesto.
   const [listUnit, setListUnit] = useState(() => (intent?.kind === 'dvir-tab' ? intent.unit ?? '' : ''))
   const [listKey, setListKey] = useState(0)
+  // New DVIR pedido estando ahí (el buscador, también tras "Leave without
+  // submitting") arranca de cero; Form con cambios, tras "Discard changes",
+  // vuelve a lo guardado. Si no, la corrida o los cambios seguían en
+  // pantalla sin el aviso.
+  const [newKey, setNewKey] = useState(0)
+  const [formKey, setFormKey] = useState(0)
   // Un intent que llega con la página ya abierta (el buscador, una guía) se
   // aplica durante el render, sin un frame de más.
   const [seen, setSeen] = useState<NavIntent | null>(intent)
   if (intent !== seen) {
     setSeen(intent)
-    if (intent?.kind === 'dvir-new') setNewDvir(true)
+    if (intent?.kind === 'dvir-new') { setNewDvir(true); setNewKey((k) => k + 1) }
     if (intent?.kind === 'dvir-tab') {
       setTab(intent.tab); setNewDvir(false)
       setListUnit(intent.unit ?? ''); setListKey((k) => k + 1)
+      if (intent.tab === 'form' && formDirty) setFormKey((k) => k + 1)
     }
   }
   useEffect(() => {
@@ -80,7 +87,7 @@ export default function DvirPage() {
 
   if (newDvir) {
     return (
-      <NewDvir
+      <NewDvir key={newKey}
         onExit={() => { refocusTab.current = true; setNewDvir(false); setTab('dvirs') }}
         onShowForm={() => { refocusTab.current = true; setNewDvir(false); setTab('form') }}
       />
@@ -113,7 +120,7 @@ export default function DvirPage() {
           <Compliance onShowDaily={() => setTab('daily')} onShowDvirs={() => setTab('dvirs')} />
         )}
         {tab === 'daily' && <DailyReports />}
-        {tab === 'form' && <WorkflowsPage onDirtyChange={setFormDirty} />}
+        {tab === 'form' && <WorkflowsPage key={formKey} onDirtyChange={setFormDirty} />}
       </div>
     </div>
   )
