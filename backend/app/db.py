@@ -1749,8 +1749,9 @@ def month_summary():
         }
 
 
-def list_defects(company=None, status=None, unit=None, limit=400):
-    """Defectos reportados, con filtros opcionales."""
+def list_defects(company=None, status=None, unit=None, limit=400, ids=None):
+    """Defectos reportados, con filtros opcionales. `ids`: solo esos (el
+    grupo de un defecto de la app); vienen todos, sin el tope."""
     with SessionLocal() as session:
         query = select(Defect).order_by(
             Defect.block_date.desc(), Defect.id.desc())
@@ -1760,6 +1761,9 @@ def list_defects(company=None, status=None, unit=None, limit=400):
             query = query.where(Defect.status == status)
         if unit:
             query = query.where(Defect.unit == unit)
+        if ids is not None:
+            query = query.where(Defect.id.in_(list(ids)))
+            limit = max(limit, len(ids))
         rows = session.scalars(query.limit(limit)).all()
         return [{
             # v2.14: el id real de la fila — la evidencia fotográfica cuelga

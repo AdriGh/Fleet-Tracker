@@ -425,10 +425,16 @@ def dvir_summary():
 
 @router.get("/dvir/defects")
 def dvir_defects(company: str | None = None, status: str | None = None,
-                 unit: str | None = None):
-    """Defectos reportados en los DVIR, con filtros."""
+                 unit: str | None = None,
+                 group_of: int | None = Query(None, ge=1, le=2_147_483_647)):
+    """Defectos reportados en los DVIR, con filtros. `group_of` (opcional,
+    el id de un defecto de la app; un id fuera del INTEGER de la base da
+    422): solo los reportes de su grupo, con la clave del backend (todas
+    las grafías de la unidad, también archivada); los de su cierre si está
+    cerrado. [] si no es de la app."""
+    ids = app_defects.group_of(group_of) if group_of is not None else None
     return db.list_defects(company=company or None, status=status or None,
-                           unit=unit or None)
+                           unit=unit or None, ids=ids)
 
 
 @router.get("/dvir/open-defects")

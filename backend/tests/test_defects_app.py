@@ -20,6 +20,8 @@ Lo que NO hay que perder:
   - cerrar el grupo lo saca de todo, deja un evento por fila, y reabrirlo
     lo devuelve;
   - una unidad archivada no aparece;
+  - group_of trae el grupo entero de un defecto de la app (las grafías de
+    la unidad, la unidad archivada y el cierre), para el detalle del DVIR;
   - con demo implícita, las filas sintéticas no entran en los conteos;
   - todo lo anterior también si el ELD falla o no hay ELD (solo CSV).
 """
@@ -986,6 +988,85 @@ def test_archived_unit_is_hidden():
           "app)")
 
 
+def test_group_of_is_the_whole_group():
+    """/dvir/defects?group_of=<id> (el detalle del DVIR cierra y reabre con
+    eso): los reportes del grupo con la clave del backend. Abierto: los de
+    todas las grafías de la unidad, también si está archivada (open-defects
+    no la trae). Cerrado: el cierre entero, aunque abarque las dos
+    grafías."""
+    def group(of: int) -> list[int]:
+        return [r["id"] for r in _get(f"/api/dvir/defects?group_of={of}")]
+
+    for unit in ("Tractor 265", "TRACTOR 265", "Tractor 265"):
+        _walk(unit, lights="Left marker light out")
+    _walk("Tractor 265", coupling="Glad hand seal leaking")    # otro grupo
+    web = [g for g in _get("/api/dvir/open-defects")["defects"]
+           if g["source"] == "walkaround" and g["unit"].upper() ==
+           "TRACTOR 265" and g["detail"].startswith("Lights")]
+    assert [g["reports"] for g in web] == [3], web
+    ids = web[0]["ids"]
+    for one in ids:
+        assert sorted(group(one), reverse=True) == ids, one
+    rows = _get(f"/api/dvir/defects?group_of={ids[-1]}")
+    assert {r["unit"] for r in rows} == {"Tractor 265", "TRACTOR 265"}
+    assert all(r["status"] == "open" and r["source"] == "walkaround"
+               for r in rows)
+    # El filtro exacto de siempre trae una sola grafía: por eso group_of.
+    assert len(db.list_defects(unit="TRACTOR 265", status="open")) == 1
+
+    # Cerrado: el cierre entero desde cualquiera de sus reportes, y un
+    # reporte nuevo de lo mismo no entra en él.
+    assert _close(ids).status_code == 200
+    for one in ids:
+        assert sorted(group(one), reverse=True) == ids, one
+    assert all(r["status"] == "resolved" for r in
+               _get(f"/api/dvir/defects?group_of={ids[0]}"))
+    _walk("TRACTOR 265", lights="Left marker light out")
+    reborn = [r["id"] for r in db.list_defects(unit="TRACTOR 265",
+                                               status="open")]
+    new = [i for i in reborn if i not in ids]
+    assert len(new) == 1 and group(new[0]) == new
+    r = client.post("/api/defects/reopen", headers=_headers("mechanic"),
+                    json={"ids": group(ids[1]), "note": "Lamp still out"})
+    assert r.status_code == 200 and sorted(r.json()["reopened"],
+                                           reverse=True) == ids, r.text
+    assert sorted(group(ids[0]), reverse=True) == sorted(ids + new,
+                                                         reverse=True)
+
+    # Una unidad archivada: open-defects no la trae, group_of sí.
+    _walk("418", lights="Left marker light out")
+    _walk("418", lights="Left marker light out")
+    g418 = next(g for g in _app_rows(
+        _get("/api/dvir/open-defects")["defects"], "418")
+        if g["detail"].startswith("Lights"))
+    r = client.post("/api/fleet/archive", headers=_headers(),
+                    json={"id": "demo-418", "action": "archive"})
+    assert r.status_code == 200, r.text
+    try:
+        assert not _app_rows(_get("/api/dvir/open-defects")["defects"],
+                             "418")
+        assert sorted(group(g418["ids"][-1]), reverse=True) == g418["ids"]
+    finally:
+        r = client.post("/api/fleet/archive", headers=_headers(),
+                        json={"id": "demo-418", "action": "unarchive"})
+        assert r.status_code == 200, r.text
+
+    # Un importado, uno que no existe y otro taller: nada. Un id fuera del
+    # INTEGER de la base: 422.
+    imported = db.list_defects(company=DEMO_CO)[0]["id"]
+    assert group(imported) == [] and group(999999) == []
+    other = _new_org("northline-groups", "Northline Reefer Service")
+    r = client.get(f"/api/dvir/defects?group_of={ids[0]}",
+                   headers=_headers("admin", other))
+    assert r.status_code == 200 and r.json() == [], r.text
+    for bad in (0, -1, 2 ** 31, "x"):
+        r = client.get(f"/api/dvir/defects?group_of={bad}",
+                       headers=_headers())
+        assert r.status_code == 422, (bad, r.status_code)
+    print("OK group_of trae el grupo entero: las dos grafías, la unidad "
+          "archivada y el cierre")
+
+
 @contextmanager
 def _fake_eld(assets: list[dict]):
     """Un ELD con credencial (no demo) y sin red: cada pedido llena la caché
@@ -1239,6 +1320,7 @@ if __name__ == "__main__":
     test_crossed_changes_leave_one_event()
     test_odd_payloads_are_422_not_500()
     test_archived_unit_is_hidden()
+    test_group_of_is_the_whole_group()
     test_archived_duplicate_keeps_live_unit()
     test_implicit_demo_rows_do_not_count()
     test_eld_error_and_csv_only_branches()

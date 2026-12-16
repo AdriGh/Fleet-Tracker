@@ -190,6 +190,34 @@ def stats_groups(days: int, exclude_units=()) -> list[dict]:
         return opened + closed
 
 
+def group_of(defect_id: int) -> list[int]:
+    """Los ids del grupo de un defecto de la app, el más nuevo primero
+    ("Close…" y "Reopen…" del detalle del DVIR, fase 3). La regla es la de
+    open-defects y defect-stats: uno abierto, los abiertos con su misma
+    clave (todas las grafías de la unidad); uno cerrado, los de su mismo
+    cierre. Sin esconder las unidades archivadas ni cortar por fecha: el
+    detalle cierra y reabre el grupo entero aunque la unidad esté archivada
+    o el cierre sea viejo. [] si no existe en el taller o no es de la app."""
+    with SessionLocal() as session:
+        d = session.scalars(
+            select(Defect).where(Defect.id == defect_id)).first()
+        if d is None or d.source != SOURCE:
+            return []
+        if d.status == "open":
+            rows = _open_rows(session)
+        elif d.resolved_at is not None:
+            rows = session.scalars(
+                select(Defect).where(Defect.source == SOURCE,
+                                     Defect.status == d.status,
+                                     Defect.resolved_at == d.resolved_at)
+            ).all()
+        else:
+            rows = [d]
+        key = group_key(d.unit, d.detail)
+        return sorted((r.id for r in rows
+                       if group_key(r.unit, r.detail) == key), reverse=True)
+
+
 def unit_groups(unit: str) -> list[dict]:
     """Grupos abiertos de UNA unidad, el más nuevo primero ("Reported
     problems" del móvil). La unidad se compara normalizada, como en la web y
