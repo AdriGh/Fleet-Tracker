@@ -18,6 +18,9 @@ export type DefectChange = {
   groups: Defect[]
   /** Un solo grupo: lo que dijeron sus otros reportes, si no es lo mismo que la línea. */
   also?: string[]
+  /** No se pudo leer el grupo entero (el detalle del DVIR sin red): el
+   *  cambio va solo sobre los reportes que se conocen, y el diálogo lo dice. */
+  partial?: boolean
 }
 
 /** El texto de un grupo en una línea, sin la categoría repetida. */

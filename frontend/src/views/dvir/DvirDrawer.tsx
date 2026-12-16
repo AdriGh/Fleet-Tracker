@@ -15,7 +15,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Drawer } from 'vaul'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  authStatus, errorStatus, listDefects, type Defect, type EvidencePhoto,
+  authStatus, errorStatus, listDefects, listOpenDefects, type Defect, type EvidencePhoto,
 } from '../../api'
 import { getDvir, type DvirDefect, type DvirDetail, type DvirStep } from '../../dvirApi'
 import {
@@ -81,6 +81,8 @@ function localDay(iso?: string | null): string {
 // en Defects; se reabre el cierre entero. La clave es la del backend
 // (app_defects.group_key): la llanta por posición; lo demás por el texto.
 const TIRE_RX = /^Tires - ([A-Za-z0-9]{1,6}):/
+const groupIdsOf = (r: Defect): number[] =>
+  r.ids?.length ? r.ids : typeof r.id === 'number' ? [r.id] : []
 
 function groupKeyOf(unit: string, detail: string): string {
   const raw = (detail ?? '').trim()
@@ -284,29 +286,46 @@ export function DvirDrawer({ id, onClose }: {
     requestAnimationFrame(() => { if (opener?.isConnected) opener.focus() })
   }
 
-  /** "Close…" y "Reopen…": arma el grupo con los reportes sueltos de la base. */
+  /** "Close…" y "Reopen…": el grupo entero, como en Defects. Cerrar toma
+   * el grupo de open-defects que contiene este defecto (los ids los arma el
+   * backend, con todas las grafías de la unidad). Reabrir toma el cierre
+   * entero: los reportes resueltos de la unidad con la misma clave y la
+   * misma hora de cierre. Sin la lista, el defecto solo y el diálogo lo dice. */
   async function startChange(d: DvirDefect, mode: 'close' | 'reopen') {
     if (!dv || preparing != null) return
     setPreparing(d.id)
     const key = groupKeyOf(dv.unit, d.detail)
-    let members: Defect[]
+    let members: Defect[] = []
+    let partial = false
     try {
-      const rows = await qc.fetchQuery({
-        queryKey: ['db-defects', mode === 'close' ? 'app-open' : 'app-resolved'],
-        queryFn: () => listDefects({ status: mode === 'close' ? 'open' : 'resolved' }),
-        staleTime: 10_000,
-      })
-      members = rows.filter((r) => r.source === 'walkaround' && typeof r.id === 'number'
-        && groupKeyOf(r.unit, r.detail) === key
-        && (mode === 'close' || (r.resolved_at ?? '') === (d.resolved_at ?? '')))
+      if (mode === 'close') {
+        const rows = await qc.fetchQuery({
+          queryKey: ['open-defects'], queryFn: listOpenDefects, staleTime: 10_000,
+        })
+        const group = rows.find((r) => r.source === 'walkaround' && groupIdsOf(r).includes(d.id))
+        members = group ? groupIdsOf(group).map((id) => ({ ...group, id })) : []
+        // No está en la lista (otra pestaña lo cerró recién): el defecto solo.
+        partial = !group
+      } else {
+        const rows = await qc.fetchQuery({
+          queryKey: ['db-defects', 'app-resolved', dv.unit],
+          queryFn: () => listDefects({ status: 'resolved', unit: dv.unit }),
+          staleTime: 10_000,
+        })
+        members = rows.filter((r) => r.source === 'walkaround' && typeof r.id === 'number'
+          && groupKeyOf(r.unit, r.detail) === key
+          && (r.resolved_at ?? '') === (d.resolved_at ?? ''))
+      }
     } catch {
       // Sin la lista, el defecto solo: el backend igual cierra o reabre ese.
       members = []
+      partial = true
     } finally {
       setPreparing(null)
     }
     const row = groupRow(dv, d, members, mode === 'close' ? 'Open' : 'Resolved')
-    setChange(mode === 'close' ? closeGroupChange(dv.unit, row) : reopenChange(row, dv.unit))
+    const change = mode === 'close' ? closeGroupChange(dv.unit, row) : reopenChange(row, dv.unit)
+    setChange(partial ? { ...change, partial } : change)
   }
 
   const state: 'loading' | 'error' | 'ready' = dv ? 'ready' : q.isError ? 'error' : 'loading'
