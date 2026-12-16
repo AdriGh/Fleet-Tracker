@@ -260,12 +260,15 @@ export default function App() {
     window.addEventListener('beforeunload', onUnload)
     return () => window.removeEventListener('beforeunload', onUnload)
   }, [])
-  const navigate = useCallback((id: string, intent?: NavIntent) => confirmLeave(() => {
+  // goTo navega sin preguntar; navigate pregunta antes si hay guard.
+  const goTo = useCallback((id: string, intent?: NavIntent) => {
     const to = navAlias(id, intent)
     setProfileUnit(null); setSection(to.section); setDrawerOpen(false)
     setPalette((p) => (p.open ? { ...p, open: false } : p))
     setNavIntent(to.intent ?? null)
-  }), [confirmLeave])
+  }, [])
+  const navigate = useCallback((id: string, intent?: NavIntent) => confirmLeave(() => goTo(id, intent)),
+    [confirmLeave, goTo])
   const openUnit = useCallback((unit: string) => confirmLeave(() => setProfileUnit(unit)), [confirmLeave])
   // Detalle de un DVIR (cajón ancho): se abre sobre cualquier pantalla
   // (la lista DVIR, el perfil de unidad, Defects, el final de New DVIR).
@@ -399,14 +402,16 @@ export default function App() {
     setDrawerOpen(false)
     focusMain()
   }), [focusMain, confirmLeave])
-  const palOpenWo = useCallback((id: number) => {
-    navigate('workorders', { kind: 'wo-open', id })
+  // Con guard, el foco va al contenido solo si se sale: si no, quedaba
+  // detrás del diálogo "Leave without submitting?".
+  const palOpenWo = useCallback((id: number) => confirmLeave(() => {
+    goTo('workorders', { kind: 'wo-open', id })
     focusMain()
-  }, [navigate, focusMain])
-  const palNavigate = useCallback((id: string) => {
-    navigate(id)
+  }), [goTo, focusMain, confirmLeave])
+  const palNavigate = useCallback((id: string) => confirmLeave(() => {
+    goTo(id)
     focusMain()
-  }, [navigate, focusMain])
+  }), [goTo, focusMain, confirmLeave])
   // Páginas de la paleta: las mismas del nav (sin las "soon"); las bloqueadas
   // por plan dicen qué plan las trae y abren PlanGate, como el nav.
   // DVIR suma dos entradas propias: New DVIR y su pestaña Form (con los
@@ -712,7 +717,14 @@ export default function App() {
           setLeaving(null)
           run?.()
         }}
-        onCancel={() => setLeaving(null)}
+        onCancel={() => {
+          setLeaving(null)
+          // Desde el buscador, lo que tenía el foco ya no está: al contenido.
+          window.requestAnimationFrame(() => {
+            const a = document.activeElement
+            if (!a || a === document.body) document.getElementById('main')?.focus({ preventScroll: true })
+          })
+        }}
       />
 
       {/* Shell: paleta (Ctrl K / ⌘K), tooltip único y región viva. */}
