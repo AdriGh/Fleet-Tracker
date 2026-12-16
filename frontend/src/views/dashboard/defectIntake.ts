@@ -14,6 +14,9 @@ import type { Load } from './dashData'
  */
 export type IntakeDefect = Defect & { aliases?: string[] }
 
+/** Tope de filas de GET /api/dvir/defects (db.list_defects). */
+const SAVED_LIMIT = 400
+
 /**
  * ÚNICO acceso a los defectos de la tarjeta. Desde la fase 1 de la fusión,
  * GET /api/dvir/open-defects trae en una sola lista el feed del ELD o el CSV y
@@ -22,26 +25,35 @@ export type IntakeDefect = Defect & { aliases?: string[] }
  * la app). Las filas sintéticas del ELD de demo no cuentan.
  * /api/dvir/defects?status=open se pide aparte solo para el texto crudo de los
  * reportes de la app (el cruce con las OT viejas); si falla, la tarjeta igual
- * carga y cruza con el texto agrupado.
+ * carga y cruza con el texto agrupado (y avisa: `partial`).
  */
 export async function fetchOpenDefects(): Promise<{ defects: IntakeDefect[]; partial: boolean }> {
   const [feed, saved] = await Promise.allSettled([listOpenDefects(), listDefects({ status: 'open' })])
   if (feed.status === 'rejected') throw feed.reason
   const raw = new Map<number, string>()
+  const seen = new Set<number>()
   if (saved.status === 'fulfilled') {
     for (const d of saved.value) {
+      if (typeof d.id === 'number') seen.add(d.id)
       if (d.source === 'walkaround' && typeof d.id === 'number' && d.detail) raw.set(d.id, d.detail)
     }
   }
+  // /dvir/defects trae como mucho los 400 reportes más nuevos: si llegó al
+  // tope, a un grupo viejo le pueden faltar sus textos crudos.
+  const capped = saved.status === 'fulfilled' && saved.value.length >= SAVED_LIMIT
+  let missing = saved.status === 'rejected'
   const defects: IntakeDefect[] = []
   for (const d of feed.value) {
     if (isDemoDefect(d)) continue
     if (!isAppDefect(d)) { defects.push(d); continue }
+    if (capped && groupIds(d).some((id) => !seen.has(id))) missing = true
     const aliases = [...new Set(groupIds(d).map((id) => raw.get(id)).filter((s): s is string => !!s))]
       .filter((s) => norm(s) !== norm(d.detail))
     defects.push(aliases.length ? { ...d, aliases } : d)
   }
-  return { defects, partial: false }
+  // Sin los textos crudos, un grupo con OT de antes de la fase 1 puede
+  // contarse como sin OT: la tarjeta lo avisa.
+  return { defects, partial: missing }
 }
 
 /** trim + minúsculas + espacios colapsados. */
