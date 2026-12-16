@@ -642,12 +642,13 @@ export default function App() {
         version={version}
         appName={branding?.app_name || 'Rigsmith'}
         tagline={branding?.tagline || 'Your fleet, forged right.'}
-        onSignOut={() => {
+        onSignOut={() => confirmLeave(() => {
+          // Con New DVIR a mitad o Form con cambios, pregunta primero.
           logout()
           setSessionUser(null)
           qc.removeQueries()
           statusQuery.refetch()
-        }}
+        })}
         paletteOpen={palette.open}
         onOpenPalette={openPalette}
         searchRef={searchRef}
