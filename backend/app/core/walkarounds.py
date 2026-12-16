@@ -227,7 +227,8 @@ def start(unit: str, driver: str, company: str = "", kind: str = "",
     walkaround_step. kind/unit_type/subtype son pistas del fleet para el
     layout por defecto de la unidad; `user_id` es quién la arranca (v2.23:
     el chofer de la app solo ve las suyas; fase 2b: solo esa persona la
-    envía). ValueError si faltan datos o no hay workflow.
+    envía). ValueError si faltan datos o no hay formulario (fase 3: el
+    error dice dónde se arma, DVIR → Form).
 
     Fase 2a:
       - si el formulario no tiene un paso de firma obligatorio, la copia
@@ -256,8 +257,7 @@ def start(unit: str, driver: str, company: str = "", kind: str = "",
         raise ValueError("Enter the driver's name.")
     wf = workflows.active_workflow()
     if wf is None or not wf["steps"]:
-        raise ValueError(
-            "No active workflow. Build one in Driver Workflows first.")
+        raise ValueError("No active form. Set one up in DVIR → Form.")
     abandon_stale()
     layout_id = unit_layouts.layout_for(unit, kind, unit_type, subtype)["id"]
     steps = [dict(st) for st in wf["steps"]]

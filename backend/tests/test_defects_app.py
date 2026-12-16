@@ -49,7 +49,7 @@ from fastapi.testclient import TestClient            # noqa: E402
 from app import config, db                           # noqa: E402
 from app.core import (                               # noqa: E402
     app_defects, auth, demo_eld, evidence, manual_units, samsara, tenant,
-    workflows,
+    walkarounds, workflows,
 )
 from app.main import app                             # noqa: E402
 
@@ -289,6 +289,13 @@ def test_new_shop_starts_inspection_without_form():
         assert workflows.active_workflow() is None
         with db.SessionLocal() as s:
             assert s.scalars(db.select(db.Workflow)).first() is None
+        # Sin formulario, arrancar dice dónde se arma (fase 3).
+        try:
+            walkarounds.start(unit="Trailer 4127", driver="L. Cordero")
+        except ValueError as e:
+            assert str(e) == "No active form. Set one up in DVIR → Form.", e
+        else:
+            raise AssertionError("arrancó una inspección sin formulario")
     finally:
         tenant.set_current_org(ORG)
     print("OK un taller nuevo arranca una inspección sin abrir Form")
