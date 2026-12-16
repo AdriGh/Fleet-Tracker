@@ -10,9 +10,9 @@
 // fotos suben al sacarlas; los defectos llegan al taller recién al firmar y
 // enviar. Lo dice ya el inicio, antes de arrancar.
 //
-// Fase 2 del DVIR: un envío repetido (corte de red, doble toque) vuelve con
-// la misma corrida y `already_submitted`: es el final de siempre, no un
-// error. Con un
+// Fase 2 del DVIR: "Cancel" cancela la corrida en el server (no queda como
+// DVIR). Un envío repetido (corte de red, doble toque) vuelve con la misma
+// corrida y `already_submitted`: es el final de siempre, no un error. Con un
 // 400, 403, 404 o 409 se muestra el texto del server y se mira cómo quedó la
 // corrida; nada se reintenta solo. Tras una llamada que quedó sin respuesta,
 // la firma no se sube otra vez sin mirar antes si ya llegó.
@@ -32,6 +32,7 @@ import {
 import {
   ApiError, hintsOf, type StepResult, type UnitHints, type WalkStep, type WalkaroundRun,
 } from '@/lib/api'
+import { confirm } from '@/lib/confirm'
 import type { TireRating } from '@/lib/geometry'
 import { takePhoto } from '@/lib/photos'
 import { useSession } from '@/lib/session'
@@ -180,6 +181,8 @@ export default function Inspect() {
   // 409 "This walkaround already has a DVIR.": lo tiene que ver un admin;
   // esta corrida no se vuelve a enviar.
   const [blocked, setBlocked] = useState('')
+  // Cancelando: la ruedita va en "Cancel", no en "Next".
+  const [cancelling, setCancelling] = useState(false)
   const padRef = useRef<HostInstance | null>(null)
 
   const st = (id: number) => states[id] ?? EMPTY
@@ -340,6 +343,38 @@ export default function Inspect() {
       return { ...all, [step.id]: { ...cur, photos: cur.photos + 1, uris: [...cur.uris, f.uri] } }
     })
   }, run)
+
+  /** "Cancel" del primer paso: confirma y cancela en el server. Un server
+   * anterior no tiene la ruta (404 o 405): vuelve al inicio, como antes. */
+  const cancel = async () => {
+    if (!run) return
+    const ok = await confirm('Cancel this walkaround?',
+      'No defects will be sent to the shop. You can start a new one.',
+      'Cancel walkaround', 'Keep going')
+    if (!ok) return
+    const r = run
+    setCancelling(true)
+    await guard(async () => {
+      try {
+        await api.cancelWalkaround(r.id)
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
+          reset()
+          return
+        }
+        if (e instanceof ApiError && e.status === 409) {
+          // Ya se envió (el envío llegó y su respuesta no): no se cancela.
+          if (await sync(r, 'It had already been sent, so it wasn’t cancelled.')) {
+            setProblem({ text: e.message })
+          }
+          return
+        }
+        throw e
+      }
+      reset({ tone: 'info', title: 'Walkaround cancelled', body: NOTHING_SENT })
+    }, r)
+    setCancelling(false)
+  }
 
   function canAdvance(step: WalkStep): boolean {
     const s = st(step.id)
@@ -571,10 +606,14 @@ export default function Inspect() {
       <View style={sx.foot}>
         {errorNotice}
         <View style={sx.footRow}>
+          {/* "Cancel" (primer paso) cancela la corrida en el server, con
+              confirmación; "Back" solo vuelve un paso. */}
           <Button kind="outline" title={idx > 0 ? 'Back' : 'Cancel'}
-            onPress={() => (idx > 0 ? setPhase(idx - 1) : reset())} />
+            onPress={() => (idx > 0 ? setPhase(idx - 1) : void cancel())}
+            loading={cancelling} disabled={busy && idx === 0} />
           <Button kind={skip ? 'outline' : 'ink'} title={advance}
-            onPress={() => next(step, idx)} loading={busy} disabled={!canAdvance(step)} />
+            onPress={() => next(step, idx)} loading={busy && !cancelling}
+            disabled={!canAdvance(step) || cancelling} />
         </View>
       </View>
     }>
