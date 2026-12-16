@@ -14,7 +14,7 @@
 // dvir.inspect, por un chofer elegido del roster ("Entered by" = quien lo
 // carga). Cancelar es de verdad (no hace un DVIR), el envío se puede repetir
 // sin duplicar y los 400, 403 y 409 se muestran con el texto del backend.
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   authStatus, cancelWalkaround, errorStatus, getActiveWorkflow, listDvirRoster,
@@ -462,11 +462,10 @@ export default function WalkaroundPage({ onNavigate }: {
     return (rosterQ.data ?? []).filter((d) =>
       normUnit(d.truck) === key || normUnit(d.trailer) === key)
   }, [rosterQ.data, unit])
-  // Un chofer que ya no está en el roster (se volvió a pedir) se suelta.
-  useEffect(() => {
-    if (driverName && rosterQ.data
-      && !rosterQ.data.some((d) => d.name === driverName)) setDriverName('')
-  }, [rosterQ.data, driverName])
+  // Un chofer que ya no está en el roster (se volvió a pedir tras un 400)
+  // deja de contar como elegido.
+  const pickedDriver = driverName && rosterQ.data
+    && !rosterQ.data.some((d) => d.name === driverName) ? '' : driverName
 
   const st = (id: number): StepState =>
     states[id] ?? { verdict: '', value: '', note: '', photos: 0 }
@@ -494,9 +493,9 @@ export default function WalkaroundPage({ onNavigate }: {
       // Pistas del fleet para el layout de ejes por defecto de la unidad. El
       // chofer va como roster_name (manda) y como driver (lo lee un backend
       // de antes).
-      const r = await startWalkaround(unit, driverName, info?.company ?? '', {
+      const r = await startWalkaround(unit, pickedDriver, info?.company ?? '', {
         kind: info?.kind, unit_type: info?.unit_type, subtype: info?.subtype,
-      }, driverName)
+      }, pickedDriver)
       setRun(r)
       setStates({})
       setTireDrafts({})
@@ -761,7 +760,7 @@ export default function WalkaroundPage({ onNavigate }: {
                     onUnit={onUnit}
                     loading={rosterQ.isPending}
                     failed={rosterQ.isError}
-                    value={driverName}
+                    value={pickedDriver}
                     onRetry={() => rosterQ.refetch()}
                     onOpenSettings={() => onNavigate('settings')}
                     onChange={(name) => {
@@ -774,7 +773,7 @@ export default function WalkaroundPage({ onNavigate }: {
                     <b>{me?.name || me?.username || 'You'}</b>
                     <span>(you)</span>
                   </p>
-                  <Button variant="primary" disabled={!unit || !driverName || busy}
+                  <Button variant="primary" disabled={!unit || !pickedDriver || busy}
                     onClick={begin} className="wk-startbtn">
                     {busy ? 'Starting…' : 'Start walkaround'}
                   </Button>

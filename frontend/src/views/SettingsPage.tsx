@@ -1237,7 +1237,7 @@ function FleetZoneField({ value, onChange }: {
   onChange: (zone: string) => void
 }) {
   const id = useId()
-  const others = useMemo(otherZones, [])
+  const others = useMemo(() => otherZones(), [])
   const zone = value || DEFAULT_FLEET_TZ
   const known = US_ZONES.some((z) => z.id === zone) || others.includes(zone)
   const now = nowIn(zone)
