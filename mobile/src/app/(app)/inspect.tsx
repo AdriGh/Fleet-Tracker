@@ -95,7 +95,7 @@ type StartNotice = { tone: 'info' | 'warn'; title: string; body: string }
 // supo el estado leyendo la corrida y no por el error).
 const CLOSED: Record<string, string> = {
   cancelled: 'This walkaround was cancelled.',
-  abandoned: 'This walkaround was abandoned: it wasn’t sent within 24 hours.',
+  abandoned: "This walkaround was abandoned: it wasn't sent within 24 hours.",
 }
 const NOTHING_SENT = 'No defects were sent to the shop. You can start a new walkaround.'
 
@@ -281,8 +281,10 @@ export default function Inspect() {
   }
 
   /** Lee la corrida del server. Si ya no está abierta, la pantalla pasa al
-   * final (enviada) o al inicio (cerrada) y devuelve null. */
-  async function sync(r: WalkaroundRun, why = ''): Promise<WalkaroundRun | null> {
+   * final (enviada, con la nota `why`) o al inicio (cerrada, con el texto
+   * que dijo el server, `said`, si lo hay) y devuelve null. */
+  async function sync(r: WalkaroundRun, { why = '', said = '' } = {}):
+    Promise<WalkaroundRun | null> {
     const fresh = await api.getWalkaround(r.id)
     setUnsure(false)
     applyCounts(fresh)
@@ -291,7 +293,7 @@ export default function Inspect() {
       return null
     }
     if (fresh.status !== 'in_progress') {
-      reset({ tone: 'warn', title: CLOSED[fresh.status] ?? 'This walkaround is closed.',
+      reset({ tone: 'warn', title: said || CLOSED[fresh.status] || 'This walkaround is closed.',
         body: NOTHING_SENT })
       return null
     }
@@ -320,7 +322,7 @@ export default function Inspect() {
     if (e.status === 409 || e.status === 400) {
       let fresh: WalkaroundRun | null
       try {
-        fresh = await sync(r)
+        fresh = await sync(r, { said: e.status === 409 ? text : '' })
       } catch {
         // No se pudo leer: queda el texto del server, sin adivinar.
         setProblem({ text, step: stepOf(text, r.steps) })
@@ -384,7 +386,7 @@ export default function Inspect() {
         }
         if (e instanceof ApiError && e.status === 409) {
           // Ya se envió (el envío llegó y su respuesta no): no se cancela.
-          if (await sync(r, 'It had already been sent, so it wasn’t cancelled.')) {
+          if (await sync(r, { why: 'It had already been sent, so it wasn’t cancelled.' })) {
             setProblem({ text: e.message })
           }
           return
