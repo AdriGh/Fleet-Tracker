@@ -1248,11 +1248,16 @@ export default function NewDvir({ onExit, onShowForm }: {
                 onClick={() => patch(step.id, { verdict: 'defect' })}>✗ Defect</button>
             </div>
             {state.verdict === 'defect' && (
-              <textarea className="wk-note" rows={2} autoFocus
-                aria-label="What's wrong? (required)"
-                placeholder="What's wrong? (required)"
-                value={state.note}
-                onChange={(e) => patch(step.id, { note: e.target.value })} />
+              // Etiqueta visible: con el texto escrito, el placeholder ya no
+              // decía que la nota es obligatoria.
+              <div className="fx-field">
+                <label className="fx-field-label" htmlFor={`${uid}-note-${step.id}`}>
+                  What&rsquo;s wrong? (required)
+                </label>
+                <textarea id={`${uid}-note-${step.id}`} className="wk-note" rows={2} autoFocus
+                  value={state.note}
+                  onChange={(e) => patch(step.id, { note: e.target.value })} />
+              </div>
             )}
           </>
         )}
