@@ -695,9 +695,11 @@ export default function App() {
         style={gridY == null ? undefined : ({ '--grid-y': `${gridY}px` } as CSSProperties)}
       >
         <main className="container" id="main" tabIndex={-1}>
+          {/* Back y la tarjeta de Fleet pasan por confirmLeave: el botón que
+              se tocó ya no está, así que el foco va al contenido. */}
           {profileUnit && (
             <UnitProfilePage unit={profileUnit}
-              onClose={() => setProfileUnit(null)} />
+              onClose={() => confirmLeave(() => setProfileUnit(null))} />
           )}
           {!profileUnit && <>
           {section === 'dashboard' && <Dashboard onNavigate={navigate} />}
@@ -711,7 +713,7 @@ export default function App() {
           ))}
           {section === 'dvir' && <DvirPage />}
           {section === 'defectos' && <DefectsPage />}
-          {section === 'flota' && <FleetPage onOpenUnit={setProfileUnit} />}
+          {section === 'flota' && <FleetPage onOpenUnit={openUnit} />}
           {section === 'pm' && <MaintBoardPage kind="pm" />}
           {section === 'dot' && <MaintBoardPage kind="dot" />}
           {section === 'coldchain' && (plan.has('cold_chain') ? <ReeferPage /> : (
