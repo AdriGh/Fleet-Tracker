@@ -115,8 +115,11 @@ export function DvirList({ eldLine, onShowDaily, onNew, initialUnit }: {
         action: onNew && can('dvir.inspect')
           ? <Btn size="sm" kind="ink" onClick={onNew}>New DVIR</Btn> : undefined,
       }
-  const first = page * PAGE + 1
-  const last = page * PAGE + rows.length
+  // El rango sale de la página que se ve: mientras carga otra, la de antes
+  // (si no, decía "26–50 of 30").
+  const shownFrom = data?.offset ?? page * PAGE
+  const first = shownFrom + 1
+  const last = shownFrom + rows.length
 
   return (
     <div className="dvx-list">
