@@ -8,7 +8,7 @@
 // botón, con navigate('walkaround') (alias) o con el intent 'dvir-new'; a
 // Form, con navigate('workflows') o 'dvir-tab'. Los intents también se
 // aplican con la página ya abierta (p. ej. desde el buscador).
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getSetupStatus, recentBlocks } from '../api'
 import { Btn, Icon, PageHead } from '../components/cockpit'
@@ -52,10 +52,14 @@ export default function DvirPage() {
   const [newKey, setNewKey] = useState(0)
   const [formKey, setFormKey] = useState(0)
   // Un intent que llega con la página ya abierta (el buscador, una guía) se
-  // aplica durante el render, sin un frame de más.
+  // aplica durante el render, sin un frame de más. La pantalla pedida
+  // empieza arriba, como si llegara desde otra sección (App solo vuelve
+  // arriba al cambiar la sección o el perfil).
   const [seen, setSeen] = useState<NavIntent | null>(intent)
+  const [toTop, setToTop] = useState(0)
   if (intent !== seen) {
     setSeen(intent)
+    if (isDvirIntent(intent)) setToTop((n) => n + 1)
     if (intent?.kind === 'dvir-new') { setNewDvir(true); setNewKey((k) => k + 1) }
     if (intent?.kind === 'dvir-tab') {
       setTab(intent.tab); setNewDvir(false)
@@ -63,6 +67,7 @@ export default function DvirPage() {
       if (intent.tab === 'form' && formDirty) setFormKey((k) => k + 1)
     }
   }
+  useLayoutEffect(() => { if (toTop) window.scrollTo(0, 0) }, [toTop])
   useEffect(() => {
     if (isDvirIntent(intent)) consumeIntent()
   }, [intent, consumeIntent])
