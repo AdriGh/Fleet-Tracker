@@ -1243,11 +1243,11 @@ function FleetZoneField({ value, onChange }: {
   const now = nowIn(zone)
   return (
     <div className="dvr-tz">
+      {/* El título nombra al selector (sin un segundo "Time zone" encima). */}
       <h3 className="settings-sub-h" id={`${id}-h`}>Fleet time zone</h3>
       <div className="fx-field">
-        <label className="fx-field-label" htmlFor={`${id}-tz`}>Time zone</label>
         <select id={`${id}-tz`} className="fx-select dvr-t44" value={zone}
-          aria-describedby={`${id}-help`}
+          aria-labelledby={`${id}-h`} aria-describedby={`${id}-help`}
           onChange={(e) => onChange(e.target.value)}>
           <optgroup label="United States">
             {US_ZONES.map((z) => (
