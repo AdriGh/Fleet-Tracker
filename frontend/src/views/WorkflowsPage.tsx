@@ -119,6 +119,21 @@ const stepCategory = (s: StepLike): string =>
   s.type === 'tires' ? TIRES_CATEGORY
     : s.type === 'sign' || s.type === 'read' ? '' : (s.category ?? '')
 
+// Sin categoría propia, el backend usa la del pre-trip por defecto para
+// estas etiquetas (workflows.DEFAULT_CATEGORIES): "No category" no sería
+// cierto para ellas.
+const DEFAULT_CATEGORIES: Record<string, string> = {
+  'lights & reflectors': 'Lights',
+  'tires & wheels': 'Tires',
+  'coupling & air lines': 'Air Lines',
+}
+const defaultCategory = (label: string) =>
+  DEFAULT_CATEGORIES[label.trim().toLowerCase()] ?? ''
+
+/** La categoría con la que el defecto de este paso cae en el diagrama. */
+const effectiveCategory = (s: StepLike): string =>
+  stepCategory(s) || (s.type === 'check' || s.type === 'photo' ? defaultCategory(s.label) : '')
+
 // La categoría viaja siempre ('' la borra): sin el campo, el backend
 // conservaría la de antes.
 const toInputs = (steps: StepLike[]): WorkflowStepInput[] =>
@@ -465,7 +480,7 @@ export default function WorkflowsPage() {
                   <b>{s.label || STEP_TYPES[s.type].name}</b>
                   <span>
                     {STEP_TYPES[s.type].name}
-                    {stepCategory(s) ? ` · ${stepCategory(s)}` : ''}
+                    {effectiveCategory(s) ? ` · ${effectiveCategory(s)}` : ''}
                   </span>
                 </span>
                 <span className="wf-flags">
@@ -553,7 +568,10 @@ export default function WorkflowsPage() {
                       aria-describedby={`${fid}-cat-help`}
                       onChange={(e) =>
                         patchStep(selStep.key, { category: e.target.value })}>
-                      <option value="">No category</option>
+                      <option value="">
+                        {defaultCategory(selStep.label)
+                          ? `Default (${defaultCategory(selStep.label)})` : 'No category'}
+                      </option>
                       {categories.map((c) => (
                         <option key={c} value={c}>{c}</option>
                       ))}
@@ -567,7 +585,9 @@ export default function WorkflowsPage() {
                   <span className="fx-field-help" id={`${fid}-cat-help`}>
                     {catQ.isError
                       ? 'Couldn’t load the list of categories. Reload to try again.'
-                      : 'Where a defect from this step shows on the unit diagram.'}
+                      : !selStep.category && defaultCategory(selStep.label)
+                        ? `Where a defect from this step shows on the unit diagram. Left on Default, it goes under ${defaultCategory(selStep.label)}, as in the standard pre-trip.`
+                        : 'Where a defect from this step shows on the unit diagram.'}
                   </span>
                 </div>
               )}
