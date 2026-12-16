@@ -40,7 +40,9 @@ export function stepOutcome(s: DvirStep): { mark: 'ok' | 'defect' | 'none'; text
       ? { mark: 'ok', text: fmtMiles(n) } : { mark: 'none', text: 'Not entered' }
   }
   if (s.type === 'sign') {
-    return live(s.photos).length ? { mark: 'ok', text: 'Signed' } : { mark: 'none', text: 'Not signed' }
+    // Una firma quitada con "Redact" no es "Not signed" (como en la app).
+    if (live(s.photos).length) return { mark: 'ok', text: 'Signed' }
+    return { mark: 'none', text: tombs(s.photos).length ? 'Signature removed' : 'Not signed' }
   }
   if (s.verdict === 'defect') return { mark: 'defect', text: 'Defect' }
   if (s.verdict === 'ok') return { mark: 'ok', text: 'OK' }

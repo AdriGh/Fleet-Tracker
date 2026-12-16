@@ -117,15 +117,15 @@ function Thumb({ photo, label, onOpen, signature }: {
   )
 }
 
-function Tombstones({ photos }: { photos: EvidencePhoto[] }) {
+function Tombstones({ photos, what = 'Photo' }: { photos: EvidencePhoto[]; what?: 'Photo' | 'Signature' }) {
   if (photos.length === 0) return null
   return (
-    <ul className="dvr-tombs dvd-tombs" aria-label="Removed photos">
+    <ul className="dvr-tombs dvd-tombs" aria-label={what === 'Signature' ? 'Removed signature' : 'Removed photos'}>
       {photos.map((t) => (
         <li key={t.id} className="dvr-tomb">
           {NoPhotoIcon}
           <span>
-            Photo removed by <b>{t.redacted_by_name || 'an admin'}</b>
+            {what} removed by <b>{t.redacted_by_name || 'an admin'}</b>
             {t.redacted_at ? ` on ${localDay(t.redacted_at)}` : ''}
             {t.redact_reason ? `: ${t.redact_reason}` : ''}
           </span>
@@ -468,7 +468,7 @@ export function DvirDrawer({ id, onClose }: {
                                       ))}
                                     </div>
                                   )}
-                                  <Tombstones photos={tombs(photos)} />
+                                  <Tombstones photos={tombs(photos)} what={isSign ? 'Signature' : 'Photo'} />
                                 </div>
                                 <div className="dvd-step-side">
                                   <span className={`dvd-outcome is-${out.mark}`} aria-hidden="true">{out.text}</span>
