@@ -64,7 +64,7 @@ export class ApiError extends Error {
   }
 }
 
-async function apiError(res: Response): Promise<ApiError> {
+export async function apiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, await readError(res))
 }
 
@@ -293,6 +293,11 @@ export interface Defect {
   reports?: number
   mechanic: string
   mechanic_notes: string
+  // Fase 2a (solo en /dvir/defects): el DVIR de la app que lo reportó, y
+  // la categoría y la llanta que lo ubican en el diagrama.
+  dvir_id?: number | null
+  category?: string
+  tire_pos?: string
 }
 
 export async function listDefects(filters: {
