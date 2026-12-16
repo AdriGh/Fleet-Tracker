@@ -7,6 +7,7 @@ import {
   type WorkflowSummary,
 } from '../api'
 import { notifyErr, notifyOk } from '../toast'
+import { usePerms } from '../perms'
 import { Badge, Button } from '../components/ds'
 import { Btn, ConfirmDialog } from '../components/cockpit'
 import '../styles/dvir-f2.css'
@@ -132,8 +133,8 @@ const serialize = (name: string, steps: StepLike[]) =>
 const hasRequiredSign = (steps: StepLike[]) =>
   steps.some((s) => s.type === 'sign' && s.required)
 
-function Toggle({ on, label, onToggle }: {
-  on: boolean; label: string; onToggle: () => void
+function Toggle({ on, label, onToggle, disabled }: {
+  on: boolean; label: string; onToggle: () => void; disabled?: boolean
 }) {
   return (
     <button
@@ -142,6 +143,7 @@ function Toggle({ on, label, onToggle }: {
       aria-checked={on}
       aria-label={label}
       className={`wf-toggle ${on ? 'on' : ''}`}
+      disabled={disabled}
       onClick={onToggle}
     />
   )
@@ -149,6 +151,11 @@ function Toggle({ on, label, onToggle }: {
 
 export default function WorkflowsPage() {
   const qc = useQueryClient()
+  // Guardar, crear, borrar y activar son de admin (el backend da 403 al
+  // resto): sin settings.manage el editor queda de solo lectura.
+  const { can } = usePerms()
+  const canEdit = can('settings.manage')
+  const ro = !canEdit
   const [wid, setWid] = useState<number | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [selKey, setSelKey] = useState<number | null>(null)
@@ -357,54 +364,64 @@ export default function WorkflowsPage() {
               maxLength={80}
               value={draft?.name ?? ''}
               disabled={!draft}
+              readOnly={ro}
               onChange={(e) =>
                 setDraft((d) => d && ({ ...d, name: e.target.value }))}
             />
             {summary?.active ? (
               <Badge tone="success">Active</Badge>
-            ) : (
+            ) : canEdit && (
               <Button size="sm" variant="ghost" disabled={wid == null}
                 loading={activateM.isPending}
                 onClick={() => activateM.mutate()}>
                 Set active
               </Button>
             )}
-            <span className="wf-head-actions">
-              <Button size="sm" variant="ghost"
-                loading={createM.isPending}
-                onClick={() => { if (confirmDiscard()) createM.mutate() }}>
-                + New
-              </Button>
-              <Button size="sm" variant="ghost"
-                disabled={(summaries?.length ?? 0) < 2 || wid == null}
-                title={(summaries?.length ?? 0) < 2
-                  ? 'Your fleet needs at least one workflow'
-                  : 'Delete this workflow'}
-                loading={deleteM.isPending}
-                onClick={() => setAskDelete(true)}>
-                Delete
-              </Button>
-              <Button size="sm" variant="primary"
-                disabled={!dirty} loading={saveM.isPending} onClick={onSave}>
-                Save
-              </Button>
-            </span>
+            {canEdit && (
+              <span className="wf-head-actions">
+                <Button size="sm" variant="ghost"
+                  loading={createM.isPending}
+                  onClick={() => { if (confirmDiscard()) createM.mutate() }}>
+                  + New
+                </Button>
+                <Button size="sm" variant="ghost"
+                  disabled={(summaries?.length ?? 0) < 2 || wid == null}
+                  title={(summaries?.length ?? 0) < 2
+                    ? 'Your fleet needs at least one workflow'
+                    : 'Delete this workflow'}
+                  loading={deleteM.isPending}
+                  onClick={() => setAskDelete(true)}>
+                  Delete
+                </Button>
+                <Button size="sm" variant="primary"
+                  disabled={!dirty} loading={saveM.isPending} onClick={onSave}>
+                  Save
+                </Button>
+              </span>
+            )}
           </div>
 
-          <div className="wf-palette" role="group" aria-label="Add a step">
-            {(Object.keys(STEP_TYPES) as WorkflowStepType[]).map((t) => (
-              <button key={t} type="button" className="wf-pal-btn"
-                disabled={!draft} onClick={() => addStep(t)}>
-                <span className="wf-pal-ico">{STEP_TYPES[t].ico}</span>
-                + {STEP_TYPES[t].name}
-              </button>
-            ))}
-          </div>
+          {ro ? (
+            <p className="fx-note dvr-wf-ro">
+              Only an admin can change the pre-trip forms. You can see what
+              each step asks for.
+            </p>
+          ) : (
+            <div className="wf-palette" role="group" aria-label="Add a step">
+              {(Object.keys(STEP_TYPES) as WorkflowStepType[]).map((t) => (
+                <button key={t} type="button" className="wf-pal-btn"
+                  disabled={!draft} onClick={() => addStep(t)}>
+                  <span className="wf-pal-ico">{STEP_TYPES[t].ico}</span>
+                  + {STEP_TYPES[t].name}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* La regla de la firma, a la vista antes de guardar (role=status:
               se anuncia al aparecer, por ejemplo al apagar "Required"). */}
           <div role="status">
-            {draft && !hasRequiredSign(draft.steps) && (
+            {draft && canEdit && !hasRequiredSign(draft.steps) && (
               <div className="fx-note fx-note--warn dvr-wf-sign">
                 <p className="dvr-wf-sign-text">
                   This form has no required Signature step, so it can&rsquo;t
@@ -455,24 +472,28 @@ export default function WorkflowsPage() {
                   {s.type === 'photo' && <span className="wf-flag on">PHOTO</span>}
                   {s.required && <span className="wf-flag on">REQ</span>}
                 </span>
-                <span className="wf-mv">
-                  <button type="button" aria-label="Move step up"
-                    disabled={i === 0}
-                    onClick={(e) => { e.stopPropagation(); moveStep(s.key, -1) }}>
-                    ▲
-                  </button>
-                  <button type="button" aria-label="Move step down"
-                    disabled={i === draft.steps.length - 1}
-                    onClick={(e) => { e.stopPropagation(); moveStep(s.key, 1) }}>
-                    ▼
-                  </button>
-                </span>
-                <button type="button" className="wf-del" aria-label="Remove step"
-                  onClick={(e) => { e.stopPropagation(); removeStep(s.key) }}>
-                  <svg viewBox="0 0 24 24" {...STROKE}>
-                    <path d="M6 6l12 12M18 6 6 18" />
-                  </svg>
-                </button>
+                {canEdit && (
+                  <>
+                    <span className="wf-mv">
+                      <button type="button" aria-label="Move step up"
+                        disabled={i === 0}
+                        onClick={(e) => { e.stopPropagation(); moveStep(s.key, -1) }}>
+                        ▲
+                      </button>
+                      <button type="button" aria-label="Move step down"
+                        disabled={i === draft.steps.length - 1}
+                        onClick={(e) => { e.stopPropagation(); moveStep(s.key, 1) }}>
+                        ▼
+                      </button>
+                    </span>
+                    <button type="button" className="wf-del" aria-label="Remove step"
+                      onClick={(e) => { e.stopPropagation(); removeStep(s.key) }}>
+                      <svg viewBox="0 0 24 24" {...STROKE}>
+                        <path d="M6 6l12 12M18 6 6 18" />
+                      </svg>
+                    </button>
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -489,6 +510,7 @@ export default function WorkflowsPage() {
                   aria-label="Step label"
                   maxLength={120}
                   value={selStep.label}
+                  readOnly={ro}
                   onChange={(e) =>
                     patchStep(selStep.key, { label: e.target.value })}
                 />
@@ -498,6 +520,7 @@ export default function WorkflowsPage() {
                 <Toggle
                   on={selStep.required}
                   label="Required (blocks submit)"
+                  disabled={ro}
                   onToggle={() =>
                     patchStep(selStep.key, { required: !selStep.required })}
                 />
@@ -510,6 +533,7 @@ export default function WorkflowsPage() {
                   <Toggle
                     on={selStep.type === 'photo'}
                     label="Requires photo"
+                    disabled={ro}
                     onToggle={() => patchStep(selStep.key, {
                       type: selStep.type === 'photo' ? 'check' : 'photo',
                     })}
@@ -525,6 +549,7 @@ export default function WorkflowsPage() {
                     </label>
                     <select id={`${fid}-cat`} className="fx-select dvr-t44"
                       value={selStep.category}
+                      disabled={ro}
                       aria-describedby={`${fid}-cat-help`}
                       onChange={(e) =>
                         patchStep(selStep.key, { category: e.target.value })}>

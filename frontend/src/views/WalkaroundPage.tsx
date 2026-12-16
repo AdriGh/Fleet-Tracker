@@ -438,6 +438,7 @@ export default function WalkaroundPage({ onNavigate }: {
   const me = meQ.data?.user ?? null
 
   const fleetQ = useQuery({ queryKey: ['fleet'], queryFn: listFleet })
+  const canEditForm = can('settings.manage')
   const wfQ = useQuery({ queryKey: ['workflow-active'], queryFn: getActiveWorkflow })
   const rosterQ = useQuery({
     queryKey: ['dvir-roster'], queryFn: listDvirRoster,
@@ -734,9 +735,12 @@ export default function WalkaroundPage({ onNavigate }: {
               <div className="wk-wfrow">
                 <span className="wk-wfname">{wf.name}</span>
                 <span className="wk-wfmeta">{wf.steps.length} steps</span>
-                <button className="btn-link" onClick={() => onNavigate('workflows')}>
-                  Edit →
-                </button>
+                {/* Cambiar el formulario es de admin (el backend da 403 al resto). */}
+                {canEditForm && (
+                  <button className="btn-link" onClick={() => onNavigate('workflows')}>
+                    Edit →
+                  </button>
+                )}
               </div>
               {canInspect ? (
                 <>
@@ -797,9 +801,11 @@ export default function WalkaroundPage({ onNavigate }: {
             <div className="empty mini">
               <p>
                 No active workflow yet.{' '}
-                <button className="btn-link" onClick={() => onNavigate('workflows')}>
-                  Build your pre-trip →
-                </button>
+                {canEditForm ? (
+                  <button className="btn-link" onClick={() => onNavigate('workflows')}>
+                    Build your pre-trip →
+                  </button>
+                ) : 'Ask an admin to build the pre-trip in Driver Workflows.'}
               </p>
             </div>
           )}

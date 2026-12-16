@@ -210,3 +210,7 @@
 .dvr-tz { display: grid; gap: var(--s-2); max-width: 460px; }
 .dvr-tz .settings-sub-h { margin: 0; }
 .dvr-tz .fx-select { width: 100%; }
+
+/* ---- Walkaround y Driver Workflows: solo lectura, firma, foto ocupada y foco ------------- */
+.dvr-wf-ro { margin: var(--s-3) var(--s-3) 0; }
+.wf-toggle:disabled { opacity: 0.55; cursor: default; }
