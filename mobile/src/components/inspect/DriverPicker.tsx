@@ -17,9 +17,15 @@ const useStyles = makeStyles(() => ({
   note: { minHeight: sizes.row, justifyContent: 'center', paddingHorizontal: sp[4] },
 }))
 
+/** La unidad sin espacios y en mayúsculas, como la compara la web
+ * (appDefects.normUnit): "trl 4127" y "TRL4127" son la misma. */
+const normUnit = (u: string | null | undefined) => (u ?? '').replace(/\s+/g, '').toUpperCase()
+
 /** Asignado a la unidad en el roster (camión o tráiler). */
-export const assignedTo = (d: RosterDriver, unit: string) =>
-  !!unit && (d.truck === unit || d.trailer === unit)
+export const assignedTo = (d: RosterDriver, unit: string) => {
+  const key = normUnit(unit)
+  return !!key && (normUnit(d.truck) === key || normUnit(d.trailer) === key)
+}
 
 export function DriverPicker({ drivers, unit, value, onChange }: {
   drivers: readonly RosterDriver[]
