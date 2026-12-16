@@ -110,8 +110,10 @@ export function TiresCell({ layout, tires, checked, loading = '' }: {
           ))}
         </View>
       </View>
+      {/* La calificación es la de la última inspección: si el taller ya
+          arregló una llanta, sigue así hasta la próxima. */}
       <Txt v="meta">
-        {`${layout.label} · ${last ? `tires checked ${checked(last)}` : 'no tire inspection yet'}`}
+        {`${layout.label} · ${last ? `ratings as of the last inspection, ${checked(last)}` : 'no tire inspection yet'}`}
       </Txt>
     </Cell>
   )
