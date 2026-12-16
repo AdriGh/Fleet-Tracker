@@ -191,6 +191,10 @@ export default function Inspect() {
   const status = useAsync(isDriver ? null : () => api.status(), [api, isDriver])
   const canInspect = isDriver || session?.user.role === 'admin' || !status.data
     || !Array.isArray(status.data.scopes) || status.data.scopes.includes('dvir.inspect')
+  // Chofer: cuántos DVIR firmó en 30 días, para el acceso a My DVIRs del
+  // inicio. `list` null = un servidor anterior sin la ruta: no se ofrece.
+  const signed = useAsync(isDriver ? () => api.myDvirs(30).then((list) => ({ list })) : null,
+    [api, isDriver])
   // El elegido, para esta unidad. Sin elegir: el único asignado a la unidad.
   const [chosen, setChosen] = useState<{ unit: string; d: RosterDriver } | null>(null)
   const pick = chosen && chosen.unit === unit ? chosen.d
@@ -282,6 +286,8 @@ export default function Inspect() {
     setDoneAt(r.already_submitted ? null : new Date())
     setUnsure(false)
     setPhase('done')
+    // Un DVIR más en My DVIRs.
+    signed.reload()
   }
 
   // El DVIR que dejó el envío: su hora y su lectura para el final. Si no
@@ -532,6 +538,15 @@ export default function Inspect() {
             ))}
           </View>
         </Cell>
+        {isDriver && signed.data?.list ? (
+          <Cell pad={0} gap={0}>
+            <ListRow title="My DVIRs" leading="dvir" chevron last
+              meta={signed.data.list.length
+                ? `${plural(signed.data.list.length, 'DVIR')} in the last 30 days`
+                : 'None in the last 30 days'}
+              onPress={() => router.push('/dvirs')} />
+          </Cell>
+        ) : null}
         {!canInspect ? (
           <Notice title="Your role can’t start a DVIR">
             An admin can turn it on for your role on the web, in Settings › Roles &amp;
