@@ -7,6 +7,36 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.28.1] - 2026-12-17
+
+### Corregido
+- **Un paso de llantas marcado OK ya no se lee como un OK limpio si el mapa
+  tiene llantas en Bad.** Un formulario puede tener un paso de chequeo o de
+  foto de la categoría Tires (por ejemplo "Tires & wheels") y además el mapa
+  de llantas. Si se marcaba OK en el primero y se calificaban llantas en Bad
+  en el mapa, la revisión antes de firmar y el DVIR firmado mostraban "OK" en
+  ese paso, en la misma lista en la que el mapa dice cuántas llantas están en
+  Bad. Ahora ese paso lleva la marca de defecto de cada lugar (el punto, el
+  ícono o la negrita) y su texto empieza con las llantas en Bad, en el orden
+  del recorrido, sin dejar de decir lo que se respondió: "Bad tires: 2LO, 2LI
+  · marked OK". Con más de cuatro llantas nombra las primeras cuatro y agrega
+  "+N more". La nota y las fotos siguen donde ya iban. Cambia en los cuatro
+  lugares: la revisión de la app, el detalle del DVIR en la app, la revisión
+  de *New DVIR* en la web, y el cajón y la hoja impresa del DVIR.
+  - No cambia lo que se guarda ni lo que se pregunta, y no hay defectos
+    nuevos: sigue habiendo uno por cada llanta en Bad.
+  - El paso se lee como antes si no hay llantas en Bad (aunque haya en
+    Fair), si el formulario no tiene mapa de llantas, o si el paso está en
+    Defect o sin marcar.
+  - Vale para la categoría efectiva del paso: la de un formulario viejo que
+    guarda "Tires & wheels" sin categoría, y la de un paso con otro nombre
+    que tiene la categoría Tires.
+  - En la web, en una pantalla angosta como la del teléfono, ese texto se
+    parte y no se sale de su fila en el cajón del DVIR, y en la revisión de
+    *New DVIR* no aplasta el nombre del paso.
+- Test nuevo en `test_dvir_registro.py`: la corrida y el detalle del DVIR
+  mandan la categoría efectiva de un paso guardado sin categoría.
+
 ## [2.28.0] - 2026-12-16
 
 Fases 3 a 5 de la fusión DVIR + walkaround: DVIR pasa a ser una sola
