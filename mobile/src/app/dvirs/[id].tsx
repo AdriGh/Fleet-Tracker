@@ -22,6 +22,7 @@ import {
 } from '@/components/ui'
 import type { DvirDefect, DvirDetail, DvirStep } from '@/lib/api'
 import { defectText } from '@/lib/defectText'
+import { okOverBadTires } from '@/lib/okOverBadTires'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp, useTheme } from '@/lib/theme'
 import { useAsync } from '@/lib/useAsync'
@@ -44,8 +45,11 @@ const useStyles = makeStyles(() => ({
 }))
 
 /** Lo que dice la fila de un paso. `extra` son sus defectos: las fotos que
- * les pasó el envío son del paso (las sumadas después de firmar, no). */
-function stepLine(step: DvirStep, walk: number, extra: DvirDefect[]): { lead: Lead; meta: string } {
+ * les pasó el envío son del paso (las sumadas después de firmar, no).
+ * `badTires` son las llantas en Bad del mapa de este DVIR. */
+function stepLine(
+  step: DvirStep, walk: number, extra: DvirDefect[], badTires: string[],
+): { lead: Lead; meta: string } {
   const photos = photosText([...step.photos,
     ...extra.flatMap((d) => d.photos.filter(signedPhoto))])
   if (step.type === 'tires') {
@@ -68,8 +72,11 @@ function stepLine(step: DvirStep, walk: number, extra: DvirDefect[]): { lead: Le
       ? { lead: LEAD_OK, meta: 'Signed' }
       : { lead: LEAD_NONE, meta: step.photos.length ? 'Signature removed' : 'Not signed' }
   }
-  const lead = step.verdict === 'defect' ? LEAD_DEFECT : step.verdict === 'ok' ? LEAD_OK : LEAD_NONE
-  return { lead, meta: [lead.word, step.note.trim(), photos].filter(Boolean).join(' · ') }
+  // Un OK en llantas con llantas en Bad en el mapa va como defecto y las nombra.
+  const overBad = okOverBadTires(step, step.verdict, badTires)
+  const lead = step.verdict === 'defect' || overBad ? LEAD_DEFECT
+    : step.verdict === 'ok' ? LEAD_OK : LEAD_NONE
+  return { lead, meta: [overBad || lead.word, step.note.trim(), photos].filter(Boolean).join(' · ') }
 }
 
 function Detail({ dv }: { dv: DvirDetail }) {
@@ -80,6 +87,11 @@ function Detail({ dv }: { dv: DvirDetail }) {
   const resultNote = dv.result !== 'defects' ? ''
     : open ? `${open} open, waiting for the shop` : 'All closed by the shop'
   const walk = dv.layout?.walk.length ?? 0
+  // Las llantas en Bad del mapa, en el orden del recorrido (sin el layout
+  // guardado, en el que se guardaron).
+  const rated = dv.steps.flatMap((s) => s.tires ?? [])
+  const badTires = (dv.layout?.walk ?? [...new Set(rated.map((x) => x.pos))])
+    .filter((p) => rated.some((x) => x.pos === p && x.rating === 'bad'))
   // Fotos de los pasos (sin la firma) y de los defectos: no se repiten, las
   // de un paso con defecto se movieron al defecto. Las que el taller sumó
   // después de firmar no son del DVIR.
@@ -119,7 +131,7 @@ function Detail({ dv }: { dv: DvirDetail }) {
           <SectionHeader inset title="Steps" detail={`${dv.steps.length}`} />
           {dv.steps.map((s, i) => {
             const { lead, meta } = stepLine(s, walk,
-              dv.defects.filter((d) => d.walkaround_step_id === s.id))
+              dv.defects.filter((d) => d.walkaround_step_id === s.id), badTires)
             return (
               <ListRow key={s.id} title={s.label} leading={lead.icon} leadingTone={lead.tone}
                 meta={meta} metaTone={lead === LEAD_DEFECT ? 'red' : 'ink2'}

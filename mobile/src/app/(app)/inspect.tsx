@@ -46,6 +46,7 @@ import {
 } from '@/lib/api'
 import { confirm } from '@/lib/confirm'
 import type { TireRating } from '@/lib/geometry'
+import { okOverBadTires } from '@/lib/okOverBadTires'
 import { takePhoto } from '@/lib/photos'
 import { useSession } from '@/lib/session'
 import { makeStyles, sp, useTheme } from '@/lib/theme'
@@ -579,6 +580,10 @@ export default function Inspect() {
   if (phase === 'review') {
     const walk = run.layout.walk
     let defects = 0
+    // Las llantas en Bad del mapa, en el orden del recorrido: un paso de
+    // llantas marcado OK las nombra y va como defecto, sin sumar defectos.
+    const badTires = walk.filter((p) => run.steps.some((s) => (
+      s.type === 'tires' && tiresOf(s.id)[p]?.rating === 'bad')))
     // Cada fila dice su estado con palabras: "OK · 1 photo", "Defect · nota",
     // "10/10 rated · 1 bad", "Not checked". Las llantas van en OK solo con
     // todas calificadas; a medias, punteadas ("3/10 rated").
@@ -606,15 +611,18 @@ export default function Inspect() {
         meta = signed ? 'Signed' : 'Not signed'
       } else {
         // La nota se manda con el paso aunque quede en OK: se muestra igual,
-        // en rojo solo si es un defecto.
+        // en rojo solo si la fila va como defecto.
         const photos = state.photos ? plural(state.photos, 'photo') : ''
+        const overBad = okOverBadTires(s, state.verdict, badTires)
         if (state.verdict === 'defect') {
           defects += 1
+          lead = LEAD_DEFECT
+        } else if (overBad) {
           lead = LEAD_DEFECT
         } else if (state.verdict === 'ok') {
           lead = LEAD_OK
         }
-        meta = [lead.word, state.note.trim(), photos].filter(Boolean).join(' · ')
+        meta = [overBad || lead.word, state.note.trim(), photos].filter(Boolean).join(' · ')
       }
       return { s, lead, meta }
     })
