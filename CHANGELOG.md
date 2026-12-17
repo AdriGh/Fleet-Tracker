@@ -7,6 +7,27 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [No publicado]
 
+## [2.19.2] - 2026-12-17
+
+### Corregido
+- *Sign out* ya no vuelve a mostrar la app con la sesión ya cerrada. El estado
+  de la sesión se pedía a la vez que el logout, todavía con la cookie, y la
+  app reaparecía: un instante o, si el logout tardaba, hasta el siguiente
+  pedido, que daba 401. Ahora se pide cuando el logout terminó y, mientras
+  tanto, se ve la pantalla de carga en lugar de la app, así que tampoco sale
+  un segundo logout. Venía de la 1.35.0, cuando *Sign out* pasó a llamar a
+  `POST /api/auth/logout`.
+- En el teléfono, *Sign out* cierra el menú. Antes quedaba abierto: la página
+  de entrada no bajaba con el dedo y, al volver a entrar, el menú aparecía
+  abierto.
+- Si la sesión termina por un 401 (por ejemplo, con *Sign out* en otra
+  pestaña), la app vuelve a la entrada y cierra el cajón del chofer, el menú
+  del teléfono y la etiqueta flotante del sidebar plegado. Antes reaparecían
+  al volver a entrar, aunque entrara otro usuario, y en el teléfono, con el
+  menú abierto, la página de entrada no bajaba.
+- Un 401 que llega tarde, con la página de entrada ya abierta, ya no la
+  vuelve a montar ni borra lo escrito.
+
 ## [2.19.0] - 2026-08-28
 
 Rework del reporte PM compliance por feedback del founder: menos redundancia
