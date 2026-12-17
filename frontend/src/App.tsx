@@ -237,6 +237,7 @@ export default function App() {
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
   // /api/auth/status decide entre wizard, login o app.
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
+  const authed = sessionUser !== null
   // Sign out en curso: hasta que termina el logout, la pantalla de carga
   // tapa el shell. Así no queda nada de la sesión que se cierra para tocar,
   // ni se puede mandar un segundo logout.
@@ -255,8 +256,11 @@ export default function App() {
     }
   }, [statusQuery.data])
 
-  // Un 401 de cualquier llamada -> volver al login, cerrando lo abierto.
+  // Un 401 de cualquier llamada -> volver al login, cerrando lo abierto. Solo
+  // se escucha con una sesión abierta: un 401 que llegaba tarde, ya en la
+  // página de entrada, la volvía a montar y borraba lo escrito.
   useEffect(() => {
+    if (!authed) return
     const onUnauthorized = () => {
       closeSessionUi()
       setSessionUser(null)
@@ -267,7 +271,7 @@ export default function App() {
     return () =>
       window.removeEventListener('ft-unauthorized', onUnauthorized)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [authed])
 
   // Branding aplicado en vivo: título + acento (color-mix deriva tonos).
   useEffect(() => {
@@ -291,7 +295,6 @@ export default function App() {
     }
   }, [branding])
 
-  const authed = sessionUser !== null
   // H4: scopes del rol (del backend) para ocultar/deshabilitar acciones.
   const scopes = statusQuery.data?.scopes ?? []
   const perms: Perms = useMemo(() => ({
