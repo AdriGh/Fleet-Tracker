@@ -215,11 +215,24 @@ export default function App() {
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 760,
   )
+  // Tooltip del riel colapsado: se posiciona `fixed` a la altura del icono
+  // hovereado, así el riel puede scrollear sin recortar ni encimar el label.
+  const [railTip, setRailTip] = useState<
+    { label: string; badge?: number; y: number } | null
+  >(null)
   // Navegar a una sección SIEMPRE cierra el perfil de unidad abierto
   // (si no, el perfil se superpone y el clic en el sidebar "no hace nada")
   // y cierra el drawer móvil.
   const navigate = (id: string) => {
     setProfileUnit(null); setSection(id); setDrawerOpen(false); setRailTip(null)
+  }
+  // Lo que se cierra junto con la sesión, sea por Sign out o por un 401: el
+  // cajón del chofer, el menú del teléfono y la etiqueta del riel. Si no,
+  // reaparecían en la sesión siguiente, aunque entrara otro usuario, y con el
+  // menú abierto la página de entrada quedaba sin scroll (drawer-lock). La
+  // sección y el perfil de unidad abiertos no se tocan.
+  const closeSessionUi = () => {
+    setDriverName(null); setDrawerOpen(false); setRailTip(null)
   }
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
   // /api/auth/status decide entre wizard, login o app.
@@ -242,9 +255,10 @@ export default function App() {
     }
   }, [statusQuery.data])
 
-  // Un 401 de cualquier llamada -> volver al login.
+  // Un 401 de cualquier llamada -> volver al login, cerrando lo abierto.
   useEffect(() => {
     const onUnauthorized = () => {
+      closeSessionUi()
       setSessionUser(null)
       qc.removeQueries()
       statusQuery.refetch()
@@ -343,11 +357,6 @@ export default function App() {
   const navBadges: Record<string, number> = {
     purchasing: requestsQuery.data?.stats?.pending ?? 0,
   }
-  // Tooltip del riel colapsado: se posiciona `fixed` a la altura del icono
-  // hovereado, así el riel puede scrollear sin recortar ni encimar el label.
-  const [railTip, setRailTip] = useState<
-    { label: string; badge?: number; y: number } | null
-  >(null)
   const lastAlertId = useRef<number | null>(null)
   useEffect(() => {
     const events = alertsQuery.data
@@ -631,10 +640,7 @@ export default function App() {
                   // vuelve con la sesión ya cerrada. Mientras tanto, la
                   // pantalla de carga en lugar del shell.
                   setSigningOut(true)
-                  // En el teléfono, Sign out está dentro del menú: se cierra,
-                  // o seguía abierto (y el body sin scroll) en la entrada y
-                  // en la sesión siguiente.
-                  setDrawerOpen(false)
+                  closeSessionUi()
                   void logout().finally(() => {
                     setSessionUser(null)
                     qc.removeQueries()
