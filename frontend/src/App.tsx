@@ -224,6 +224,10 @@ export default function App() {
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
   // /api/auth/status decide entre wizard, login o app.
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
+  // Sign out en curso: hasta que termina el logout, la pantalla de carga
+  // tapa el shell. Así no queda nada de la sesión que se cierra para tocar,
+  // ni se puede mandar un segundo logout.
+  const [signingOut, setSigningOut] = useState(false)
   const statusQuery = useQuery({
     queryKey: ['auth-status'],
     queryFn: authStatus,
@@ -375,8 +379,8 @@ export default function App() {
     localStorage.setItem('dvir-theme', theme)
   }, [theme])
 
-  // Splash mínimo mientras se resuelve el estado de auth.
-  if (statusQuery.isPending) {
+  // Splash mínimo mientras se resuelve el estado de auth o sale el logout.
+  if (statusQuery.isPending || signingOut) {
     return (
       <div className="auth-splash" aria-busy="true">
         <Logo />
@@ -622,10 +626,17 @@ export default function App() {
               <button
                 className="icon-btn"
                 onClick={() => {
-                  logout()
-                  setSessionUser(null)
-                  qc.removeQueries()
-                  statusQuery.refetch()
+                  // /auth/status va después del logout: si sale antes,
+                  // todavía lleva la cookie, dice authenticated y la app
+                  // vuelve con la sesión ya cerrada. Mientras tanto, la
+                  // pantalla de carga en lugar del shell.
+                  setSigningOut(true)
+                  void logout().finally(() => {
+                    setSessionUser(null)
+                    qc.removeQueries()
+                    statusQuery.refetch()
+                    setSigningOut(false)
+                  })
                 }}
                 title="Sign out"
                 aria-label="Sign out"
