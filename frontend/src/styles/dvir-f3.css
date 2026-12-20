@@ -362,6 +362,8 @@
 .dvx-new .wk-review-dot { background: transparent; border: 1.5px dashed var(--line-ctl); }
 .dvx-new .wk-review-dot.ok { background: var(--ok); border: 0; }
 .dvx-new .wk-review-dot.defect { background: var(--warn-line); border: 0; }
+/* La etiqueta se queda con el 40% de la fila: un resultado largo ("Bad tires: … · marked OK") se parte y no la aplasta. */
+.dvx-new .wk-review-label { min-width: 40%; }
 .dvx-new .wk-review-label em { color: var(--warn-ink); font-style: normal; font-weight: 600; }
 .dvx-new .wk-review-meta { font-size: var(--t-14); color: var(--ink-2); text-align: right; }
 .dvx-review-note { margin: 0; }
@@ -446,6 +448,8 @@
 @media (max-width: 560px) {
   .dvd-step { grid-template-columns: 24px minmax(0, 1fr); }
   .dvd-step-side { grid-column: 2; justify-items: start; text-align: left; }
+  /* Debajo de la etiqueta el resultado se puede partir: "Bad tires: … · marked OK" no entra en una línea. */
+  .dvd-outcome { white-space: normal; }
 }
 
 .dvd-thumbs { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }

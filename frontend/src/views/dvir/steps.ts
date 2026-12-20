@@ -1,4 +1,5 @@
-// Lo que se lee de cada paso de un DVIR, para el cajón y la hoja impresa.
+// Lo que se lee de cada paso de un DVIR, para el cajón y la hoja impresa (y,
+// con `okOverBadTires`, también para la revisión de New DVIR).
 import type { EvidencePhoto } from '../../api'
 import type { DvirDetail, DvirStep } from '../../dvirApi'
 import type { TireMap } from '../../unitGeometry'
@@ -24,8 +25,32 @@ export function stepPhotos(dv: DvirDetail, s: DvirStep): EvidencePhoto[] {
   return [...s.photos, ...moved].filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)))
 }
 
+/** Cuántas posiciones nombra `okOverBadTires`; el resto va en "+N more". */
+const BAD_TIRES_NAMED = 4
+
+/**
+ * Un paso de la categoría Tires que no es el mapa de llantas, marcado OK en
+ * una inspección cuyo mapa tiene llantas en Bad: no se lee como un OK limpio.
+ * Devuelve lo que se muestra en lugar de "OK" ("Bad tires: 2LO, 2LI · marked
+ * OK": las posiciones de `bad`, que llegan en el orden del recorrido, y lo
+ * que respondió el chofer), o '' si el paso se lee como siempre. Es solo cómo
+ * se lee: no cambia lo guardado ni suma defectos (sigue habiendo uno por
+ * llanta en Bad).
+ */
+export function okOverBadTires(
+  step: { type: string; category?: string }, verdict: string | null, bad: string[],
+): string {
+  if (step.type === 'tires' || step.category !== 'Tires') return ''
+  if (verdict !== 'ok' || !bad.length) return ''
+  const named = bad.slice(0, BAD_TIRES_NAMED).join(', ')
+  const more = bad.length > BAD_TIRES_NAMED ? ` +${bad.length - BAD_TIRES_NAMED} more` : ''
+  return `Bad tires: ${named}${more} · marked OK`
+}
+
 /** Lo que se ve de un paso en una línea: "OK", "Defect", la lectura o la firma. */
-export function stepOutcome(s: DvirStep): { mark: 'ok' | 'defect' | 'none'; text: string } {
+export function stepOutcome(
+  dv: DvirDetail, s: DvirStep,
+): { mark: 'ok' | 'defect' | 'none'; text: string } {
   if (s.type === 'tires') {
     const t = s.tires ?? []
     const bad = t.filter((x) => x.rating === 'bad').length
@@ -45,8 +70,18 @@ export function stepOutcome(s: DvirStep): { mark: 'ok' | 'defect' | 'none'; text
     return { mark: 'none', text: tombs(s.photos).length ? 'Signature removed' : 'Not signed' }
   }
   if (s.verdict === 'defect') return { mark: 'defect', text: 'Defect' }
+  // Un OK en llantas con llantas en Bad en el mapa va como defecto y las nombra.
+  const overBad = okOverBadTires(s, s.verdict, badTiresOf(dv))
+  if (overBad) return { mark: 'defect', text: overBad }
   if (s.verdict === 'ok') return { mark: 'ok', text: 'OK' }
   return { mark: 'none', text: 'Not marked' }
+}
+
+/** Las posiciones con la llanta en Bad, en el orden del recorrido (sin el
+ * layout guardado, en el que se guardaron). */
+function badTiresOf(dv: DvirDetail): string[] {
+  const map = tireMapOf(dv)
+  return (dv.layout?.walk ?? Object.keys(map)).filter((p) => map[p]?.rating === 'bad')
 }
 
 /** El mapa de llantas de la corrida, para el diagrama. */

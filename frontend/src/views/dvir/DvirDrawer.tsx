@@ -440,7 +440,7 @@ export function DvirDrawer({ id, onClose }: {
                       ) : (
                         <ol className="dvd-steps">
                           {dv.steps.map((s) => {
-                            const out = stepOutcome(s)
+                            const out = stepOutcome(dv, s)
                             const photos = stepPhotos(dv, s)
                             const shown = live(photos)
                             const linked = defectOfStep(s)

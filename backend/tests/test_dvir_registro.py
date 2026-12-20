@@ -22,6 +22,9 @@ Lo que NO hay que perder:
     copia de un formulario viejo que no la tiene;
   - el defecto de un paso nace "<categoría> - <etiqueta>: <nota>" con su
     paso, su llanta y opened_at;
+  - un paso guardado sin categoría viaja con la efectiva en la corrida y en
+    el detalle del DVIR (la app y la web la usan para leer los pasos de
+    llantas), y marcarlo OK no crea defectos;
   - cerrar y reabrir defectos recalcula el estado del DVIR;
   - fleet_tz por taller (400 si no existe) define el día de la flota;
   - GET /api/dvirs (filtros, página, otro taller no se ve), el detalle, y
@@ -869,6 +872,49 @@ def test_category_in_defect():
     print("OK categoría: el defecto nace '<categoría> - <etiqueta>: <nota>'")
 
 
+def test_effective_category_in_run_and_dvir():
+    """Un paso guardado sin categoría (un formulario de antes de la fase 2a)
+    viaja con la efectiva en la corrida y en el detalle del DVIR. La app y
+    la web dependen de eso para no leer como un OK limpio un paso de llantas
+    marcado OK cuando el mapa tiene llantas en Bad. Ese OK no crea defectos."""
+    wf = workflows.active_workflow()
+    steps = [{k: st[k] for k in ("type", "label", "required", "category")}
+             for st in wf["steps"]]
+    at = next(i for i, st in enumerate(steps) if st["type"] == "tires")
+    saved = workflows.save_workflow(wf["id"], {"name": wf["name"], "steps": [
+        *steps[:at],
+        {"type": "photo", "label": "Tires & wheels", "required": True},
+        {"type": "check", "label": "Wheel ends", "required": True,
+         "category": "Tires"},
+        {**steps[at], "label": "Tire map"},
+        *steps[at + 1:]]})
+    stored = {st["label"]: st["category"] for st in saved["steps"]}
+    assert (stored["Tires & wheels"], stored["Wheel ends"]) == ("", "Tires")
+    run = _start()
+    cats = {st["label"]: st["category"] for st in run["steps"]}
+    assert (cats["Tires & wheels"], cats["Wheel ends"], cats["Tire map"]) == \
+        ("Tires", "Tires", "Tires")
+    assert cats["Driver signature"] == ""
+    _photos(run)
+    bad = run["layout"]["walk"][1]
+    out = walkarounds.submit(run["id"], _results(run, bad={bad: 1}))
+    r = client.get(f"/api/dvirs/{out['dvir_id']}", headers=_headers("viewer"))
+    assert r.status_code == 200, r.text
+    dv = r.json()
+    by_label = {st["label"]: st for st in dv["steps"]}
+    for label in ("Tires & wheels", "Wheel ends"):
+        assert (by_label[label]["category"], by_label[label]["verdict"]) == \
+            ("Tires", "ok"), by_label[label]
+    assert [t["pos"] for t in by_label["Tire map"]["tires"]
+            if t["rating"] == "bad"] == [bad]
+    # El OK de esos pasos no suma defectos: hay uno solo, el de la llanta.
+    assert [(d["category"], d["tire_pos"]) for d in dv["defects"]] == \
+        [("Tires", bad)]
+    workflows.save_workflow(wf["id"], {"name": wf["name"], "steps": steps})
+    print("OK categoría efectiva: la corrida y el DVIR la mandan aunque el "
+          "formulario no la tenga guardada")
+
+
 def test_close_reopen_recomputes_status():
     run = _start()
     _photos(run)
@@ -1184,6 +1230,7 @@ if __name__ == "__main__":
     test_submit_creates_dvir_idempotent()
     test_signature_required_and_added()
     test_category_in_defect()
+    test_effective_category_in_run_and_dvir()
     test_close_reopen_recomputes_status()
     test_sign_and_read_have_no_verdict()
     test_optional_signature_becomes_required()

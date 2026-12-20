@@ -104,7 +104,7 @@ export function DvirSheet({ dvir: dv }: { dvir: DvirDetail }) {
           </thead>
           <tbody>
             {dv.steps.map((s, i) => {
-              const out = stepOutcome(s)
+              const out = stepOutcome(dv, s)
               const photos = stepPhotos(dv, s).filter((p) => !p.redacted)
               return (
                 <tr key={s.id} className={out.mark === 'defect' ? 'is-defect' : undefined}>

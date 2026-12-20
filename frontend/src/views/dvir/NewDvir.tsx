@@ -39,6 +39,7 @@ import { serverClock, serverDay } from '../../cockpit/time'
 import UnitDiagram from '../../components/UnitDiagram'
 import { Btn, ConfirmDialog, Icon, PanelState, Pill } from '../../components/cockpit'
 import { minTread, positionName, type TireMap } from '../../unitGeometry'
+import { okOverBadTires } from './steps'
 import '../../styles/dvir-f2.css'
 import '../../styles/dvir-f3.css'
 
@@ -1085,6 +1086,10 @@ export default function NewDvir({ onExit, onShowForm }: {
     const defectCount = run.steps.reduce((n, s) => n + (s.type === 'tires'
       ? tireCounts(walk, tiresOf(s.id)).bad
       : st(s.id).verdict === 'defect' ? 1 : 0), 0)
+    // Las llantas en Bad del mapa, en el orden del recorrido: un paso de
+    // llantas marcado OK las nombra y va como defecto, sin sumar defectos.
+    const badTires = walk.filter((p) => run.steps.some((s) => (
+      s.type === 'tires' && tiresOf(s.id)[p]?.rating === 'bad')))
     return (
       <div className="page page-wide fx-page dvx dvx-new">
         <div className="dvx-new-col">
@@ -1121,12 +1126,14 @@ export default function NewDvir({ onExit, onShowForm }: {
               // La firma y la lectura van en OK solo si están (antes, siempre).
               const done = s.type === 'sign' ? state.photos > 0
                 : s.type === 'read' ? !!state.value : false
-              const dot = state.verdict || (done ? 'ok' : '')
+              const overBad = okOverBadTires(s, state.verdict, badTires)
+              const dot = overBad ? 'defect' : state.verdict || (done ? 'ok' : '')
+              const word = overBad
+                || (state.verdict === 'ok' ? 'OK' : state.verdict === 'defect' ? 'Defect' : '')
               const meta = s.type === 'read'
                 ? (state.value ? `${Number(state.value).toLocaleString('en-US')} mi` : 'Not entered')
                 : s.type === 'sign' ? (state.photos > 0 ? 'Signed' : 'Not signed')
-                  : [state.verdict === 'ok' ? 'OK' : state.verdict === 'defect' ? 'Defect' : '',
-                    state.photos > 0 ? plural(state.photos, 'photo') : '']
+                  : [word, state.photos > 0 ? plural(state.photos, 'photo') : '']
                     .filter(Boolean).join(' · ')
               return (
                 <li key={s.id} className="wk-review-row">
