@@ -215,15 +215,33 @@ export default function App() {
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 760,
   )
+  // Tooltip del riel colapsado: se posiciona `fixed` a la altura del icono
+  // hovereado, así el riel puede scrollear sin recortar ni encimar el label.
+  const [railTip, setRailTip] = useState<
+    { label: string; badge?: number; y: number } | null
+  >(null)
   // Navegar a una sección SIEMPRE cierra el perfil de unidad abierto
   // (si no, el perfil se superpone y el clic en el sidebar "no hace nada")
   // y cierra el drawer móvil.
   const navigate = (id: string) => {
     setProfileUnit(null); setSection(id); setDrawerOpen(false); setRailTip(null)
   }
+  // Lo que se cierra junto con la sesión, sea por Sign out o por un 401: el
+  // cajón del chofer, el menú del teléfono y la etiqueta del riel. Si no,
+  // reaparecían en la sesión siguiente, aunque entrara otro usuario, y con el
+  // menú abierto la página de entrada quedaba sin scroll (drawer-lock). La
+  // sección y el perfil de unidad abiertos no se tocan.
+  const closeSessionUi = () => {
+    setDriverName(null); setDrawerOpen(false); setRailTip(null)
+  }
   // Sesión real (fase G7): el token vive en localStorage ('ft-token');
   // /api/auth/status decide entre wizard, login o app.
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null)
+  const authed = sessionUser !== null
+  // Sign out en curso: hasta que termina el logout, la pantalla de carga
+  // tapa el shell. Así no queda nada de la sesión que se cierra para tocar,
+  // ni se puede mandar un segundo logout.
+  const [signingOut, setSigningOut] = useState(false)
   const statusQuery = useQuery({
     queryKey: ['auth-status'],
     queryFn: authStatus,
@@ -238,9 +256,13 @@ export default function App() {
     }
   }, [statusQuery.data])
 
-  // Un 401 de cualquier llamada -> volver al login.
+  // Un 401 de cualquier llamada -> volver al login, cerrando lo abierto. Solo
+  // se escucha con una sesión abierta: un 401 que llegaba tarde, ya en la
+  // página de entrada, la volvía a montar y borraba lo escrito.
   useEffect(() => {
+    if (!authed) return
     const onUnauthorized = () => {
+      closeSessionUi()
       setSessionUser(null)
       qc.removeQueries()
       statusQuery.refetch()
@@ -249,7 +271,7 @@ export default function App() {
     return () =>
       window.removeEventListener('ft-unauthorized', onUnauthorized)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [authed])
 
   // Branding aplicado en vivo: título + acento (color-mix deriva tonos).
   useEffect(() => {
@@ -273,7 +295,6 @@ export default function App() {
     }
   }, [branding])
 
-  const authed = sessionUser !== null
   // H4: scopes del rol (del backend) para ocultar/deshabilitar acciones.
   const scopes = statusQuery.data?.scopes ?? []
   const perms: Perms = useMemo(() => ({
@@ -339,11 +360,6 @@ export default function App() {
   const navBadges: Record<string, number> = {
     purchasing: requestsQuery.data?.stats?.pending ?? 0,
   }
-  // Tooltip del riel colapsado: se posiciona `fixed` a la altura del icono
-  // hovereado, así el riel puede scrollear sin recortar ni encimar el label.
-  const [railTip, setRailTip] = useState<
-    { label: string; badge?: number; y: number } | null
-  >(null)
   const lastAlertId = useRef<number | null>(null)
   useEffect(() => {
     const events = alertsQuery.data
@@ -375,8 +391,8 @@ export default function App() {
     localStorage.setItem('dvir-theme', theme)
   }, [theme])
 
-  // Splash mínimo mientras se resuelve el estado de auth.
-  if (statusQuery.isPending) {
+  // Splash mínimo mientras se resuelve el estado de auth o sale el logout.
+  if (statusQuery.isPending || signingOut) {
     return (
       <div className="auth-splash" aria-busy="true">
         <Logo />
@@ -622,10 +638,18 @@ export default function App() {
               <button
                 className="icon-btn"
                 onClick={() => {
-                  logout()
-                  setSessionUser(null)
-                  qc.removeQueries()
-                  statusQuery.refetch()
+                  // /auth/status va después del logout: si sale antes,
+                  // todavía lleva la cookie, dice authenticated y la app
+                  // vuelve con la sesión ya cerrada. Mientras tanto, la
+                  // pantalla de carga en lugar del shell.
+                  setSigningOut(true)
+                  closeSessionUi()
+                  void logout().finally(() => {
+                    setSessionUser(null)
+                    qc.removeQueries()
+                    statusQuery.refetch()
+                    setSigningOut(false)
+                  })
                 }}
                 title="Sign out"
                 aria-label="Sign out"
