@@ -576,14 +576,16 @@ export default function Inspect() {
     )
   }
 
+  // Las llantas en Bad del mapa, en el orden del recorrido: un paso de
+  // llantas marcado OK las nombra y va como defecto, sin sumar defectos.
+  // La usan la revisión y la barra de avance (flagged).
+  const badTires = run.layout.walk.filter((p) => run.steps.some((s) => (
+    s.type === 'tires' && tiresOf(s.id)[p]?.rating === 'bad')))
+
   // ---------- Revisión ----------
   if (phase === 'review') {
     const walk = run.layout.walk
     let defects = 0
-    // Las llantas en Bad del mapa, en el orden del recorrido: un paso de
-    // llantas marcado OK las nombra y va como defecto, sin sumar defectos.
-    const badTires = walk.filter((p) => run.steps.some((s) => (
-      s.type === 'tires' && tiresOf(s.id)[p]?.rating === 'bad')))
     // Cada fila dice su estado con palabras: "OK · 1 photo", "Defect · nota",
     // "10/10 rated · 1 bad", "Not checked". Las llantas van en OK solo con
     // todas calificadas; a medias, punteadas ("3/10 rated").
@@ -717,10 +719,11 @@ export default function Inspect() {
   const step = run.steps[idx]
   const state = st(step.id)
   const last = idx + 1 >= run.steps.length
-  // Rojo en el avance: los pasos con un defecto o con alguna llanta Bad.
+  // Rojo en el avance: los pasos con un defecto, con alguna llanta Bad, o
+  // marcados OK sobre llantas en Bad (la misma regla que la revisión).
   const flagged = run.steps.map((x) => (x.type === 'tires'
     ? run.layout.walk.some((p) => tiresOf(x.id)[p]?.rating === 'bad')
-    : st(x.id).verdict === 'defect'))
+    : st(x.id).verdict === 'defect' || !!okOverBadTires(x, st(x.id).verdict, badTires)))
   const photoEmpty = step.type === 'photo' ? 'Take photo (required)'
     : step.type === 'tires' ? 'Photo of a damaged tire (optional)'
       : 'Add photo (optional)'
