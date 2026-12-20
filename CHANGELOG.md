@@ -22,7 +22,9 @@ y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
   · marked OK". Con más de cuatro llantas nombra las primeras cuatro y agrega
   "+N more". La nota y las fotos siguen donde ya iban. Cambia en los cuatro
   lugares: la revisión de la app, el detalle del DVIR en la app, la revisión
-  de *New DVIR* en la web, y el cajón y la hoja impresa del DVIR.
+  de *New DVIR* en la web, y el cajón y la hoja impresa del DVIR. En la app,
+  la barra de avance del recorrido también pinta ese paso en rojo, como un
+  defecto.
   - No cambia lo que se guarda ni lo que se pregunta, y no hay defectos
     nuevos: sigue habiendo uno por cada llanta en Bad.
   - El paso se lee como antes si no hay llantas en Bad (aunque haya en
