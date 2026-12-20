@@ -769,10 +769,14 @@ export async function authLogin(
 }
 
 export async function logout(): Promise<void> {
-  // SEC-4: limpia la cookie de sesión en el server. Si falla, el caller igual
-  // limpia el estado local de la UI.
+  // SEC-4: limpia la cookie de sesión en el server. Si falla o no responde en
+  // 5 s, el caller igual limpia el estado local de la UI: sin tiempo límite,
+  // la pantalla de carga de Sign out no terminaba nunca.
   try {
-    await fetch('/api/auth/logout', { method: 'POST' })
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      signal: AbortSignal.timeout(5000),
+    })
   } catch { /* no-op */ }
 }
 
